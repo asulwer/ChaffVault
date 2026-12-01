@@ -1,0 +1,15 @@
+<Solution>
+  <Configurations>
+    <BuildType Name="Debug" />
+    <BuildType Name="Release" />
+    <Platform Name="x64" />
+  </Configurations>
+  <Folder Name="/external/">
+    <Project Path="external/cryptopp/cryptlib.vcxproj" Id="c39f4b46-6e89-4074-902e-ca57073044d2" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/CoreTests/CoreTests.vcxproj" Id="6bfbe305-7646-4032-9024-c0fa50899cd5" />
+  </Folder>
+  <Project Path="src/ChaffVault/ChaffVault.vcxproj" Id="2643f68b-9c11-45a7-a501-e0cccd4352a5" />
+  <Project Path="src/ChaffCore/ChaffCore.vcxproj" Id="b1a949f0-d296-49c7-b9af-07b715eea388" />
+</Solution>

@@ -1,0 +1,10 @@
+[submodule "external/imgui"]
+	path = external/imgui
+	url = https://github.com/ocornut/imgui.git
+[submodule "external/cryptopp"]
+	path = external/cryptopp
+	url = https://github.com/weidai11/cryptopp.git
+	ignore = untracked
+[submodule "external/argon2"]
+	path = external/argon2
+	url = https://github.com/P-H-C/phc-winner-argon2.git

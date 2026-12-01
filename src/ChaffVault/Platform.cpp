@@ -1,0 +1,247 @@
+#include "Platform.h"
+
+#include <shobjidl.h>
+#include <shlobj.h>
+#include <shellapi.h>
+
+#include <filesystem>
+#include <fstream>
+#include <stdexcept>
+#include <system_error>
+
+namespace fs = std::filesystem;
+
+namespace platform {
+
+std::wstring Utf8ToWide(const std::string& s)
+{
+    if (s.empty()) return {};
+    const int n = ::MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
+    std::wstring w((size_t)n, L'\0');
+    ::MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), w.data(), n);
+    return w;
+}
+
+std::string WideToUtf8(const std::wstring& w)
+{
+    if (w.empty()) return {};
+    const int n = ::WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+    std::string s((size_t)n, '\0');
+    ::WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), s.data(), n, nullptr, nullptr);
+    return s;
+}
+
+namespace {
+
+template <class T>
+struct ComPtr {
+    T* p = nullptr;
+    ~ComPtr() { if (p) p->Release(); }
+    T** operator&() { return &p; }
+    T* operator->() const { return p; }
+    explicit operator bool() const { return p != nullptr; }
+};
+
+bool RunDialog(IFileDialog* dlg, HWND owner, std::string& out)
+{
+    if (FAILED(dlg->Show(owner))) return false;
+    ComPtr<IShellItem> item;
+    if (FAILED(dlg->GetResult(&item))) return false;
+    PWSTR path = nullptr;
+    if (FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) return false;
+    out = WideToUtf8(path);
+    ::CoTaskMemFree(path);
+    return true;
+}
+
+const COMDLG_FILTERSPEC kAllFiles[] = { { L"All files (*.*)", L"*.*" } };
+
+} // namespace
+
+bool OpenFileDialog(HWND owner, const wchar_t* title, std::string& pathUtf8)
+{
+    ComPtr<IFileOpenDialog> dlg;
+    if (FAILED(::CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg))))
+        return false;
+    DWORD opts = 0;
+    dlg->GetOptions(&opts);
+    dlg->SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST);
+    dlg->SetTitle(title);
+    dlg->SetFileTypes(1, kAllFiles);
+    return RunDialog(dlg.p, owner, pathUtf8);
+}
+
+bool SaveFileDialog(HWND owner, const wchar_t* title, const std::string& suggestedUtf8, std::string& pathUtf8)
+{
+    ComPtr<IFileSaveDialog> dlg;
+    if (FAILED(::CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg))))
+        return false;
+    DWORD opts = 0;
+    dlg->GetOptions(&opts);
+    dlg->SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT | FOS_PATHMUSTEXIST);
+    dlg->SetTitle(title);
+    dlg->SetFileTypes(1, kAllFiles);
+
+    if (!suggestedUtf8.empty()) {
+        const fs::path suggested(Utf8ToWide(suggestedUtf8));
+        dlg->SetFileName(suggested.filename().c_str());
+        if (suggested.has_parent_path()) {
+            ComPtr<IShellItem> folder;
+            if (SUCCEEDED(::SHCreateItemFromParsingName(suggested.parent_path().c_str(), nullptr, IID_PPV_ARGS(&folder))))
+                dlg->SetFolder(folder.p);
+        }
+    }
+    return RunDialog(dlg.p, owner, pathUtf8);
+}
+
+int64_t FileSize(const std::string& pathUtf8)
+{
+    if (pathUtf8.empty()) return -1;
+    std::error_code ec;
+    const fs::path p(Utf8ToWide(pathUtf8));
+    if (!fs::is_regular_file(p, ec)) return -1;
+    const auto n = fs::file_size(p, ec);
+    return ec ? -1 : (int64_t)n;
+}
+
+bool FileExists(const std::string& pathUtf8)
+{
+    std::error_code ec;
+    return !pathUtf8.empty() && fs::exists(fs::path(Utf8ToWide(pathUtf8)), ec);
+}
+
+void RevealInExplorer(const std::string& pathUtf8)
+{
+    const std::wstring args = L"/select,\"" + Utf8ToWide(pathUtf8) + L"\"";
+    ::ShellExecuteW(nullptr, L"open", L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
+}
+
+std::string ReplaceFileName(const std::string& pathUtf8, const std::string& newNameUtf8)
+{
+    fs::path p(Utf8ToWide(pathUtf8));
+    p.replace_filename(Utf8ToWide(newNameUtf8));
+    return WideToUtf8(p.wstring());
+}
+
+bool SamePath(const std::string& a, const std::string& b)
+{
+    std::error_code ec;
+    const fs::path pa(Utf8ToWide(a)), pb(Utf8ToWide(b));
+    if (fs::exists(pa, ec) && fs::exists(pb, ec)) return fs::equivalent(pa, pb, ec);
+    return _wcsicmp(fs::absolute(pa, ec).c_str(), fs::absolute(pb, ec).c_str()) == 0;
+}
+
+std::string FileName(const std::string& pathUtf8)
+{
+    return WideToUtf8(fs::path(Utf8ToWide(pathUtf8)).filename().wstring());
+}
+
+std::vector<uint8_t> ReadFileBytes(const std::string& pathUtf8, uint64_t maxSize)
+{
+    const int64_t size = FileSize(pathUtf8);
+    if (size < 0) throw std::runtime_error("Cannot open file:\n" + pathUtf8);
+    if ((uint64_t)size > maxSize) throw std::runtime_error("File is too large:\n" + pathUtf8);
+
+    std::ifstream in(fs::path(Utf8ToWide(pathUtf8)), std::ios::binary);
+    if (!in) throw std::runtime_error("Cannot open file:\n" + pathUtf8);
+    std::vector<uint8_t> data((size_t)size);
+    if (size > 0 && !in.read(reinterpret_cast<char*>(data.data()), size))
+        throw std::runtime_error("Cannot read file:\n" + pathUtf8);
+    return data;
+}
+
+void WriteFileBytes(const std::string& pathUtf8, const std::vector<uint8_t>& data)
+{
+    std::ofstream out(fs::path(Utf8ToWide(pathUtf8)), std::ios::binary | std::ios::trunc);
+    if (!out) throw std::runtime_error("Cannot create file:\n" + pathUtf8);
+    if (!data.empty() && !out.write(reinterpret_cast<const char*>(data.data()), (std::streamsize)data.size()))
+        throw std::runtime_error("Cannot write file:\n" + pathUtf8);
+    out.close();
+    if (!out) throw std::runtime_error("Cannot write file:\n" + pathUtf8);
+}
+
+uint64_t FreeDiskSpace(const std::string& pathUtf8)
+{
+    std::error_code ec;
+    fs::path p(Utf8ToWide(pathUtf8));
+    if (!fs::is_directory(p, ec)) p = p.parent_path();
+    ULARGE_INTEGER freeBytes;
+    if (::GetDiskFreeSpaceExW(p.c_str(), &freeBytes, nullptr, nullptr)) return freeBytes.QuadPart;
+    return UINT64_MAX;
+}
+
+FileSource::FileSource(const std::string& pathUtf8) : m_path(pathUtf8)
+{
+    m_h = ::CreateFileW(Utf8ToWide(pathUtf8).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                        FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    if (m_h == INVALID_HANDLE_VALUE) throw std::runtime_error("Cannot open file:\n" + pathUtf8);
+    LARGE_INTEGER size;
+    if (!::GetFileSizeEx(m_h, &size)) throw std::runtime_error("Cannot read file size:\n" + pathUtf8);
+    m_size = (uint64_t)size.QuadPart;
+}
+
+FileSource::~FileSource()
+{
+    if (m_h != INVALID_HANDLE_VALUE) ::CloseHandle(m_h);
+}
+
+void FileSource::Read(uint8_t* out, size_t len)
+{
+    while (len) {
+        const DWORD want = (DWORD)(len < (1u << 30) ? len : (1u << 30));
+        DWORD got = 0;
+        if (!::ReadFile(m_h, out, want, &got, nullptr) || got == 0)
+            throw std::runtime_error("Cannot read file (unexpected end or I/O error):\n" + m_path);
+        out += got;
+        len -= got;
+    }
+}
+
+FileSink::FileSink(const std::string& pathUtf8) : m_path(Utf8ToWide(pathUtf8)), m_pathUtf8(pathUtf8)
+{
+    m_h = ::CreateFileW(m_path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    if (m_h == INVALID_HANDLE_VALUE) throw std::runtime_error("Cannot create file:\n" + pathUtf8);
+}
+
+FileSink::~FileSink()
+{
+    if (m_h != INVALID_HANDLE_VALUE) ::CloseHandle(m_h);
+    if (!m_committed) ::DeleteFileW(m_path.c_str());
+}
+
+void FileSink::Write(const uint8_t* data, size_t len)
+{
+    while (len) {
+        const DWORD want = (DWORD)(len < (1u << 30) ? len : (1u << 30));
+        DWORD put = 0;
+        if (!::WriteFile(m_h, data, want, &put, nullptr) || put == 0)
+            throw std::runtime_error("Cannot write file (disk full?):\n" + m_pathUtf8);
+        data += put;
+        len -= put;
+        m_written += put;
+    }
+}
+
+void FileSink::Commit()
+{
+    if (!::FlushFileBuffers(m_h)) throw std::runtime_error("Cannot write file:\n" + m_pathUtf8);
+    ::CloseHandle(m_h);
+    m_h = INVALID_HANDLE_VALUE;
+    m_committed = true;
+}
+
+std::string FormatBytes(uint64_t n)
+{
+    std::string digits = std::to_string(n);
+    std::string out;
+    const int len = (int)digits.size();
+    for (int i = 0; i < len; ++i) {
+        out += digits[(size_t)i];
+        const int rest = len - 1 - i;
+        if (rest > 0 && rest % 3 == 0) out += ',';
+    }
+    return out;
+}
+
+} // namespace platform

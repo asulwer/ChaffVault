@@ -1,0 +1,30 @@
+// ChaffVault version resource (shown in the .exe Properties > Details tab).
+#include <winver.h>
+#include "BuildInfo.h"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION     CHAFFVAULT_VERSION_NUM
+ PRODUCTVERSION  CHAFFVAULT_VERSION_NUM
+ FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
+ FILEFLAGS       0x0L
+ FILEOS          VOS_NT_WINDOWS32
+ FILETYPE        VFT_APP
+ FILESUBTYPE     VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "ProductName",      "ChaffVault"
+            VALUE "FileDescription",  "ChaffVault - layered encryption hidden in noise"
+            VALUE "FileVersion",      CHAFFVAULT_VERSION
+            VALUE "ProductVersion",   CHAFFVAULT_VERSION
+            VALUE "OriginalFilename", "ChaffVault.exe"
+            VALUE "InternalName",     "ChaffVault"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

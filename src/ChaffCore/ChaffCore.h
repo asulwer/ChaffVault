@@ -1,0 +1,261 @@
+// ChaffCore - the ChaffVault engine: layered encryption hidden in noise, with decoys.
+//
+//   Key derivation  Argon2id (default) or scrypt, both memory-hard. All main passwords (A, B, C, D and an optional keyfile)
+//                   feed ONE derivation, so every guess of the full set costs a full scrypt.
+//                   Password D alone also feeds the whitening key, shared with the decoy.
+//   Layer 1         Cipher cascade: 1 to 3 user-selected ciphers (CTR keystreams or native stream
+//                   ciphers) with independent keys, then HMAC-SHA512 (encrypt-then-MAC). The
+//                   selection is stored masked and authenticated: unlocking detects it.
+//   Layer 2         Scrambling: keyed Fisher-Yates shuffle of each segment of the stream.
+//   Layer 3         Whitening: fixed-size blocks (Noise + Data = 960 bytes) whose slots hold the
+//                   stream, noise or the decoy stream, plus one chi-squared correction slot;
+//                   every block is permuted by a CSPRNG keyed from password D.
+//
+// Containers carry no header and no version field: [salt 48][blocks x 960][random tail 0..959].
+// Blocks are processed in segments (65536 blocks, ~60 Mb), so files of any size are streamed
+// with constant memory, without a size ceiling. Unlock tries every known format version and aspect until a MAC matches.
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <cstring>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace chaff {
+
+// ---------------------------------------------------------------------------------------------
+// Constants
+// ---------------------------------------------------------------------------------------------
+constexpr uint64_t kBlockSize         = 960;                  // Noise + Data bytes per block
+constexpr uint64_t kHeaderSize        = 256;                  // per-stream overhead (tags, descriptor, header)
+constexpr uint64_t kSaltSize          = 48;                   // random salt prefix
+constexpr uint64_t kMaxTail           = kBlockSize - 1;       // random tail hiding the size pattern
+// No size ceiling: files are streamed segment by segment, so the only bounds are disk space
+// and 64-bit arithmetic.
+constexpr size_t   kMinPasswordLen    = 8;
+constexpr size_t   kMaxPasswordLen    = 256;
+constexpr double   kMinHammingPct     = 25.0;
+constexpr double   kMinMainSetBits    = 60.0;                 // required estimated strength of the main set
+constexpr double   kKeyfileBits       = 128.0;                // strength credited to a keyfile
+constexpr int      kNoiseLevelCount   = 9;
+constexpr int      kDefaultNoiseLevel = 0;                    // 300% (locked file ~4x the original)
+
+// Password-hashing function used to derive the keys.
+enum class Kdf { Argon2id, Scrypt };
+const char* KdfName(Kdf k);
+
+struct NoiseLevel {
+    int percent;   // noise / data * 100
+    int noise;     // noise bytes per block
+    int data;      // data bytes per block
+    int slots;     // kBlockSize / data
+    int aspects;   // slots - 1 (one slot is reserved for the chi-squared self-adjustment)
+};
+
+const NoiseLevel& GetNoiseLevel(int index);
+
+// ---------------------------------------------------------------------------------------------
+// Cipher selection (layer 1)
+// ---------------------------------------------------------------------------------------------
+constexpr int kMaxCipherLayers = 3;
+
+struct CipherInfo {
+    int id;                 // stable id stored (masked) in containers; 0 = none
+    const char* name;
+    const char* family;     // "SPN", "Feistel", "ARX", ...
+};
+
+// Ciphers offered for the cascade, in display order.
+const std::vector<CipherInfo>& AvailableCiphers();
+const CipherInfo* FindCipher(int id);
+
+struct CipherSuite {
+    std::array<int, kMaxCipherLayers> layers{ 1, 2, 7 };   // AES-256, Serpent-256, XChaCha20
+    int Count() const;
+    bool operator==(const CipherSuite& o) const { return layers == o.layers; }
+};
+
+// At least one cipher, layer 1 set, no gaps, no duplicates, known ids.
+bool        IsValidSuite(const CipherSuite& s, std::string* why = nullptr);
+std::string SuiteName(const CipherSuite& s);   // "AES-256 + Serpent-256 + XChaCha20"
+
+// ---------------------------------------------------------------------------------------------
+// Size arithmetic
+// ---------------------------------------------------------------------------------------------
+// A container is kSaltSize + blocks * kBlockSize + tail bytes, tail random in [0, kMaxTail].
+uint64_t BlocksForPlain(uint64_t plainSize, int noiseIndex);
+uint64_t LockedBinarySize(uint64_t plainSize, int noiseIndex);      // without the tail
+uint64_t LockedBinarySizeMax(uint64_t plainSize, int noiseIndex);   // with the largest tail
+// Only 64-bit arithmetic bounds the size (no ceiling otherwise).
+uint64_t MaxPlainSize(int noiseIndex);
+bool     PlainSizeFits(uint64_t plainSize, int noiseIndex);
+
+struct Range { uint64_t inf = 0, sup = 0; };
+// Decoy sizes that fill the container like the secret does (most plausible). Any decoy up to
+// `sup` is accepted; smaller ones are padded.
+Range    DecoySizeRange(uint64_t plainSize, int noiseIndex);
+// Maximum plain size recoverable from a container (0 if the size cannot be a container).
+uint64_t EstimatedUnlockedSize(uint64_t lockedBinarySize, int noiseIndex);
+bool     IsValidLockedSize(uint64_t lockedBinarySize);
+
+// ---------------------------------------------------------------------------------------------
+// Passwords
+// ---------------------------------------------------------------------------------------------
+struct MainPasswords {
+    std::string a, b, c, d;
+    bool enableB = false, enableC = false, enableD = false;
+    std::vector<uint8_t> keyfile;   // KeyfileDigest() of the keyfile, empty if none
+
+    // Disabled passwords are replaced by password A.
+    const std::string& EffA() const { return a; }
+    const std::string& EffB() const { return enableB ? b : a; }
+    const std::string& EffC() const { return enableC ? c : a; }
+    const std::string& EffD() const { return enableD ? d : a; }
+};
+
+struct DecoyPasswords {
+    bool enabled = false;
+    std::string a, b, c;
+    bool enableB = false, enableC = false;
+
+    const std::string& EffA() const { return a; }
+    const std::string& EffB() const { return enableB ? b : a; }
+    const std::string& EffC() const { return enableC ? c : a; }
+};
+
+struct Strength {
+    double bits = 0.0;     // estimated entropy
+    const char* label = "";
+    int level = 0;         // 0 very weak .. 4 very strong
+};
+
+struct CheckResult {
+    bool ok = false;
+    std::string message;   // "Main: ok", "Main: Main_A too similar to Main_B", ...
+    std::string detail;    // "H(A,B | A,C | B,C) = (32%, 38%, 43%)", "A = B = C = D", ...
+    double setBits = 0.0;  // estimated strength of the whole set
+};
+
+double   HammingPercent(const std::string& x, const std::string& y);
+Strength EstimateStrength(const std::string& password);
+Strength StrengthFromBits(double bits);
+
+// Rules to LOCK: lengths, distinct passwords, enough estimated strength.
+CheckResult CheckMainPasswords(const MainPasswords& m);
+CheckResult CheckDecoyPasswords(const DecoyPasswords& d, const MainPasswords& m);
+// Rules to UNLOCK: only that the passwords are present (strength rules may change over time).
+CheckResult CheckUnlockPasswords(const MainPasswords& m);
+
+std::string GeneratePassword(size_t length = 20);
+// Memorable passphrase of random words from the EFF list (12.9 bits per word; 6 words = 77 bits).
+std::string GeneratePassphrase(int words = 6);
+// Estimated bits of a passphrase made by GeneratePassphrase with `words` words.
+double PassphraseBits(int words);
+std::vector<uint8_t> KeyfileDigest(const std::vector<uint8_t>& content);
+
+// ---------------------------------------------------------------------------------------------
+// Progress / errors
+// ---------------------------------------------------------------------------------------------
+class Progress {
+public:
+    virtual ~Progress() = default;
+    virtual void Report(const std::string& stage, double fraction) = 0;
+    virtual bool Cancelled() const = 0;
+};
+
+class Error : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
+class Cancelled : public Error {
+public:
+    Cancelled() : Error("Operation cancelled.") {}
+};
+
+// ---------------------------------------------------------------------------------------------
+// Streaming I/O
+// ---------------------------------------------------------------------------------------------
+// Sequential source: Read() must deliver exactly `len` bytes or throw.
+class ByteSource {
+public:
+    virtual ~ByteSource() = default;
+    virtual uint64_t Size() const = 0;
+    virtual void Read(uint8_t* out, size_t len) = 0;
+};
+
+class ByteSink {
+public:
+    virtual ~ByteSink() = default;
+    virtual void Write(const uint8_t* data, size_t len) = 0;
+};
+
+class VectorSource : public ByteSource {
+public:
+    explicit VectorSource(const std::vector<uint8_t>& v) : m_v(v) {}
+    uint64_t Size() const override { return m_v.size(); }
+    void Read(uint8_t* out, size_t len) override
+    {
+        if (len > m_v.size() - m_pos) throw Error("Unexpected end of data.");
+        if (len) std::memcpy(out, m_v.data() + m_pos, len);
+        m_pos += len;
+    }
+private:
+    const std::vector<uint8_t>& m_v;
+    size_t m_pos = 0;
+};
+
+class VectorSink : public ByteSink {
+public:
+    void Write(const uint8_t* data, size_t len) override { bytes.insert(bytes.end(), data, data + len); }
+    std::vector<uint8_t> bytes;
+};
+
+// ---------------------------------------------------------------------------------------------
+// Operations
+// ---------------------------------------------------------------------------------------------
+struct LockOptions {
+    int noiseIndex = kDefaultNoiseLevel;
+    Kdf kdf = Kdf::Argon2id;      // the newest format using this KDF is used
+    CipherSuite mainSuite;
+    CipherSuite decoySuite;
+};
+
+struct UnlockInfo {
+    uint64_t plainSize = 0;
+    CipherSuite suite;
+    int formatId = 0;
+    int noiseIndex = 0;   // detected noise level
+};
+
+// Streams `data` (and `decoyData` when decoy.enabled) into a container written to `out`.
+// The decoy is locked with its own A/B/C, the main D and no keyfile.
+void Lock(ByteSource& data, ByteSource* decoyData, ByteSink& out,
+          const MainPasswords& main, const DecoyPasswords& decoy,
+          const LockOptions& options, Progress* progress = nullptr);
+
+// Streams the plain data of a container to `out`. The noise level and the cipher selection are
+// detected; `noiseHint` (-1 = none) is only tried first. If the final MAC fails after data was
+// written, an Error is thrown: the caller must discard what was written.
+UnlockInfo Unlock(ByteSource& locked, ByteSink& out, const MainPasswords& passwords,
+                  int noiseHint = -1, Progress* progress = nullptr);
+
+// A fake container, compatible (by size) with a plain stream of `plainSize` bytes.
+void WhiteNoise(uint64_t plainSize, int noiseIndex, ByteSink& out, Progress* progress = nullptr);
+
+// In-memory conveniences (tests, small data).
+std::vector<uint8_t> Lock(const std::vector<uint8_t>& data, const MainPasswords& main,
+                          const DecoyPasswords& decoy, const std::vector<uint8_t>* decoyData,
+                          const LockOptions& options, Progress* progress = nullptr);
+std::vector<uint8_t> Unlock(const std::vector<uint8_t>& locked, const MainPasswords& passwords,
+                            int noiseHint = -1, Progress* progress = nullptr, UnlockInfo* info = nullptr);
+std::vector<uint8_t> WhiteNoise(uint64_t plainSize, int noiseIndex);
+
+// Parameters of the KDF used for new containers with `k`.
+std::string KdfDescription(Kdf k);
+// "format 2 (Argon2id, since ChaffVault 2026.12.01)": readable name of a container format.
+std::string FormatName(int formatId);
+
+} // namespace chaff

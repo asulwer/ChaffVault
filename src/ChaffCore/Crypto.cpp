@@ -1,0 +1,517 @@
+#include "Internal.h"
+
+#include <cstdio>
+#include <cstring>
+
+#include "osrng.h"
+#include "rdrand.h"
+#include "cpu.h"
+#include "hkdf.h"
+#include "scrypt.h"
+#include "misc.h"
+#include "serpent.h"
+#include "twofish.h"
+#include "camellia.h"
+#include "aria.h"
+#include "cast.h"
+#include "chacha.h"
+#include "salsa.h"
+
+#include "argon2.h"
+
+namespace chaff {
+
+// =============================================================================================
+// Cipher catalogue
+// =============================================================================================
+const std::vector<CipherInfo>& AvailableCiphers()
+{
+    static const std::vector<CipherInfo> list = {
+        { 1, "AES-256",      "SPN, CTR" },
+        { 2, "Serpent-256",  "SPN, CTR" },
+        { 3, "Twofish-256",  "Feistel, CTR" },
+        { 4, "Camellia-256", "Feistel, CTR" },
+        { 5, "ARIA-256",     "SPN, CTR" },
+        { 6, "CAST-256",     "Feistel, CTR" },
+        { 7, "XChaCha20",    "ARX stream" },
+        { 8, "XSalsa20",     "ARX stream" },
+    };
+    return list;
+}
+
+const CipherInfo* FindCipher(int id)
+{
+    for (const CipherInfo& c : AvailableCiphers())
+        if (c.id == id) return &c;
+    return nullptr;
+}
+
+int CipherSuite::Count() const
+{
+    int n = 0;
+    for (int id : layers) if (id) ++n;
+    return n;
+}
+
+bool IsValidSuite(const CipherSuite& s, std::string* why)
+{
+    auto fail = [&](const char* m) { if (why) *why = m; return false; };
+    if (s.layers[0] == 0) return fail("Layer 1 must use a cipher");
+    bool gap = false;
+    for (int i = 0; i < kMaxCipherLayers; ++i) {
+        const int id = s.layers[i];
+        if (id == 0) { gap = true; continue; }
+        if (gap) return fail("Fill the layers in order (no empty layer before a used one)");
+        if (!FindCipher(id)) return fail("Unknown cipher");
+        for (int j = 0; j < i; ++j)
+            if (s.layers[j] == id) return fail("Each cipher can be used only once");
+    }
+    return true;
+}
+
+std::string SuiteName(const CipherSuite& s)
+{
+    std::string out;
+    for (int id : s.layers) {
+        if (!id) continue;
+        const CipherInfo* c = FindCipher(id);
+        if (!out.empty()) out += " + ";
+        out += c ? c->name : "?";
+    }
+    return out.empty() ? std::string("(none)") : out;
+}
+
+} // namespace chaff
+
+namespace chaff::detail {
+
+using namespace CryptoPP;
+
+// =============================================================================================
+// Progress helpers
+// =============================================================================================
+void CheckCancel(Progress* p)
+{
+    if (p && p->Cancelled()) throw chaff::Cancelled();
+}
+
+void Report(Progress* p, const char* stage, double fraction)
+{
+    if (!p) return;
+    if (p->Cancelled()) throw chaff::Cancelled();
+    p->Report(stage, fraction);
+}
+
+// =============================================================================================
+// KeyStream
+// =============================================================================================
+namespace { constexpr size_t kStreamBuffer = 64 * 1024; }
+
+KeyStream::KeyStream(const byte* key32, const byte* iv16)
+    : m_buf(kStreamBuffer), m_pos(kStreamBuffer)
+{
+    m_ctr.SetKeyWithIV(key32, 32, iv16, 16);
+}
+
+void KeyStream::Refill()
+{
+    std::memset(m_buf.data(), 0, m_buf.size());
+    m_ctr.ProcessData(m_buf.data(), m_buf.data(), m_buf.size());
+    m_pos = 0;
+}
+
+void KeyStream::Generate(byte* out, size_t len)
+{
+    const size_t avail = m_buf.size() - m_pos;
+    const size_t take = len < avail ? len : avail;
+    std::memcpy(out, m_buf.data() + m_pos, take);
+    m_pos += take;
+    out += take;
+    len -= take;
+    if (len) {
+        std::memset(out, 0, len);
+        m_ctr.ProcessData(out, out, len);
+    }
+}
+
+byte KeyStream::NextByte()
+{
+    if (m_pos >= m_buf.size()) Refill();
+    return m_buf[m_pos++];
+}
+
+uint32_t KeyStream::Next32()
+{
+    byte b[4];
+    Generate(b, 4);
+    return (uint32_t)b[0] | ((uint32_t)b[1] << 8) | ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24);
+}
+
+uint64_t KeyStream::Next64()
+{
+    return (uint64_t)Next32() | ((uint64_t)Next32() << 32);
+}
+
+double KeyStream::NextUnit()
+{
+    return ((double)(Next64() >> 11) + 0.5) * (1.0 / 9007199254740992.0);
+}
+
+void KeyStream::Seek(uint64_t byteOffset)
+{
+    m_ctr.Seek(byteOffset);
+    m_pos = m_buf.size();
+}
+
+std::unique_ptr<KeyStream> NewNoiseStream()
+{
+    SHA512 hash;
+    SecByteBlock seed(64);
+
+    AutoSeededRandomPool pool;
+    pool.GenerateBlock(seed, seed.size());
+    hash.Update(seed, seed.size());
+
+    try {
+#if CRYPTOPP_BOOL_X86 || CRYPTOPP_BOOL_X32 || CRYPTOPP_BOOL_X64
+        if (HasRDSEED()) { RDSEED r; r.GenerateBlock(seed, seed.size()); hash.Update(seed, seed.size()); }
+        else if (HasRDRAND()) { RDRAND r; r.GenerateBlock(seed, seed.size()); hash.Update(seed, seed.size()); }
+#endif
+    } catch (const CryptoPP::Exception&) {
+        // Fall back to the OS generator only.
+    }
+
+    SecByteBlock digest(SHA512::DIGESTSIZE);
+    hash.Final(digest);
+    return std::make_unique<KeyStream>(digest.data(), digest.data() + 32);
+}
+
+// =============================================================================================
+// Format versions
+// =============================================================================================
+std::atomic<bool> g_fastKdfForTests{ false };
+
+// Domain-separation label of format 1. These exact bytes are mixed into every key, tag and magic
+// of format 1 containers: they are frozen and must never change.
+static const char kFormat1Label[] = "\x4D\x4F\x42\x46\x33";
+
+std::vector<FormatSpec>& Formats()
+{
+    // Newest first. NEVER edit a released entry: files locked with it would stop opening.
+    // Segments of 65536 blocks: 60 Mb of container, <= 15 Mb of stream in memory.
+    static std::vector<FormatSpec> formats = {
+        // Argon2id: 256 MiB, 4 passes, 4 lanes (RFC 9106 style parameters, memory-hard).
+        { 2, Kdf::Argon2id, 256 * 1024, 4, 4, 65536, "CHV2", "ChaffVault 2026.12.01" },
+        // scrypt: N = 2^17, r = 8 (128 MiB). Frozen label bytes of the first release.
+        { 1, Kdf::Scrypt, 1ull << 17, 8, 1, 65536, kFormat1Label, "first release" },
+    };
+    return formats;
+}
+
+void FormatMagic(const FormatSpec& f, byte out[8])
+{
+    static const byte kSuffix[4] = { 0x03, 0x01, 0xA5, 0x3C };
+    for (int i = 0; i < 4; ++i) out[i] = (byte)f.label[i];
+    std::memcpy(out + 4, kSuffix, 4);
+}
+
+// =============================================================================================
+// Key derivation
+// =============================================================================================
+namespace {
+
+void AppendField(SecByteBlock& buf, size_t& pos, const byte* p, size_t n)
+{
+    const uint32_t len = (uint32_t)n;
+    for (int i = 0; i < 4; ++i) buf[pos++] = (byte)(len >> (8 * i));
+    if (n) std::memcpy(buf.data() + pos, p, n);
+    pos += n;
+}
+
+// Memory-hard derivation of a 64-byte master. The salt is the container salt + the format's
+// label + purpose + id, so every format and purpose gets independent output.
+SecByteBlock Derive64(const FormatSpec& f, const byte* secret, size_t secretLen,
+                      const byte* salt, const char* purpose)
+{
+    std::string s(reinterpret_cast<const char*>(salt), (size_t)kSaltSize);
+    s += f.label;
+    s += '/';
+    s += purpose;
+    s += '/';
+    s += (char)f.id;
+
+    const bool fast = g_fastKdfForTests.load();
+    SecByteBlock out(64);
+    if (f.kdf == Kdf::Scrypt) {
+        CryptoPP::Scrypt kdf;
+        kdf.DeriveKey(out, out.size(), secret, secretLen,
+                      reinterpret_cast<const byte*>(s.data()), s.size(),
+                      fast ? 1024 : f.cost, fast ? 8 : f.rounds, fast ? 1 : f.lanes);
+    } else {
+        const uint32_t t = fast ? 1u : (uint32_t)f.rounds;
+        const uint32_t m = fast ? 1024u : (uint32_t)f.cost;
+        const uint32_t p = fast ? 1u : (uint32_t)f.lanes;
+        const int rc = argon2id_hash_raw(t, m, p, secret, secretLen, s.data(), s.size(), out.data(), out.size());
+        if (rc != ARGON2_OK)
+            throw Error(std::string("Argon2id failed: ") + argon2_error_message(rc) +
+                        (rc == ARGON2_MEMORY_ALLOCATION_ERROR ? " (not enough memory)" : ""));
+    }
+    return out;
+}
+
+SecByteBlock Expand(const SecByteBlock& ikm, const byte* salt, const FormatSpec& f, const std::string& what, size_t len)
+{
+    std::string info = f.label;
+    info += '/';
+    info += std::to_string(f.id);
+    info += '/';
+    info += what;
+    SecByteBlock out(len);
+    HKDF<SHA512> kdf;
+    kdf.DeriveKey(out, len, ikm, ikm.size(), salt, (size_t)kSaltSize,
+                  reinterpret_cast<const byte*>(info.data()), info.size());
+    return out;
+}
+
+} // namespace
+
+SecByteBlock DeriveSetMaster(const FormatSpec& f, const byte* salt,
+                             const std::string& a, const std::string& b, const std::string& c,
+                             const std::string& d, const std::vector<uint8_t>& keyfile)
+{
+    SecByteBlock secret(5 * 4 + a.size() + b.size() + c.size() + d.size() + keyfile.size());
+    size_t pos = 0;
+    AppendField(secret, pos, reinterpret_cast<const byte*>(a.data()), a.size());
+    AppendField(secret, pos, reinterpret_cast<const byte*>(b.data()), b.size());
+    AppendField(secret, pos, reinterpret_cast<const byte*>(c.data()), c.size());
+    AppendField(secret, pos, reinterpret_cast<const byte*>(d.data()), d.size());
+    AppendField(secret, pos, keyfile.data(), keyfile.size());
+    return Derive64(f, secret.data(), pos, salt, "set");
+}
+
+SecByteBlock DeriveWhiteMaster(const FormatSpec& f, const byte* salt, const std::string& d)
+{
+    return Derive64(f, reinterpret_cast<const byte*>(d.data()), d.size(), salt, "whiten");
+}
+
+StreamKeys ExpandStreamKeys(const SecByteBlock& m, const byte* salt, const FormatSpec& id)
+{
+    StreamKeys k;
+    k.layerSeed      = Expand(m, salt, id, "layers", 64);
+    k.descriptorMask = Expand(m, salt, id, "descriptor", kDescriptorSize);
+    k.macKey         = Expand(m, salt, id, "hmac-sha512", 64);
+    k.scrambleKey    = Expand(m, salt, id, "scramble/key", 32);
+    k.scrambleIv     = Expand(m, salt, id, "scramble/iv", 16);
+    return k;
+}
+
+WhiteKeys ExpandWhiteKeys(const SecByteBlock& m, const byte* salt, const FormatSpec& id)
+{
+    WhiteKeys w;
+    w.key = Expand(m, salt, id, "whiten/key", 32);
+    w.iv  = Expand(m, salt, id, "whiten/iv", 16);
+    return w;
+}
+
+// =============================================================================================
+// Descriptor
+// =============================================================================================
+void EncodeDescriptor(const CipherSuite& s, const StreamKeys& keys, byte out[kDescriptorSize])
+{
+    std::memset(out, 0, kDescriptorSize);
+    out[0] = (byte)s.Count();
+    for (int i = 0; i < kMaxCipherLayers; ++i) out[1 + i] = (byte)s.layers[i];
+    xorbuf(out, keys.descriptorMask, kDescriptorSize);
+}
+
+bool DecodeDescriptor(const byte in[kDescriptorSize], const StreamKeys& keys, CipherSuite& s)
+{
+    byte d[kDescriptorSize];
+    std::memcpy(d, in, kDescriptorSize);
+    xorbuf(d, keys.descriptorMask, kDescriptorSize);
+    for (size_t i = 1 + kMaxCipherLayers; i < kDescriptorSize; ++i)
+        if (d[i] != 0) return false;
+    CipherSuite c;
+    for (int i = 0; i < kMaxCipherLayers; ++i) c.layers[i] = d[1 + i];
+    if (!IsValidSuite(c) || c.Count() != d[0]) return false;
+    s = c;
+    return true;
+}
+
+// =============================================================================================
+// Layer 1: cascade
+// =============================================================================================
+namespace {
+
+template <class C>
+std::unique_ptr<SymmetricCipher> MakeCtr(const SecByteBlock& key, const SecByteBlock& iv)
+{
+    auto p = std::make_unique<typename CTR_Mode<C>::Encryption>();
+    p->SetKeyWithIV(key, key.size(), iv, 16);
+    return p;
+}
+
+template <class C>
+std::unique_ptr<SymmetricCipher> MakeStream(const SecByteBlock& key, const SecByteBlock& iv)
+{
+    auto p = std::make_unique<typename C::Encryption>();
+    p->SetKeyWithIV(key, key.size(), iv, 24);
+    return p;
+}
+
+} // namespace
+
+Cascade::Cascade(const CipherSuite& suite, const StreamKeys& keys, const byte* salt, const FormatSpec& f)
+{
+    for (int slot = 0; slot < kMaxCipherLayers; ++slot) {
+        const int id = suite.layers[slot];
+        if (!id) continue;
+        const std::string base = "layer/" + std::to_string(slot) + "/" + std::to_string(id);
+        const SecByteBlock key = Expand(keys.layerSeed, salt, f, base + "/key", 32);
+        const SecByteBlock iv  = Expand(keys.layerSeed, salt, f, base + "/iv", 24);
+        switch (id) {
+        case 1: m_layers.push_back(MakeCtr<AES>(key, iv)); break;
+        case 2: m_layers.push_back(MakeCtr<Serpent>(key, iv)); break;
+        case 3: m_layers.push_back(MakeCtr<Twofish>(key, iv)); break;
+        case 4: m_layers.push_back(MakeCtr<Camellia>(key, iv)); break;
+        case 5: m_layers.push_back(MakeCtr<ARIA>(key, iv)); break;
+        case 6: m_layers.push_back(MakeCtr<CAST256>(key, iv)); break;
+        case 7: m_layers.push_back(MakeStream<XChaCha20>(key, iv)); break;
+        case 8: m_layers.push_back(MakeStream<XSalsa20>(key, iv)); break;
+        default: throw Error("Unknown cipher in the selection.");
+        }
+    }
+}
+
+Cascade::~Cascade() = default;
+
+void Cascade::Process(byte* data, size_t len)
+{
+    for (auto& c : m_layers) c->ProcessData(data, data, len);
+}
+
+// =============================================================================================
+// MACs
+// =============================================================================================
+namespace {
+// MAC header: label + "/" + what, 8-byte little-endian total length, format id.
+// For format 1 this reproduces the first release's MAC input byte for byte.
+std::string MacHeader(const FormatSpec& f, const char* what, uint64_t totalLen)
+{
+    std::string h = std::string(f.label) + "/" + what;
+    for (int i = 0; i < 8; ++i) h += (char)(byte)(totalLen >> (8 * i));
+    h += (char)f.id;
+    return h;
+}
+} // namespace
+
+void Tag0(const StreamKeys& keys, const FormatSpec& f, uint64_t totalLen, const byte* p, size_t n, byte out[32])
+{
+    HMAC<SHA512> mac(keys.macKey, keys.macKey.size());
+    const std::string head = MacHeader(f, "tag0", totalLen);
+    mac.Update(reinterpret_cast<const byte*>(head.data()), head.size());
+    mac.Update(p, n);
+    byte full[64];
+    mac.Final(full);
+    std::memcpy(out, full, 32);
+    SecureWipeBuffer(full, sizeof(full));
+}
+
+std::unique_ptr<HMAC<SHA512>> NewFinalMac(const StreamKeys& keys, const FormatSpec& f, uint64_t totalLen)
+{
+    auto mac = std::make_unique<HMAC<SHA512>>(keys.macKey, keys.macKey.size());
+    const std::string head = MacHeader(f, "final", totalLen);
+    mac->Update(reinterpret_cast<const byte*>(head.data()), head.size());
+    return mac;
+}
+
+// =============================================================================================
+// Layer 2: scrambling (per segment)
+// =============================================================================================
+void Scramble(byte* data, size_t len, const StreamKeys& keys, uint64_t segment, bool inverse,
+              Progress* progress, const char* stage, double from, double to)
+{
+    if (len < 2) return;
+
+    // Swap index for step i is j_i = PRF(i) mod (i + 1), with PRF(i) the i-th 64-bit word of
+    // the segment's scrambling keystream (IV tweaked by the segment index).
+    byte iv[16];
+    std::memcpy(iv, keys.scrambleIv.data(), 16);
+    for (int i = 0; i < 8; ++i) iv[8 + i] ^= (byte)(segment >> (8 * i));
+    KeyStream ks(keys.scrambleKey.data(), iv);
+
+    constexpr size_t kBatch = 1 << 16;
+    std::vector<uint64_t> r(kBatch);
+    const double span = to - from;
+    size_t done = 0;
+
+    auto step = [&](size_t i, uint64_t v) {
+        const size_t j = (size_t)(v % (uint64_t)(i + 1));
+        const byte t = data[i];
+        data[i] = data[j];
+        data[j] = t;
+    };
+
+    if (!inverse) {
+        size_t hi = len - 1;
+        for (;;) {
+            const size_t lo = (hi + 1 > kBatch) ? hi + 1 - kBatch : 1;
+            const size_t cnt = hi - lo + 1;
+            ks.Seek(8ull * lo);
+            ks.Generate(reinterpret_cast<byte*>(r.data()), 8 * cnt);
+            for (size_t i = hi;; --i) {
+                step(i, r[i - lo]);
+                if (i == lo) break;
+            }
+            done += cnt;
+            Report(progress, stage, from + span * (double)done / (double)len);
+            if (lo == 1) break;
+            hi = lo - 1;
+        }
+    } else {
+        for (size_t lo = 1; lo < len; lo += kBatch) {
+            const size_t hi = (lo + kBatch - 1 < len - 1) ? lo + kBatch - 1 : len - 1;
+            const size_t cnt = hi - lo + 1;
+            ks.Seek(8ull * lo);
+            ks.Generate(reinterpret_cast<byte*>(r.data()), 8 * cnt);
+            for (size_t i = lo; i <= hi; ++i) step(i, r[i - lo]);
+            done += cnt;
+            Report(progress, stage, from + span * (double)done / (double)len);
+        }
+    }
+}
+
+} // namespace chaff::detail
+
+namespace chaff {
+const char* KdfName(Kdf k)
+{
+    return k == Kdf::Argon2id ? "Argon2id" : "scrypt";
+}
+
+std::string KdfDescription(Kdf k)
+{
+    for (const detail::FormatSpec& f : detail::Formats()) {
+        if (f.kdf != k) continue;
+        char buf[160];
+        if (k == Kdf::Argon2id)
+            std::snprintf(buf, sizeof(buf), "Argon2id (m = %llu MiB, t = %llu, p = %llu)",
+                          (unsigned long long)(f.cost / 1024), (unsigned long long)f.rounds, (unsigned long long)f.lanes);
+        else
+            std::snprintf(buf, sizeof(buf), "scrypt (N = %llu, r = %llu, p = %llu: %llu MiB)",
+                          (unsigned long long)f.cost, (unsigned long long)f.rounds, (unsigned long long)f.lanes,
+                          (unsigned long long)(128 * f.cost * f.rounds / (1024 * 1024)));
+        return buf;
+    }
+    return KdfName(k);
+}
+
+std::string FormatName(int formatId)
+{
+    for (const detail::FormatSpec& f : detail::Formats())
+        if (f.id == formatId)
+            return "format " + std::to_string(formatId) + " (" + KdfName(f.kdf) + ", since " + f.introducedIn + ")";
+    return "format " + std::to_string(formatId) + " (unknown)";
+}
+
+} // namespace chaff

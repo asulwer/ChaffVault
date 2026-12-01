@@ -1,0 +1,132 @@
+// ChaffVault user interface (Dear ImGui): a Home screen with three guided tasks
+// (Lock a file, Unlock a file, Fake container). "Advanced options" reveals the expert settings;
+// when it is off, safe defaults are used and the hidden settings are ignored.
+#pragma once
+
+#include "Job.h"
+#include "Platform.h"
+#include "ChaffCore.h"
+
+#include "imgui.h"
+
+#include <functional>
+#include <string>
+#include <vector>
+
+struct PasswordBuf {
+    char s[chaff::kMaxPasswordLen + 1] = {};
+    std::string Str() const { return std::string(s); }
+};
+
+// Passwords and options of one task (the Lock and Unlock pages each have their own).
+struct SetupState {
+    PasswordBuf a, b, c, d;
+    bool enB = false, enC = false, enD = false;
+
+    bool decoyOn = false;
+    PasswordBuf da, db, dc;
+    bool denB = false, denC = false;
+
+    chaff::CipherSuite mainSuite;
+    chaff::CipherSuite decoySuite;
+    chaff::Kdf kdf = chaff::Kdf::Argon2id;
+
+    std::string keyfilePath;
+    std::vector<uint8_t> keyfileDigest;
+
+    int  noise = chaff::kDefaultNoiseLevel;
+    bool show = false;
+
+    // `advanced` false: only password A and the defaults count.
+    chaff::MainPasswords Main(bool advanced) const;
+    chaff::DecoyPasswords Decoy(bool advanced) const;
+    void Wipe();
+};
+
+struct FilePick {
+    std::string path;
+    int64_t size = -1;
+    void Set(const std::string& p);
+    void Refresh();
+};
+
+struct LockPage {
+    FilePick file, decoyFile;
+    std::string out;
+    bool outEdited = false;
+    SetupState setup;
+};
+
+struct UnlockPage {
+    FilePick file;
+    std::string out;
+    bool outEdited = false;
+    SetupState setup;
+};
+
+struct FakePage {
+    FilePick reference;
+    std::string out;
+    bool outEdited = false;
+    int noise = chaff::kDefaultNoiseLevel;
+};
+
+enum class Screen { Home, Lock, Unlock, Fake, About };
+
+class App {
+public:
+    explicit App(HWND hwnd);
+    ~App();
+
+    void SetFonts(ImFont* ui, ImFont* mono) { m_uiFont = ui; m_monoFont = mono; }
+    void Frame();
+    void OnFileDropped(const std::string& pathUtf8);
+    bool Busy() const { return m_job.Active(); }
+
+private:
+    // Screens
+    void DrawHome();
+    void DrawAbout();
+    void DrawLock();
+    void DrawUnlock();
+    void DrawFake();
+    bool PageHeader(const char* title, const char* subtitle);   // false = back to Home
+
+    // Shared sections
+    void DrawPassphrase(SetupState& s, bool forLock);
+    void DrawKeyfile(SetupState& s);
+    void DrawOutput(const char* id, std::string& out, bool& edited, const std::string& suggestion,
+                    const wchar_t* dialogTitle);
+
+    // Actions
+    std::string LockBlocker() const;
+    std::string UnlockBlocker() const;
+    std::string FakeBlocker() const;
+    void StartLock();
+    void StartUnlock();
+    void StartFake();
+    void ConfirmOverwrite(const std::string& path, std::function<void()> go);
+
+    // Modals
+    void ShowMessage(const std::string& title, const std::string& text, const std::string& revealPath = {});
+    void DrawModals();
+
+    HWND m_hwnd;
+    ImFont* m_uiFont = nullptr;
+    ImFont* m_monoFont = nullptr;
+
+    Screen m_screen = Screen::Home;
+    bool m_advanced = false;
+    LockPage m_lock;
+    UnlockPage m_unlock;
+    FakePage m_fake;
+
+    Job m_job;
+
+    bool m_msgPending = false;
+    std::string m_msgTitle, m_msgText, m_msgReveal;
+
+    bool m_confirmPending = false;
+    std::string m_confirmText;
+    std::function<void()> m_confirmYes;
+};

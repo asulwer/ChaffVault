@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Picked up automatically by every project under this folder, including the Crypto++ submodule.
+     It only adjusts the third-party build, so the submodules stay unmodified. -->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemDefinitionGroup Condition="'$(MSBuildProjectName)'=='cryptlib'">
+    <ClCompile>
+      <ForcedIncludeFiles>$(MSBuildThisFileDirectory)build\cryptopp_msvc_shim.h;%(ForcedIncludeFiles)</ForcedIncludeFiles>
+    </ClCompile>
+  </ItemDefinitionGroup>
+</Project>
