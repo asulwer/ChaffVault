@@ -81,3 +81,15 @@ settings are ignored: one passphrase, AES-256 + Serpent-256 + XChaCha20, Argon2i
 Logical stream (before scrambling): `[tag0 32][masked cipher descriptor 16][ciphertext][final tag 32]`.
 Keys: `set = KDF(A‖B‖C‖D‖keyfile)`, `white = KDF(D)`, then HKDF-SHA512 per purpose and per layer,
 all domain-separated by the format's label.
+## License
+
+ChaffVault is released under the [MIT License](LICENSE).
+
+It builds on third-party work under its own licenses:
+
+| Component | License |
+|---|---|
+| Dear ImGui (`external/imgui`) | MIT |
+| Crypto++ (`external/cryptopp`) | Boost Software License 1.0 (library compilation) |
+| Argon2 reference implementation (`external/argon2`) | CC0 1.0 or Apache 2.0 |
+| EFF Large Wordlist (embedded in `src/ChaffCore/Wordlist.cpp`) | CC BY 3.0 US, Electronic Frontier Foundation |
