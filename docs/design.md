@@ -34,11 +34,13 @@ for confidentiality.
 | Password hashing | Argon2id (m = 256 MiB, t = 4, p = 4) — or Argon2id (m = 1 GiB, t = 3, p = 4), or scrypt (N = 2^17, r = 8, p = 1) |
 | Key expansion | HKDF-SHA512 |
 | Encryption | Cascade of 1–3 keystreams: AES-256, Serpent-256, Twofish-256, Camellia-256, ARIA-256, CAST-256 in CTR mode; XChaCha20, XSalsa20 |
-| Authentication | HMAC-SHA512, truncated to 256 bits |
+| Authentication | HMAC-SHA512 and keyed BLAKE2b-512, each truncated to 256 bits (formats 4–6); HMAC-SHA512 alone (formats 1–3) |
+| Compression | DEFLATE (formats 4–6), only when it removes blocks |
+| Secret sharing | Shamir over GF(2^8), byte-wise, with a SHA-512 check |
 | Keyed permutations / PRF | AES-256-CTR keystream |
 | Randomness | Windows system RNG mixed with RDSEED/RDRAND through SHA-512, expanded with AES-256-CTR |
 
-Libraries: Crypto++ 8.9, Argon2 reference implementation (20190702).
+Libraries: Crypto++ 8.9.0 with later upstream fixes (commit `5873a73`), Argon2 reference implementation (20190702).
 
 ## Container layout
 
@@ -61,16 +63,19 @@ given `d` can be inferred from the size.
 
 ```
 secret  = LP(A) || LP(B) || LP(C) || LP(D) || LP(keyfileDigest)        LP = 4-byte length prefix
-setKey  = KDF(secret, salt || label || "/set/"    || id)                -> 64 bytes
-whiteKey= KDF(D,      salt || label || "/whiten/" || id)                -> 64 bytes
+setKey  = KDF(secret, salt || kdfLabel || "/set/"    || kdfId)        -> 64 bytes
+whiteKey= KDF(D,      salt || kdfLabel || "/whiten/" || kdfId)        -> 64 bytes
 keyfileDigest = SHA-512(fixedLabel || keyfile contents)                 (empty if no keyfile)
 ```
 
 Disabled passwords B, C, D are replaced by A. `label` and `id` identify the container format (see
-[formats](#formats)). From `setKey`, HKDF-SHA512 (salt = container salt, info = label/id/purpose)
-derives: the layer seed (and from it one 256-bit key and IV per cascade layer, bound to the layer slot and
-cipher id), a 16-byte descriptor mask, the 64-byte MAC key, and the scrambling key and IV. From
-`whiteKey`: the whitening key and IV.
+[formats](#formats)); `kdfLabel` and `kdfId` are the format's own, except for formats 4–6, which reuse those
+of formats 2, 1 and 3 so that one derivation tries both formats of a pair. From `setKey`, HKDF-SHA512
+(salt = container salt, info = **this format's** label/id/purpose) derives: the layer seed (and from it one
+256-bit key and IV per cascade layer, bound to the layer slot and cipher id), a 16-byte descriptor mask, the
+64-byte HMAC key, the 64-byte BLAKE2b key (formats 4–6), and the scrambling key and IV. From `whiteKey`:
+the whitening key and IV. Every key of format 4 is therefore independent of the keys of format 2, although
+the memory-hard part is shared.
 
 All passwords are hashed **in one derivation**, so independent passwords multiply the attacker's work
 (no per-password precomputation). `whiteKey` depends on D alone because the secret and the decoy must
@@ -78,25 +83,37 @@ share the same whitening permutation.
 
 ## Payload stream
 
-Each payload (secret or decoy) is encoded as a logical stream of `X = n·d` bytes:
+Each payload (secret or decoy) is encoded as a logical stream of `X = n·d` bytes. `T` is the tag size:
+64 bytes in formats 4–6 (layout 2), 32 bytes in formats 1–3 (layout 1).
 
 ```
-offset 0      tag0[32]
-offset 32     descriptor[16]                 = (count, id1, id2, id3, 0^12) XOR mask
-offset 48     ciphertext[X - 80]             = inner XOR K1 XOR K2 XOR K3
-offset X-32   finalTag[32]
+offset 0      tag0[T]
+offset T      descriptor[16]                 = (count, id1, id2, id3, 0^12) XOR mask
+offset T+16   ciphertext[X - 2T - 16]        = inner XOR K1 XOR K2 XOR K3
+offset X-T    finalTag[T]
 
-inner = magic[8] || LE64(P) || random[160] || plaintext[P] || random padding
+inner (layout 1) = magic[8] || LE64(P) || random[160] || plaintext[P] || random padding
+inner (layout 2) = magic[8] || LE64(S) || flags[1] || LE64(P) || random[87] || stored[S] || random padding
 magic = label[0..4] || 03 01 A5 3C
 ```
 
+The overhead is 256 bytes in both layouts, so sizes do not depend on the format. In layout 2, `stored` is
+the plaintext itself (`S = P`, flags 0) or its raw DEFLATE stream (flags bit 0). Lock compresses only when
+that removes at least one block from the container; deciding takes a first pass that counts the compressed
+bytes and gives up after 8 MiB if the data does not compress. The container fits the larger of the two
+stored payloads (secret and decoy). Unlock inflates into the output and stops at `P` bytes.
+
 * `K1..K3` are the keystreams of the selected ciphers, each with an independent key. XOR of independent
   keystreams is at least as strong as the strongest one.
-* `finalTag = HMAC(macKey, label||"/final"||LE64(X)||id || stream[32 .. X-32))` (encrypt-then-MAC over the
+* `finalTag = MAC(label||"/final"||LE64(X)||id || stream[T .. X-T))` (encrypt-then-MAC over the
   descriptor and all ciphertext).
-* `tag0 = HMAC(macKey, label||"/tag0"||LE64(X)||id || stream[32 .. min(L0, X-32)))` authenticates the
-  first segment, so a wrong password, aspect or noise level is rejected before any output, and the
-  descriptor is authenticated before use.
+* `tag0 = MAC(label||"/tag0"||LE64(X)||id || stream[T .. min(L0, X-T)))` authenticates the first segment,
+  so a wrong password, aspect or noise level is rejected before any output, and the descriptor and the
+  inner header are authenticated before use.
+* `MAC` is HMAC-SHA512 truncated to 32 bytes; in layout 2 it is followed by keyed BLAKE2b-512 truncated to
+  32 bytes, over the same input. HMAC-SHA512 (Merkle–Damgård, SHA-2) and BLAKE2b (ARX, derived from ChaCha)
+  share no design: forging a tag requires breaking both, as the cipher cascade requires breaking every
+  cipher.
 
 ## Segments, scrambling and noise
 
@@ -133,15 +150,20 @@ by this search (at most 153 tag checks on one segment per format after the key d
 A format fixes the KDF parameters, the segment size and the domain-separation `label`. Formats are never
 modified after release; new ones are added. Golden containers for each format are part of the test suite.
 
-| id | KDF | label | status |
-|---|---|---|---|
-| 2 | Argon2id 256 MiB, t = 4, p = 4 | `CHV2` | default |
-| 1 | scrypt N = 2^17, r = 8 | frozen legacy bytes | supported |
-| 3 | Argon2id 1 GiB, t = 3, p = 4 | `CHV3` | optional |
+| id | KDF | label | layout | status |
+|---|---|---|---|---|
+| 4 | Argon2id 256 MiB, t = 4, p = 4 (derivation of format 2) | `CHV4` | 2 | default |
+| 2 | Argon2id 256 MiB, t = 4, p = 4 | `CHV2` | 1 | supported |
+| 5 | scrypt N = 2^17, r = 8 (derivation of format 1) | `CHV5` | 2 | optional |
+| 1 | scrypt N = 2^17, r = 8 | frozen legacy bytes | 1 | supported |
+| 6 | Argon2id 1 GiB, t = 3, p = 4 (derivation of format 3) | `CHV6` | 2 | optional |
+| 3 | Argon2id 1 GiB, t = 3, p = 4 | `CHV3` | 1 | supported |
 
-Unlock tries the formats in this order (default first, most expensive last). Format 3 derives its keys
-one after the other rather than in parallel, so it never needs more than 1 GiB at once; if that memory is
-not available, Unlock skips the format and says so.
+Lock uses the first format with the chosen KDF (4, 5 or 6). Unlock tries the formats in this order (default
+first, most expensive last); each pair shares one derivation, so a wrong passphrase costs three derivations,
+as before formats 4–6 existed. The 1 GiB formats derive their keys one after the other rather than in
+parallel, so they never need more than 1 GiB at once; if that memory is not available, Unlock skips them
+and says so.
 
 ## Threat model
 
@@ -189,7 +211,10 @@ not available, Unlock skips the format and says so.
 * **Password strength estimation** is heuristic (pool size, length, repeats, sequences, keyboard walks,
   years, common words).
 * **Unlock timing** depends on which aspect and noise level the payload uses (local information only).
-* **Size overhead** is at least ~4× (by design of the noise layer).
+* **Size overhead** is at least ~4× (by design of the noise layer), of the compressed size when the data
+  compresses.
+* **Compression and size**: the container size reflects the compressed size, so it says something about
+  how compressible the data is (as it otherwise says something about its size).
 * **Memory hygiene**: engine keys live in locked pages (never paged out) and are wiped on release, but
   cipher key schedules, the Argon2 work area and passphrase copies made by the operating system are only
   wiped, not locked. Hibernation can still write memory to disk.

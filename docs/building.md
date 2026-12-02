@@ -69,8 +69,9 @@ never to make a failing test pass.
 ## Fuzzing
 
 `tests/Fuzz` is a libFuzzer + AddressSanitizer build of the engine (not part of the solution). It feeds
-random containers, damaged containers and random round trips to the engine and stops on any crash,
-memory error, or unlock that returns anything but the exact original data.
+random containers, damaged (compressed) containers, random round trips with and without compression, and
+random splits and joins of shares to the engine, and stops on any crash, memory error, unlock or join that
+returns anything but the exact original data, or join that rebuilds something from too few shares.
 
 ```powershell
 msbuild tests\Fuzz\Fuzz.vcxproj -p:Configuration=Release -p:Platform=x64
@@ -130,16 +131,23 @@ This confirms that the file was built by this repository's release workflow, and
 
 Every push and pull request is built and tested (`ci.yml`), and the code is scanned by CodeQL
 (`codeql.yml`). `fuzz.yml` fuzzes the engine on every engine change and weekly. Dependabot keeps the workflow actions current, and `dependencies.yml` opens an issue when
-Crypto++, Dear ImGui or Argon2 publish a new release.
+Crypto++, Dear ImGui or Argon2 publish a new release, and when a commit after the pinned one in Crypto++ or
+Argon2 looks like a fix.
 
 ## Third-party code
 
 | Component | Version | License |
 |---|---|---|
 | [Dear ImGui](https://github.com/ocornut/imgui) | v1.93.1 | MIT |
-| [Crypto++](https://github.com/weidai11/cryptopp) | 8.9 | Boost Software License 1.0 |
+| [Crypto++](https://github.com/weidai11/cryptopp) | 8.9.0 + upstream fixes (`5873a73`, 2026-10-02) | Boost Software License 1.0 |
 | [Argon2](https://github.com/P-H-C/phc-winner-argon2) | 20190702 | CC0 1.0 / Apache 2.0 |
 | [EFF Large Wordlist](https://www.eff.org/dice) | 2016 | CC BY 3.0 US (embedded in `src/ChaffCore/Wordlist.cpp`) |
+
+Crypto++ is pinned to a commit of its `master` branch rather than the 8.9.0 release (2023), for fixes
+that are not released yet: among them a wrong ChaCha/XChaCha20 keystream on the SSE2 code path
+([#1362](https://github.com/weidai11/cryptopp/issues/1362)) and a buffer overrun in the DEFLATE decoder
+([#1368](https://github.com/weidai11/cryptopp/issues/1368)). `CoreTests` checks that the AVX2, SSE2 and
+plain ChaCha code give the same keystream, using the upstream test vectors and an XChaCha20 case.
 
 The submodules are unmodified. Two forced-include headers in `build/` adapt them:
 `cryptopp_msvc_shim.h` (Visual Studio 2026 removed `stdext::make_checked_array_iterator`; applied to
@@ -150,7 +158,10 @@ the executable).
 
 Formats are listed in `Formats()` in `src/ChaffCore/Crypto.cpp`, newest first.
 
-1. Add a new entry at the top with a new id and label. **Never edit or remove an existing entry.**
+1. Add a new entry with a new id and label, before the entries it should be tried before (the first entry
+   with a KDF is the one Lock uses). To try it at no extra cost, give it the `kdfLabel`/`kdfId` of an
+   existing format with the same KDF and list it next to that format. **Never edit or remove an existing
+   entry.**
 2. Add the new format to `MakeGolden` / `TestGolden` in `tests/CoreTests/main.cpp` and generate its golden
    file with `--make-golden` (check that the existing golden files are unchanged).
 3. Run the tests.

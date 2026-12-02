@@ -200,13 +200,18 @@ std::vector<FormatSpec>& Formats()
     // NEVER edit a released entry: files locked with it would stop opening.
     // Lock uses the first entry with the requested KDF; Unlock tries the entries in this order, so
     // the default format comes first and the slowest one last (a wrong password costs them all).
+    // Each layout 2 format reuses the derivation of the layout 1 format with the same KDF and is
+    // listed just before it: trying both costs one derivation.
     // Segments of 65536 blocks: 60 Mb of container, <= 15 Mb of stream in memory.
     static std::vector<FormatSpec> formats = {
         // Argon2id: 256 MiB, 4 passes, 4 lanes (RFC 9106 style parameters, memory-hard). Default.
+        { 4, Kdf::Argon2id, 256 * 1024, 4, 4, 65536, "CHV4", "ChaffVault 2026.12.03", 2, "CHV2", 2 },
         { 2, Kdf::Argon2id, 256 * 1024, 4, 4, 65536, "CHV2", "ChaffVault 2026.12.01" },
         // scrypt: N = 2^17, r = 8 (128 MiB). Frozen label bytes of the first release.
+        { 5, Kdf::Scrypt, 1ull << 17, 8, 1, 65536, "CHV5", "ChaffVault 2026.12.03", 2, kFormat1Label, 1 },
         { 1, Kdf::Scrypt, 1ull << 17, 8, 1, 65536, kFormat1Label, "first release" },
         // Argon2id: 1 GiB, 3 passes, 4 lanes. Optional, for passphrases that must resist more.
+        { 6, Kdf::Argon2idStrong, 1024 * 1024, 3, 4, 65536, "CHV6", "ChaffVault 2026.12.03", 2, "CHV3", 3 },
         { 3, Kdf::Argon2idStrong, 1024 * 1024, 3, 4, 65536, "CHV3", "ChaffVault 2026.12.02" },
     };
     return formats;
@@ -238,11 +243,11 @@ SecByteBlock Derive64(const FormatSpec& f, const byte* secret, size_t secretLen,
                       const byte* salt, const char* purpose)
 {
     std::string s(reinterpret_cast<const char*>(salt), (size_t)kSaltSize);
-    s += f.label;
+    s += f.KdfLabel();
     s += '/';
     s += purpose;
     s += '/';
-    s += (char)f.id;
+    s += (char)f.KdfId();
 
     const bool fast = g_fastKdfForTests.load();
     SecByteBlock out(64);
@@ -306,6 +311,7 @@ StreamKeys ExpandStreamKeys(const SecByteBlock& m, const byte* salt, const Forma
     k.layerSeed      = Expand(m, salt, id, "layers", 64);
     k.descriptorMask = Expand(m, salt, id, "descriptor", kDescriptorSize);
     k.macKey         = Expand(m, salt, id, "hmac-sha512", 64);
+    if (id.layout >= 2) k.blakeKey = Expand(m, salt, id, "blake2b-512", 64);
     k.scrambleKey    = Expand(m, salt, id, "scramble/key", 32);
     k.scrambleIv     = Expand(m, salt, id, "scramble/iv", 16);
     return k;
@@ -411,24 +417,42 @@ std::string MacHeader(const FormatSpec& f, const char* what, uint64_t totalLen)
 }
 } // namespace
 
-void Tag0(const StreamKeys& keys, const FormatSpec& f, uint64_t totalLen, const byte* p, size_t n, byte out[32])
+StreamMac::StreamMac(const StreamKeys& keys, const FormatSpec& f, const char* what, uint64_t totalLen)
+    : m_hmac(keys.macKey, keys.macKey.size())
 {
-    HMAC<SHA512> mac(keys.macKey, keys.macKey.size());
-    const std::string head = MacHeader(f, "tag0", totalLen);
-    mac.Update(reinterpret_cast<const byte*>(head.data()), head.size());
-    mac.Update(p, n);
+    if (f.layout >= 2) m_blake = std::make_unique<BLAKE2b>(keys.blakeKey.data(), keys.blakeKey.size());
+    const std::string head = MacHeader(f, what, totalLen);
+    Update(reinterpret_cast<const byte*>(head.data()), head.size());
+}
+
+void StreamMac::Update(const byte* p, size_t n)
+{
+    m_hmac.Update(p, n);
+    if (m_blake) m_blake->Update(p, n);
+}
+
+void StreamMac::Final(byte* out)
+{
     byte full[64];
-    mac.Final(full);
+    m_hmac.Final(full);
     std::memcpy(out, full, 32);
+    if (m_blake) {
+        m_blake->Final(full);
+        std::memcpy(out + 32, full, 32);
+    }
     SecureWipeBuffer(full, sizeof(full));
 }
 
-std::unique_ptr<HMAC<SHA512>> NewFinalMac(const StreamKeys& keys, const FormatSpec& f, uint64_t totalLen)
+void Tag0(const StreamKeys& keys, const FormatSpec& f, uint64_t totalLen, const byte* p, size_t n, byte* out)
 {
-    auto mac = std::make_unique<HMAC<SHA512>>(keys.macKey, keys.macKey.size());
-    const std::string head = MacHeader(f, "final", totalLen);
-    mac->Update(reinterpret_cast<const byte*>(head.data()), head.size());
-    return mac;
+    StreamMac mac(keys, f, "tag0", totalLen);
+    mac.Update(p, n);
+    mac.Final(out);
+}
+
+std::unique_ptr<StreamMac> NewFinalMac(const StreamKeys& keys, const FormatSpec& f, uint64_t totalLen)
+{
+    return std::make_unique<StreamMac>(keys, f, "final", totalLen);
 }
 
 // =============================================================================================

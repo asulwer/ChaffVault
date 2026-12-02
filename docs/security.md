@@ -15,9 +15,10 @@ nav_order: 9
    random 48-byte salt that is different for every locked file. Password D is also hashed alone, for the
    noise layer it shares with the decoy. HKDF-SHA512 then derives a separate key for every purpose and
    every cipher layer.
-2. **Encryption.** The file is encrypted by a cascade of 1 to 3 ciphers with independent keys (default
-   AES-256, Serpent-256 and XChaCha20), then authenticated with HMAC-SHA512 (encrypt-then-MAC). The
-   cipher choice is stored masked and authenticated.
+2. **Encryption.** The file is compressed when that makes it smaller, then encrypted by a cascade of 1 to
+   3 ciphers with independent keys (default AES-256, Serpent-256 and XChaCha20), then authenticated twice,
+   with HMAC-SHA512 and with BLAKE2b (encrypt-then-MAC): a forgery would have to break two unrelated hash
+   functions. The cipher choice is stored masked and authenticated.
 3. **Scrambling.** The encrypted stream is shuffled by a keyed random permutation, piece by piece.
 4. **Noise.** The scrambled data is scattered into 960-byte blocks full of random noise, each block
    permuted by a key derived from password D. One slot per block corrects the byte statistics so that the
@@ -81,7 +82,7 @@ runs on your account (see above).
 
 ## Libraries
 
-ChaffVault uses well-known, reviewed implementations: [Crypto++](https://www.cryptopp.com/) 8.9 for the
+ChaffVault uses well-known, reviewed implementations: [Crypto++](https://www.cryptopp.com/) (8.9.0 with later upstream fixes) for the
 ciphers, HMAC, HKDF and scrypt, and the [Argon2 reference implementation](https://github.com/P-H-C/phc-winner-argon2).
 The source code is public: [github.com/asulwer/ChaffVault](https://github.com/asulwer/ChaffVault).
 

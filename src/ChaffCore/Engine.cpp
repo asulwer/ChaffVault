@@ -6,6 +6,8 @@
 #include <future>
 
 #include "misc.h"
+#include "zdeflate.h"
+#include "zinflate.h"
 
 namespace chaff {
 
@@ -14,20 +16,26 @@ using CryptoPP::byte;
 
 namespace {
 
-// Logical stream of X = blocks * data bytes (before scrambling):
-//   [     0,    32)  tag0  = HMAC(segment 0 bytes [32, min(L0, X-32)))
-//   [    32,    48)  cipher selection descriptor (masked)
-//   [    48,  X-32)  ciphertext = inner XOR cascade keystream
-//   [  X-32,     X)  final tag = HMAC(bytes [32, X-32))
-// inner = [magic 8][plain length 8][random 160][plain data][random padding]
-// Overhead 32 + 16 + 176 + 32 = 256 = kHeaderSize.
+// Logical stream of X = blocks * data bytes (before scrambling), T = tag size of the format
+// (32 for layout 1, 64 for layout 2):
+//   [     0,     T)  tag0  = MAC(segment 0 bytes [T, min(L0, X-T)))
+//   [     T,  T+16)  cipher selection descriptor (masked)
+//   [  T+16,   X-T)  ciphertext = inner XOR cascade keystream
+//   [   X-T,     X)  final tag = MAC(bytes [T, X-T))
+// inner, layout 1 = [magic 8][plain length 8][random 160][plain data][random padding]
+// inner, layout 2 = [magic 8][stored length 8][flags 1][original length 8][random 87][stored data][random padding]
+// Overhead 2T + 16 + inner header = 256 = kHeaderSize in both layouts.
 // The stream is cut in segments of segmentBlocks blocks; each segment is scrambled and
 // whitened on its own, so memory use does not depend on the file size.
-constexpr uint64_t kTagSize = 32;
-constexpr uint64_t kDescPos = 32;
-constexpr uint64_t kCipherPos = kDescPos + kDescriptorSize;   // 48
-constexpr uint64_t kInnerHeader = 176;                        // magic + length + random
+constexpr uint64_t kInnerHeaderMax = 176;
 constexpr size_t   kIoChunk = 1u << 20;
+constexpr byte     kFlagDeflate = 0x01;
+
+struct Layout {
+    uint64_t tag, desc, cipher, inner;
+    explicit Layout(const FormatSpec& f)
+        : tag(f.TagSize()), desc(tag), cipher(tag + kDescriptorSize), inner(kHeaderSize - 2 * tag - kDescriptorSize) {}
+};
 
 void PutLE64(byte* p, uint64_t v) { for (int i = 0; i < 8; ++i) p[i] = (byte)(v >> (8 * i)); }
 uint64_t GetLE64(const byte* p) { uint64_t v = 0; for (int i = 7; i >= 0; --i) v = (v << 8) | p[i]; return v; }
@@ -40,41 +48,161 @@ struct Segmentation {
 };
 
 // ---------------------------------------------------------------------------------------------
+// Lock side: the bytes stored for one data set, compressed with DEFLATE when that makes the
+// container smaller. Deciding takes a first pass that only counts the compressed bytes (nothing is
+// kept); the second pass compresses again while locking, which gives the same bytes.
+// ---------------------------------------------------------------------------------------------
+class Payload : public ByteSource {
+public:
+    Payload(ByteSource& src, bool tryCompress, int noiseIndex, Progress* progress, double from, double to)
+        : m_src(src), m_original(src.Size()), m_stored(src.Size())
+    {
+        if (!tryCompress || m_original == 0 || !src.Rewind()) return;
+        const uint64_t compressed = Measure(progress, from, to);
+        if (!src.Rewind()) throw Error("The data could not be read a second time.");
+        if (compressed && BlocksForPlain(compressed, noiseIndex) < BlocksForPlain(m_original, noiseIndex)) {
+            m_stored = compressed;
+            m_deflator = std::make_unique<CryptoPP::Deflator>();
+        }
+    }
+
+    uint64_t Size() const override { return m_stored; }
+    uint64_t Original() const { return m_original; }
+    bool Compressed() const { return m_deflator != nullptr; }
+
+    void Read(uint8_t* out, size_t len) override
+    {
+        if (!m_deflator) { m_src.Read(out, len); return; }
+        while (m_deflator->MaxRetrievable() < len) {
+            if (m_read == m_original) throw Error("The data changed while it was being locked.");
+            Pump();
+        }
+        m_deflator->Get(out, len);
+    }
+
+private:
+    void Pump()
+    {
+        const size_t n = (size_t)std::min<uint64_t>(kIoChunk, m_original - m_read);
+        m_buf.resize(kIoChunk);
+        m_src.Read(m_buf.data(), n);
+        m_read += n;
+        m_deflator->Put(m_buf.data(), n);
+        if (m_read == m_original) m_deflator->MessageEnd();
+        CryptoPP::SecureWipeBuffer(m_buf.data(), n);
+    }
+
+    // Compressed size, or 0 when the data does not compress (checked on the first 8 MiB).
+    uint64_t Measure(Progress* progress, double from, double to)
+    {
+        CryptoPP::Deflator d;
+        std::vector<byte> buf(kIoChunk);
+        uint64_t in = 0, out = 0;
+        while (in < m_original) {
+            const size_t n = (size_t)std::min<uint64_t>(kIoChunk, m_original - in);
+            m_src.Read(buf.data(), n);
+            in += n;
+            d.Put(buf.data(), n);
+            if (in == m_original) d.MessageEnd();
+            out += d.MaxRetrievable();
+            d.Skip(d.MaxRetrievable());
+            Report(progress, "Measuring compression", from + (to - from) * (double)in / (double)m_original);
+            if (in >= (8u << 20) && in < m_original && (double)out > 0.97 * (double)in) { out = 0; break; }
+        }
+        CryptoPP::SecureWipeBuffer(buf.data(), buf.size());
+        return out;
+    }
+
+    ByteSource& m_src;
+    uint64_t m_original, m_stored;
+    uint64_t m_read = 0;
+    std::unique_ptr<CryptoPP::Deflator> m_deflator;
+    std::vector<byte> m_buf;
+};
+
+// Unlock side: inflates compressed data into the real sink, never past the stored original size.
+class InflateSink : public ByteSink {
+public:
+    InflateSink(ByteSink& out, uint64_t originalLen) : m_out(out), m_limit(originalLen), m_buf(kIoChunk) {}
+    ~InflateSink() override { CryptoPP::SecureWipeBuffer(m_buf.data(), m_buf.size()); }
+
+    void Write(const uint8_t* data, size_t len) override
+    {
+        try { m_inflator.Put(data, len); }
+        catch (const CryptoPP::Exception&) { throw Damaged(); }
+        Drain();
+    }
+
+    void Finish()
+    {
+        try { m_inflator.MessageEnd(); }
+        catch (const CryptoPP::Exception&) { throw Damaged(); }
+        Drain();
+        if (m_written != m_limit) throw Damaged();
+    }
+
+private:
+    static Error Damaged() { return Error("Unlock failed: the container is damaged (bad compressed data)."); }
+
+    void Drain()
+    {
+        while (const size_t avail = (size_t)std::min<CryptoPP::lword>(m_inflator.MaxRetrievable(), m_buf.size())) {
+            if (avail > m_limit - m_written) throw Damaged();
+            m_inflator.Get(m_buf.data(), avail);
+            m_out.Write(m_buf.data(), avail);
+            m_written += avail;
+        }
+    }
+
+    ByteSink& m_out;
+    uint64_t m_limit, m_written = 0;
+    CryptoPP::Inflator m_inflator;
+    std::vector<byte> m_buf;
+};
+
+// ---------------------------------------------------------------------------------------------
 // Lock side: produces the logical stream of one data set (main or decoy), segment by segment.
 // ---------------------------------------------------------------------------------------------
 class StreamWriter {
 public:
-    StreamWriter(ByteSource& src, const SecByteBlock& master, const CipherSuite& suite,
+    StreamWriter(Payload& src, const SecByteBlock& master, const CipherSuite& suite,
                  const byte* salt, const FormatSpec& spec, uint64_t total, KeyStream& noise)
         : m_src(src), m_keys(ExpandStreamKeys(master, salt, spec)),
-          m_cascade(suite, m_keys, salt, spec), m_spec(spec), m_total(total),
+          m_cascade(suite, m_keys, salt, spec), m_spec(spec), m_lay(spec), m_total(total),
           m_len(src.Size()), m_noise(noise)
     {
         EncodeDescriptor(suite, m_keys, m_desc);
         FormatMagic(spec, m_header);
         PutLE64(m_header + 8, m_len);
-        noise.Generate(m_header + 16, kInnerHeader - 16);
+        if (spec.layout >= 2) {
+            m_header[16] = src.Compressed() ? kFlagDeflate : 0;
+            PutLE64(m_header + 17, src.Original());
+            noise.Generate(m_header + 25, (size_t)(m_lay.inner - 25));
+        } else {
+            noise.Generate(m_header + 16, (size_t)(m_lay.inner - 16));
+        }
         m_finalMac = NewFinalMac(m_keys, spec, total);
     }
 
     // Fills seg = logical bytes [a, b), then scrambles it as segment `index`.
     void Fill(byte* seg, uint64_t a, uint64_t b, uint64_t index)
     {
-        const uint64_t ctEnd = m_total - kTagSize;
+        const Layout& L = m_lay;
+        const uint64_t ctEnd = m_total - L.tag;
 
         // Inner plaintext + cascade over the ciphertext range.
-        const uint64_t lo = std::max(a, kCipherPos), hi = std::min(b, ctEnd);
+        const uint64_t lo = std::max(a, L.cipher), hi = std::min(b, ctEnd);
         if (lo < hi) {
             byte* out = seg + (lo - a);
-            uint64_t q = lo - kCipherPos;            // position in the inner stream
-            const uint64_t qEnd = hi - kCipherPos;
+            uint64_t q = lo - L.cipher;              // position in the inner stream
+            const uint64_t qEnd = hi - L.cipher;
             while (q < qEnd) {
-                if (q < kInnerHeader) {
-                    const uint64_t n = std::min(qEnd, kInnerHeader) - q;
+                if (q < L.inner) {
+                    const uint64_t n = std::min(qEnd, L.inner) - q;
                     std::memcpy(out, m_header + q, (size_t)n);
                     out += n; q += n;
-                } else if (q < kInnerHeader + m_len) {
-                    const uint64_t n = std::min(qEnd, kInnerHeader + m_len) - q;
+                } else if (q < L.inner + m_len) {
+                    const uint64_t n = std::min(qEnd, L.inner + m_len) - q;
                     m_src.Read(out, (size_t)n);
                     out += n; q += n;
                 } else {
@@ -87,18 +215,18 @@ public:
         }
 
         // Descriptor (segment 0 only).
-        if (a < kCipherPos) std::memcpy(seg + kDescPos - a, m_desc, kDescriptorSize);
+        if (a < L.cipher) std::memcpy(seg + L.desc - a, m_desc, kDescriptorSize);
 
-        // Final MAC covers [32, X-32) in order.
-        const uint64_t mlo = std::max(a, kDescPos), mhi = std::min(b, ctEnd);
+        // Final MAC covers [T, X-T) in order.
+        const uint64_t mlo = std::max(a, L.desc), mhi = std::min(b, ctEnd);
         if (mlo < mhi) m_finalMac->Update(seg + (mlo - a), (size_t)(mhi - mlo));
 
         // tag0 over the authenticated part of segment 0.
-        if (a == 0) Tag0(m_keys, m_spec, m_total, seg + kDescPos, (size_t)(std::min(b, ctEnd) - kDescPos), seg);
+        if (a == 0) Tag0(m_keys, m_spec, m_total, seg + L.desc, (size_t)(std::min(b, ctEnd) - L.desc), seg);
 
         // Final tag bytes (may straddle two segments).
         if (b > ctEnd) {
-            if (!m_finalDone) { byte full[64]; m_finalMac->Final(full); std::memcpy(m_final, full, kTagSize); m_finalDone = true; }
+            if (!m_finalDone) { m_finalMac->Final(m_final); m_finalDone = true; }
             const uint64_t from = std::max(a, ctEnd);
             std::memcpy(seg + (from - a), m_final + (from - ctEnd), (size_t)(b - from));
         }
@@ -107,16 +235,17 @@ public:
     }
 
 private:
-    ByteSource& m_src;
+    Payload& m_src;
     StreamKeys m_keys;
     Cascade m_cascade;
     const FormatSpec& m_spec;
+    Layout m_lay;
     uint64_t m_total, m_len;
     KeyStream& m_noise;
     byte m_desc[kDescriptorSize];
-    byte m_header[kInnerHeader];
-    std::unique_ptr<CryptoPP::HMAC<CryptoPP::SHA512>> m_finalMac;
-    byte m_final[kTagSize];
+    byte m_header[kInnerHeaderMax];
+    std::unique_ptr<StreamMac> m_finalMac;
+    byte m_final[64];
     bool m_finalDone = false;
 };
 
@@ -156,9 +285,6 @@ void Lock(ByteSource& data, ByteSource* decoyData, ByteSink& out,
     std::string why;
     if (!IsValidSuite(opt.mainSuite, &why)) throw Error("Main encryption: " + why);
 
-    const uint64_t blocks = BlocksForPlain(size, opt.noiseIndex);
-    const uint64_t total = blocks * d;
-
     const bool useDecoy = decoy.enabled;
     if (useDecoy) {
         const CheckResult decoyCheck = CheckDecoyPasswords(decoy, main);
@@ -167,7 +293,7 @@ void Lock(ByteSource& data, ByteSource* decoyData, ByteSink& out,
         if (!decoyData || decoyData->Size() == 0) throw Error("Decoy is enabled but the decoy data is empty.");
         // Any decoy that fits works (the rest is random padding). A decoy close to the secret's
         // size is more plausible: the UI shows that range as a hint.
-        if (BlocksForPlain(decoyData->Size(), opt.noiseIndex) > blocks) {
+        if (BlocksForPlain(decoyData->Size(), opt.noiseIndex) > BlocksForPlain(size, opt.noiseIndex)) {
             const Range r = DecoySizeRange(size, opt.noiseIndex);
             char buf[160];
             std::snprintf(buf, sizeof(buf), "The decoy is too large: it must be at most %llu bytes.",
@@ -182,13 +308,24 @@ void Lock(ByteSource& data, ByteSource* decoyData, ByteSink& out,
         if (f.kdf == opt.kdf) { chosen = &f; break; }
     if (!chosen) throw Error("No container format uses the requested key derivation.");
     const FormatSpec& spec = *chosen;
+
+    // What is stored: the data, or its DEFLATE stream when that makes the container smaller. The
+    // container fits the larger of the two stored sets.
+    const bool compress = opt.compress && spec.layout >= 2;
+    Payload mainPayload(data, compress, opt.noiseIndex, progress, 0.0, useDecoy ? 0.025 : 0.05);
+    std::unique_ptr<Payload> decoyPayload;
+    if (useDecoy) decoyPayload = std::make_unique<Payload>(*decoyData, compress, opt.noiseIndex, progress, 0.025, 0.05);
+    uint64_t blocks = BlocksForPlain(mainPayload.Size(), opt.noiseIndex);
+    if (useDecoy) blocks = std::max(blocks, BlocksForPlain(decoyPayload->Size(), opt.noiseIndex));
+    const uint64_t total = blocks * d;
+
     auto noise = NewNoiseStream();
     const size_t tail = (size_t)(noise->Next32() % (uint32_t)(kMaxTail + 1));
     byte salt[kSaltSize];
     noise->Generate(salt, kSaltSize);
 
     // Keys: the derivations run in parallel, unless they need too much memory at once.
-    Report(progress, "Deriving keys", 0.0);
+    Report(progress, "Deriving keys", 0.05);
     const std::string& D = main.EffD();
     const auto policy = RunKdfsInParallel(spec) ? std::launch::async : std::launch::deferred;
     auto fWhite = std::async(policy, [&] { return DeriveWhiteMaster(spec, salt, D); });
@@ -203,10 +340,10 @@ void Lock(ByteSource& data, ByteSource* decoyData, ByteSink& out,
     if (useDecoy) decoyMaster = fDecoy.get();
     CheckCancel(progress);
 
-    StreamWriter mainWriter(data, mainMaster, opt.mainSuite, salt, spec, total, *noise);
+    StreamWriter mainWriter(mainPayload, mainMaster, opt.mainSuite, salt, spec, total, *noise);
     std::unique_ptr<StreamWriter> decoyWriter;
     if (useDecoy)
-        decoyWriter = std::make_unique<StreamWriter>(*decoyData, decoyMaster, opt.decoySuite, salt, spec, total, *noise);
+        decoyWriter = std::make_unique<StreamWriter>(*decoyPayload, decoyMaster, opt.decoySuite, salt, spec, total, *noise);
 
     const int adjSlot = nl.slots - 1;
     const int aspectMain = (int)(noise->Next32() % (uint32_t)nl.aspects);
@@ -308,19 +445,31 @@ UnlockInfo Unlock(ByteSource& locked, ByteSink& out, const MainPasswords& passwo
     char stage[96];
     std::string skipped;   // formats that could not be tried for lack of memory
 
+    // Formats sharing a derivation (FormatSpec::SameKdf) are adjacent: derive once for both.
+    const FormatSpec* derivedFor = nullptr;
+    bool derivedOk = false;
+    SecByteBlock master, whiteMaster;
+
     for (size_t fi = 0; fi < formats.size(); ++fi) {
         const FormatSpec& spec = formats[fi];
         const double fbase = (double)fi / (double)formats.size();
-        Report(progress, "Deriving keys", fbase);
+        const Layout L(spec);
 
-        SecByteBlock master, whiteMaster;
-        try {
-            auto fWhite = std::async(RunKdfsInParallel(spec) ? std::launch::async : std::launch::deferred,
-                                     [&] { return DeriveWhiteMaster(spec, salt, D); });
-            master = DeriveSetMaster(spec, salt, passwords.EffA(), passwords.EffB(), passwords.EffC(), D,
-                                     passwords.keyfile);
-            whiteMaster = fWhite.get();
-        } catch (const KdfMemoryError&) {
+        if (!derivedFor || !derivedFor->SameKdf(spec)) {
+            Report(progress, "Deriving keys", fbase);
+            derivedFor = &spec;
+            derivedOk = false;
+            try {
+                auto fWhite = std::async(RunKdfsInParallel(spec) ? std::launch::async : std::launch::deferred,
+                                         [&] { return DeriveWhiteMaster(spec, salt, D); });
+                master = DeriveSetMaster(spec, salt, passwords.EffA(), passwords.EffB(), passwords.EffC(), D,
+                                         passwords.keyfile);
+                whiteMaster = fWhite.get();
+                derivedOk = true;
+            } catch (const KdfMemoryError&) {
+            }
+        }
+        if (!derivedOk) {
             // A file of another format must still open on a computer short of memory.
             skipped += skipped.empty() ? "" : ", ";
             skipped += FormatName(spec.id);
@@ -354,10 +503,10 @@ UnlockInfo Unlock(ByteSource& locked, ByteSink& out, const MainPasswords& passwo
                     std::memcpy(seg.data() + k * cd, body.data() + k * kBlockSize + (size_t)a * cd, (size_t)cd);
                 Scramble(seg.data(), (size_t)cL0, keys, 0, true, nullptr, "", 0, 0);
 
-                byte tag[kTagSize];
-                Tag0(keys, spec, ctotal, seg.data() + kDescPos, (size_t)(std::min(cL0, ctotal - kTagSize) - kDescPos), tag);
-                if (!CryptoPP::VerifyBufsEqual(tag, seg.data(), kTagSize)) continue;
-                if (!DecodeDescriptor(seg.data() + kDescPos, keys, suite)) continue;
+                byte tag[64];
+                Tag0(keys, spec, ctotal, seg.data() + L.desc, (size_t)(std::min(cL0, ctotal - L.tag) - L.desc), tag);
+                if (!CryptoPP::VerifyBufsEqual(tag, seg.data(), (size_t)L.tag)) continue;
+                if (!DecodeDescriptor(seg.data() + L.desc, keys, suite)) continue;
                 aspect = a;
                 level = li;
                 break;
@@ -368,16 +517,18 @@ UnlockInfo Unlock(ByteSource& locked, ByteSink& out, const MainPasswords& passwo
 
         const uint64_t d = (uint64_t)GetNoiseLevel(level).data;
         const uint64_t total = blocks * d;
-        const uint64_t ctEnd = total - kTagSize;
+        const uint64_t ctEnd = total - L.tag;
 
         // Found: stream every segment through MAC, cascade and the sink.
         Cascade cascade(suite, keys, salt, spec);
         auto finalMac = NewFinalMac(keys, spec, total);
         byte magic[8];
         FormatMagic(spec, magic);
-        byte header[kInnerHeader];
-        byte finalTag[kTagSize];
-        uint64_t plainLen = 0;
+        byte header[kInnerHeaderMax];
+        byte finalTag[64];
+        uint64_t plainLen = 0, originalLen = 0;
+        std::unique_ptr<InflateSink> inflater;
+        ByteSink* plainOut = &out;
         uint64_t prefixPos = nb0 * kBlockSize;   // prefix bytes already consumed
 
         for (uint64_t i = 0; i < segs.count; ++i) {
@@ -401,29 +552,40 @@ UnlockInfo Unlock(ByteSource& locked, ByteSink& out, const MainPasswords& passwo
                           (unsigned long long)(i + 1), (unsigned long long)segs.count);
             Report(progress, stage, 0.2 + 0.8 * (double)i / (double)segs.count);
 
-            const uint64_t mlo = std::max(a, kDescPos), mhi = std::min(b, ctEnd);
+            const uint64_t mlo = std::max(a, L.desc), mhi = std::min(b, ctEnd);
             if (mlo < mhi) finalMac->Update(seg.data() + (mlo - a), (size_t)(mhi - mlo));
 
-            const uint64_t lo = std::max(a, kCipherPos), hi = std::min(b, ctEnd);
+            const uint64_t lo = std::max(a, L.cipher), hi = std::min(b, ctEnd);
             if (lo < hi) {
                 byte* p = seg.data() + (lo - a);
                 cascade.Process(p, (size_t)(hi - lo));
-                uint64_t q = lo - kCipherPos;
-                const uint64_t qEnd = hi - kCipherPos;
+                uint64_t q = lo - L.cipher;
+                const uint64_t qEnd = hi - L.cipher;
                 while (q < qEnd) {
-                    if (q < kInnerHeader) {
-                        const uint64_t n = std::min(qEnd, kInnerHeader) - q;
+                    if (q < L.inner) {
+                        const uint64_t n = std::min(qEnd, L.inner) - q;
                         std::memcpy(header + q, p, (size_t)n);
                         p += n; q += n;
-                        if (q == kInnerHeader) {
+                        if (q == L.inner) {
                             plainLen = GetLE64(header + 8);
-                            if (std::memcmp(header, magic, sizeof(magic)) != 0 || plainLen == 0 ||
-                                plainLen > total - kHeaderSize)
-                                throw Error("Unlock failed: the container is damaged (bad inner header).");
+                            originalLen = plainLen;
+                            bool bad = std::memcmp(header, magic, sizeof(magic)) != 0 || plainLen == 0 ||
+                                       plainLen > total - kHeaderSize;
+                            if (!bad && spec.layout >= 2) {
+                                const byte flags = header[16];
+                                originalLen = GetLE64(header + 17);
+                                bad = (flags & ~kFlagDeflate) != 0 || originalLen == 0 ||
+                                      (!(flags & kFlagDeflate) && originalLen != plainLen);
+                                if (!bad && (flags & kFlagDeflate)) {
+                                    inflater = std::make_unique<InflateSink>(out, originalLen);
+                                    plainOut = inflater.get();
+                                }
+                            }
+                            if (bad) throw Error("Unlock failed: the container is damaged (bad inner header).");
                         }
-                    } else if (q < kInnerHeader + plainLen) {
-                        const uint64_t n = std::min(qEnd, kInnerHeader + plainLen) - q;
-                        out.Write(p, (size_t)n);
+                    } else if (q < L.inner + plainLen) {
+                        const uint64_t n = std::min(qEnd, L.inner + plainLen) - q;
+                        plainOut->Write(p, (size_t)n);
                         p += n; q += n;
                     } else {
                         q = qEnd;   // padding
@@ -440,12 +602,15 @@ UnlockInfo Unlock(ByteSource& locked, ByteSink& out, const MainPasswords& passwo
         byte expected[64];
         finalMac->Final(expected);
         CryptoPP::SecureWipeBuffer(seg.data(), seg.size());
-        if (!CryptoPP::VerifyBufsEqual(expected, finalTag, kTagSize))
+        if (!CryptoPP::VerifyBufsEqual(expected, finalTag, (size_t)L.tag))
             throw Error("Unlock failed: the container was modified or damaged (final MAC mismatch).");
+        if (inflater) inflater->Finish();
 
         Report(progress, "Done", 1.0);
         UnlockInfo info;
-        info.plainSize = plainLen;
+        info.plainSize = originalLen;
+        info.storedSize = plainLen;
+        info.compressed = inflater != nullptr;
         info.suite = suite;
         info.formatId = spec.id;
         info.noiseIndex = level;

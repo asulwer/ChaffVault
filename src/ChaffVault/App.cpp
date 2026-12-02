@@ -293,6 +293,20 @@ std::string UnlockSuggestion(const std::string& in)
     return UniquePath(in + ".unlocked");
 }
 
+std::string SharePath(const std::string& base, int i) { return base + "." + std::to_string(i); }
+
+// "report.pdf.3" -> "report.pdf": the name a share's file came from.
+std::string JoinSuggestion(const std::string& share)
+{
+    if (share.empty()) return {};
+    const size_t dot = share.find_last_of('.');
+    const size_t slash = share.find_last_of("\\/");
+    if (dot != std::string::npos && dot + 1 < share.size() && (slash == std::string::npos || dot > slash) &&
+        share.find_first_not_of("0123456789", dot + 1) == std::string::npos)
+        return UniquePath(share.substr(0, dot));
+    return UniquePath(share + ".joined");
+}
+
 std::string Duration(double s)
 {
     char b[48];
@@ -378,6 +392,7 @@ void App::Frame()
     case Screen::Lock:   DrawLock(); break;
     case Screen::Unlock: DrawUnlock(); break;
     case Screen::Fake:   DrawFake(); break;
+    case Screen::Split:  DrawSplit(); break;
     case Screen::About:  DrawAbout(); break;
     }
     ImGui::End();
@@ -391,6 +406,10 @@ void App::OnFileDropped(const std::string& path)
     case Screen::Unlock: m_unlock.file.Set(path); break;
     case Screen::Fake:   m_fake.reference.Set(path); break;
     case Screen::Lock:   m_lock.file.Set(path); break;
+    case Screen::Split:
+        if (m_split.join) { FilePick f; f.Set(path); m_split.parts.push_back(f); }
+        else m_split.file.Set(path);
+        break;
     default: {
         const std::string ext = ".locked";
         const bool looksLocked = path.size() > ext.size() &&
@@ -460,6 +479,8 @@ void App::DrawHome()
         m_screen = Screen::Unlock;
     if (entry("Fake container", "Create a noise file that looks locked.", "Nobody can tell it from a real one."))
         m_screen = Screen::Fake;
+    if (entry("Split or join", "Split a file into shares, any few of which rebuild it.", "One share alone reveals nothing."))
+        m_screen = Screen::Split;
     if (entry("About", "How ChaffVault protects your files.", "Algorithms, formats and credits."))
         m_screen = Screen::About;
 
@@ -494,9 +515,9 @@ void App::DrawAbout()
     ImGui::TextWrapped(
         "1. Your passphrase (plus any extra passwords and keyfile) goes through Argon2id or scrypt, which are "
         "deliberately slow and memory-hungry, so guessing passphrases is very expensive.\n\n"
-        "2. The file is encrypted by a cascade of 1 to 3 ciphers, each with its own key (default AES-256, "
-        "Serpent-256 and XChaCha20), and authenticated with HMAC-SHA512: any change or wrong passphrase is "
-        "detected.\n\n"
+        "2. The file is compressed when that makes it smaller, then encrypted by a cascade of 1 to 3 ciphers, "
+        "each with its own key (default AES-256, Serpent-256 and XChaCha20), and authenticated twice, with "
+        "HMAC-SHA512 and BLAKE2b: any change or wrong passphrase is detected.\n\n"
         "3. The encrypted data is shuffled and scattered among random noise. The locked file has no header and "
         "looks like random bytes, exactly like a fake container.\n\n"
         "4. Optionally, a decoy file is hidden in the same container with other passwords. Under pressure you can "
@@ -506,14 +527,17 @@ void App::DrawAbout()
     ImGui::TextWrapped(
         "Locked files store no version. Unlocking tries every container format this build knows, so files made "
         "by any older build always open. A file made by a newer build may use a format this one does not know.");
-    for (int id : { 3, 2, 1 }) ImGui::BulletText("%s", chaff::FormatName(id).c_str());
+    for (int id : { 6, 5, 4, 3, 2, 1 }) ImGui::BulletText("%s", chaff::FormatName(id).c_str());
 
     Section("Algorithms");
     for (const chaff::CipherInfo& c : chaff::AvailableCiphers()) ImGui::BulletText("Cipher: %s (%s)", c.name, c.family);
     ImGui::BulletText("Key derivation: %s (default)", chaff::KdfDescription(chaff::Kdf::Argon2id).c_str());
     ImGui::BulletText("Key derivation: %s (stronger)", chaff::KdfDescription(chaff::Kdf::Argon2idStrong).c_str());
     ImGui::BulletText("Key derivation: %s", chaff::KdfDescription(chaff::Kdf::Scrypt).c_str());
-    ImGui::BulletText("Authentication: HMAC-SHA512. Randomness: OS generator mixed with CPU RDSEED/RDRAND.");
+    ImGui::BulletText("Authentication: HMAC-SHA512 and keyed BLAKE2b-512 (formats 4 to 6; HMAC-SHA512 alone before).");
+    ImGui::BulletText("Compression: DEFLATE, only when it makes the locked file smaller (formats 4 to 6).");
+    ImGui::BulletText("Secret sharing: Shamir's scheme over GF(2^8), with a SHA-512 check.");
+    ImGui::BulletText("Randomness: OS generator mixed with CPU RDSEED/RDRAND.");
 
     Section("Credits");
     ImGui::TextWrapped("Built with Dear ImGui, Crypto++ and the Argon2 reference implementation. "
@@ -607,7 +631,7 @@ void App::DrawKeyfile(SetupState& s)
 }
 
 void App::DrawOutput(const char* id, std::string& out, bool& edited, const std::string& suggestion,
-                     const wchar_t* dialogTitle)
+                     const wchar_t* dialogTitle, bool existsNote)
 {
     ImGui::PushID(id);
     if (!edited) out = suggestion;
@@ -626,7 +650,8 @@ void App::DrawOutput(const char* id, std::string& out, bool& edited, const std::
         if (ImGui::SmallButton("Use the suggested name")) edited = false;
         ImGui::SameLine();
     }
-    if (platform::FileExists(out)) ColoredText(kAmber, "A file with this name already exists: you will be asked before it is replaced.");
+    if (existsNote && platform::FileExists(out))
+        ColoredText(kAmber, "A file with this name already exists: you will be asked before it is replaced.");
     else ImGui::TextDisabled("Any name works: the name is not stored inside the file.");
     ImGui::PopID();
 }
@@ -703,6 +728,12 @@ void App::DrawLock()
                  : "");
         HelpMarker(kdfHelp.c_str());
         NoiseSlider(s.noise);
+        ImGui::SetCursorPosX(LabelWidth());
+        ImGui::Checkbox("Compress before locking", &s.compress);
+        ImGui::SameLine();
+        HelpMarker("On by default. Text, documents and databases are compressed first, which makes the locked file "
+                   "smaller. Photos, videos and archives are already compressed: they are detected and stored as they "
+                   "are. Locking a compressible file reads it twice (once to measure, once to lock).");
     }
 
     Section("3. Save the locked file as", "A new file is created. The original file is never modified.");
@@ -711,7 +742,9 @@ void App::DrawLock()
         const int noise = m_advanced ? s.noise : chaff::kDefaultNoiseLevel;
         const uint64_t hi = chaff::LockedBinarySizeMax((uint64_t)p.file.size, noise);
         const uint64_t freeSpace = platform::FreeDiskSpace(p.out.empty() ? p.file.path : p.out);
-        std::string line = "Locked file: about " + FormatBytes(hi) + " bytes";
+        const bool compress = !m_advanced || s.compress;
+        std::string line = (compress ? "Locked file: up to " : "Locked file: about ") + FormatBytes(hi) + " bytes" +
+                           (compress ? " (smaller if it compresses)" : "");
         if (freeSpace != UINT64_MAX) line += "  -  free space: " + FormatBytes(freeSpace) + " bytes";
         if (freeSpace != UINT64_MAX && freeSpace < hi) ColoredText(kRed, line + "  (not enough space)");
         else ImGui::TextDisabled("%s", line.c_str());
@@ -770,6 +803,7 @@ void App::StartLock()
         opt.mainSuite = s.mainSuite;
         opt.decoySuite = s.decoySuite;
         opt.kdf = s.kdf;
+        opt.compress = s.compress;
     }
     const uint64_t needed = chaff::LockedBinarySizeMax((uint64_t)p.file.size, opt.noiseIndex);
     const uint64_t freeSpace = platform::FreeDiskSpace(p.out);
@@ -782,8 +816,9 @@ void App::StartLock()
     const std::string in = p.file.path, decoyIn = p.decoyFile.path, out = p.out;
     const chaff::MainPasswords main = s.Main(adv);
     const chaff::DecoyPasswords decoy = s.Decoy(adv);
+    const uint64_t size = (uint64_t)p.file.size;
 
-    auto go = [this, in, decoyIn, out, main, decoy, opt] {
+    auto go = [this, in, decoyIn, out, main, decoy, opt, size] {
         auto written = std::make_shared<uint64_t>(0);
         m_job.Start("Locking",
             [=](Job& job) {
@@ -795,10 +830,11 @@ void App::StartLock()
                 sink.Commit();
                 *written = sink.Written();
             },
-            [this, out, written, opt, decoy] {
+            [this, out, written, opt, decoy, size] {
                 std::string msg = "Your file is locked:\n" + out + "\n\n" + FormatBytes(*written) + " bytes  -  " +
                                   chaff::SuiteName(opt.mainSuite) + "  -  " + chaff::KdfName(opt.kdf) + "  -  noise " +
                                   std::to_string(chaff::GetNoiseLevel(opt.noiseIndex).percent) + "%";
+                if (*written < chaff::LockedBinarySize(size, opt.noiseIndex)) msg += "  -  compressed";
                 if (decoy.enabled) msg += "\nDecoy inside, encrypted with " + chaff::SuiteName(opt.decoySuite) + ".";
                 msg += "\n\nThe original file was not changed. Keep your passphrase safe.";
                 ShowMessage("Locked", msg, out);
@@ -883,8 +919,9 @@ void App::StartUnlock()
             },
             [this, out, info] {
                 ShowMessage("Unlocked",
-                    "Your file is unlocked:\n" + out + "\n\n" + FormatBytes(info->plainSize) + " bytes\n\nDetected: " +
-                    chaff::SuiteName(info->suite) + ", noise " +
+                    "Your file is unlocked:\n" + out + "\n\n" + FormatBytes(info->plainSize) + " bytes" +
+                    (info->compressed ? " (stored compressed: " + FormatBytes(info->storedSize) + " bytes)" : std::string()) +
+                    "\n\nDetected: " + chaff::SuiteName(info->suite) + ", noise " +
                     std::to_string(chaff::GetNoiseLevel(info->noiseIndex).percent) + "%, " +
                     chaff::FormatName(info->formatId) + ".",
                     out);
@@ -960,6 +997,201 @@ void App::StartFake()
             [this, out, written] {
                 ShowMessage("Fake container created", "Saved " + FormatBytes(*written) + " bytes of noise:\n" + out, out);
                 m_fake.outEdited = false;
+            });
+    };
+    if (platform::FileExists(out)) ConfirmOverwrite(out, go);
+    else go();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Split / join
+// ---------------------------------------------------------------------------------------------
+void App::DrawSplit()
+{
+    if (!PageHeader("Split or join", "Splits a file into shares: any chosen number of them rebuild it, fewer reveal nothing.")) {
+        m_screen = Screen::Home;
+        return;
+    }
+    SplitPage& p = m_split;
+    const float footer = ImGui::GetFrameHeight() * 1.6f + ImGui::GetStyle().ItemSpacing.y * 3;
+
+    int mode = p.join ? 1 : 0;
+    ImGui::RadioButton("Split a file into shares", &mode, 0);
+    ImGui::SameLine();
+    ImGui::RadioButton("Join shares into the file", &mode, 1);
+    p.join = mode == 1;
+
+    ImGui::BeginChild("##split", ImVec2(0, -footer));
+    if (!p.join) {
+        ImGui::TextWrapped("Example: split a keyfile or a locked file into 3 shares, any 2 of which rebuild it, and keep "
+                           "them in different places. Losing one share loses nothing; finding one share reveals nothing.");
+        Section("1. File to split", "Any file: a keyfile, a locked file, a document. Each share is as big as the file.");
+        FileRow("##file", p.file, m_hwnd, L"Select the file to split");
+
+        Section("2. Shares", "Shares look like random data and do not say how many exist or how many are needed. "
+                             "Write down how many are needed: with fewer, the file cannot be rebuilt.");
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Shares");
+        ImGui::SameLine(LabelWidth());
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12.0f);
+        ImGui::SliderInt("##n", &p.shares, 2, chaff::kMaxShares);
+        p.shares = std::clamp(p.shares, 2, chaff::kMaxShares);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Needed");
+        ImGui::SameLine(LabelWidth());
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12.0f);
+        ImGui::SliderInt("##k", &p.needed, 2, p.shares);
+        p.needed = std::clamp(p.needed, 2, p.shares);
+        ImGui::SetCursorPosX(LabelWidth());
+        ImGui::TextDisabled("Any %d of the %d shares rebuild the file; up to %d can be lost.", p.needed, p.shares,
+                            p.shares - p.needed);
+
+        Section("3. Save the shares as", "The shares get this name followed by .1, .2, ... The name is not stored inside them.");
+        DrawOutput("##out", p.out, p.outEdited, p.file.path, L"Base name of the shares", false);
+        if (!p.out.empty()) {
+            ImGui::TextDisabled("Creates %s ... %s", platform::FileName(SharePath(p.out, 1)).c_str(),
+                                platform::FileName(SharePath(p.out, p.shares)).c_str());
+            bool exists = false;
+            for (int i = 1; i <= p.shares && !exists; ++i) exists = platform::FileExists(SharePath(p.out, i));
+            if (exists) ColoredText(kAmber, "Some of these files already exist: you will be asked before they are replaced.");
+        }
+        if (p.file.size > 0) {
+            const uint64_t need = chaff::ShareSize((uint64_t)p.file.size) * (uint64_t)p.shares;
+            const uint64_t freeSpace = platform::FreeDiskSpace(p.out.empty() ? p.file.path : p.out);
+            std::string line = "Shares: " + FormatBytes(chaff::ShareSize((uint64_t)p.file.size)) + " bytes each, " +
+                               FormatBytes(need) + " in all";
+            if (freeSpace != UINT64_MAX && freeSpace < need) ColoredText(kRed, line + "  (not enough space)");
+            else ImGui::TextDisabled("%s", line.c_str());
+        }
+    } else {
+        Section("1. Shares", "Add at least as many shares of the file as were needed when it was split, in any order.");
+        int remove = -1;
+        for (size_t i = 0; i < p.parts.size(); ++i) {
+            ImGui::PushID((int)i);
+            if (ImGui::SmallButton("Remove")) remove = (int)i;
+            ImGui::SameLine();
+            ImGui::TextUnformatted(p.parts[i].path.c_str());
+            if (p.parts[i].size < 0) { ImGui::SameLine(); ImGui::TextColored(kRed, "(cannot be opened)"); }
+            ImGui::PopID();
+        }
+        if (remove >= 0) p.parts.erase(p.parts.begin() + remove);
+        if (p.parts.empty()) ImGui::TextDisabled("No shares yet: click Add a share, or drop shares on this window.");
+        std::string picked;
+        if (ImGui::Button("Add a share...") && platform::OpenFileDialog(m_hwnd, L"Select a share", picked)) {
+            FilePick f;
+            f.Set(picked);
+            p.parts.push_back(f);
+        }
+
+        Section("2. Save the rebuilt file as", "A new file is created. The shares are not changed.");
+        DrawOutput("##joinout", p.joinOut, p.joinOutEdited, p.parts.empty() ? std::string() : JoinSuggestion(p.parts[0].path),
+                   L"Save the rebuilt file as");
+    }
+    ImGui::EndChild();
+
+    ImGui::Separator();
+    const std::string blocker = p.join ? JoinBlocker() : SplitBlocker();
+    if (BigButton(p.join ? "Join" : "Split", blocker.empty())) {
+        if (p.join) StartJoin();
+        else StartSplit();
+    }
+    if (!blocker.empty()) {
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(kRed, "%s", blocker.c_str());
+    }
+}
+
+std::string App::SplitBlocker() const
+{
+    const SplitPage& p = m_split;
+    if (p.file.path.empty()) return "Choose the file to split.";
+    if (p.file.size < 0) return "The file cannot be opened.";
+    if (p.file.size == 0) return "The file is empty.";
+    if (p.out.empty()) return "Choose the name of the shares.";
+    for (int i = 1; i <= p.shares; ++i)
+        if (platform::SamePath(SharePath(p.out, i), p.file.path)) return "A share would replace the file itself.";
+    return {};
+}
+
+std::string App::JoinBlocker() const
+{
+    const SplitPage& p = m_split;
+    if (p.parts.size() < 2) return "Add at least 2 shares.";
+    for (const FilePick& f : p.parts) {
+        if (f.size < 0) return "A share cannot be opened.";
+        if (platform::SamePath(f.path, p.joinOut)) return "Save under a name that is not one of the shares.";
+    }
+    if (p.joinOut.empty()) return "Choose where to save the rebuilt file.";
+    return {};
+}
+
+void App::StartSplit()
+{
+    const SplitPage& p = m_split;
+    const uint64_t need = chaff::ShareSize((uint64_t)p.file.size) * (uint64_t)p.shares;
+    const uint64_t freeSpace = platform::FreeDiskSpace(p.out);
+    if (freeSpace != UINT64_MAX && freeSpace < need) {
+        ShowMessage("Not enough space", "The shares need " + FormatBytes(need) + " bytes, but only " +
+                    FormatBytes(freeSpace) + " are free on that drive.");
+        return;
+    }
+    const std::string in = p.file.path, base = p.out;
+    const int n = p.shares, k = p.needed;
+    auto go = [this, in, base, n, k] {
+        m_job.Start("Splitting",
+            [=](Job& job) {
+                platform::FileSource src(in);
+                std::vector<std::unique_ptr<platform::FileSink>> sinks;   // all deleted if anything fails
+                std::vector<chaff::ByteSink*> outs;
+                for (int i = 1; i <= n; ++i) {
+                    sinks.push_back(std::make_unique<platform::FileSink>(SharePath(base, i)));
+                    outs.push_back(sinks.back().get());
+                }
+                chaff::SplitShares(src, k, outs, &job);
+                for (auto& s : sinks) s->Commit();
+            },
+            [this, base, n, k] {
+                ShowMessage("Split",
+                    "The file is split into " + std::to_string(n) + " shares:\n" + SharePath(base, 1) + "\n...\n" +
+                    SharePath(base, n) + "\n\nAny " + std::to_string(k) + " of them rebuild it (Join). Keep them in "
+                    "different places, and remember that " + std::to_string(k) + " are needed. The original file was "
+                    "not changed.",
+                    SharePath(base, 1));
+                m_split.outEdited = false;
+            });
+    };
+    std::string existing;
+    for (int i = 1; i <= n; ++i)
+        if (platform::FileExists(SharePath(base, i))) existing += (existing.empty() ? "" : "\n") + SharePath(base, i);
+    if (!existing.empty()) ConfirmOverwrite(existing, go);
+    else go();
+}
+
+void App::StartJoin()
+{
+    const SplitPage& p = m_split;
+    std::vector<std::string> parts;
+    for (const FilePick& f : p.parts) parts.push_back(f.path);
+    const std::string out = p.joinOut;
+    auto go = [this, parts, out] {
+        auto written = std::make_shared<uint64_t>(0);
+        m_job.Start("Joining",
+            [=](Job& job) {
+                std::vector<std::unique_ptr<platform::FileSource>> srcs;
+                std::vector<chaff::ByteSource*> in;
+                for (const std::string& s : parts) {
+                    srcs.push_back(std::make_unique<platform::FileSource>(s));
+                    in.push_back(srcs.back().get());
+                }
+                platform::FileSink sink(out);   // deleted if the shares do not rebuild the file
+                chaff::JoinShares(in, sink, &job);
+                sink.Commit();
+                *written = sink.Written();
+            },
+            [this, out, written] {
+                ShowMessage("Joined", "The file is rebuilt:\n" + out + "\n\n" + FormatBytes(*written) + " bytes.", out);
+                m_split.joinOutEdited = false;
             });
     };
     if (platform::FileExists(out)) ConfirmOverwrite(out, go);

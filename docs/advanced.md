@@ -20,6 +20,7 @@ ChaffVault uses the defaults shown here and ignores anything changed in Advanced
 | Encryption | AES-256 + Serpent-256 + XChaCha20 |
 | Key derivation | Argon2id |
 | Noise | 300% |
+| Compression | On (only when it makes the locked file smaller) |
 
 Unlocking detects the encryption, key derivation and noise level automatically. Only the passwords and
 the keyfile must be provided.
@@ -53,7 +54,7 @@ key. With several layers, the data stays safe unless **every** chosen cipher is 
 * Mixing different designs (for example an SPN, a Feistel and an ARX cipher) gives the most independence.
 * The choice does not need to be remembered: it is stored inside the locked file, hidden and authenticated.
 
-Whatever the choice, every locked file is also authenticated with HMAC-SHA512: any modification is detected.
+Whatever the choice, every locked file is also authenticated with HMAC-SHA512 and BLAKE2b: any modification is detected.
 
 ## Key derivation
 
@@ -96,3 +97,16 @@ The noise level does not change the strength of the encryption. It changes how m
 "diluted" and how much room there is for a decoy. Unlocking finds the level automatically.
 
 Example: a 10 MB file becomes about 40 MB at 300% and about 100 MB at 900%.
+
+## Compression
+
+**Compress before locking** (on by default) compresses the file with DEFLATE before it is encrypted, when
+that makes the locked file smaller. Text, documents, spreadsheets and databases often shrink to a fraction
+of their size, and the locked file shrinks with them. Photos, videos and archives are already compressed:
+ChaffVault notices it (on the first 8 MiB) and stores them as they are.
+
+Locking a file that compresses reads it twice: once to measure the compressed size, once to lock. Unlocking
+detects compression by itself. A decoy is compressed the same way, separately.
+
+Compression needs container format 4 or later. Files locked by earlier versions are never compressed.
+

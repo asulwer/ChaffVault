@@ -9,8 +9,11 @@
 //      Unlock must either fail or still give back exactly the data (bytes outside the
 //      authenticated stream, such as noise, may change without effect). It must never return
 //      anything else.
-//   2  a fixed valid container damaged by the input (bit flips, truncation, appended bytes):
-//      same rule, fail or return exactly the original data.
+//   2  a fixed valid container (format 4, compressed) damaged by the input (bit flips, truncation,
+//      appended bytes): same rule, fail or return exactly the original data.
+//   3  secret sharing: the input is split into shares and joined back from a subset chosen by the
+//      input; enough shares must give back exactly the input, too few or a damaged share must fail
+//      cleanly. The input is also joined as if it were shares: that must fail cleanly or not crash.
 // Any violation calls abort(), which libFuzzer reports with the input that caused it.
 #include "ChaffCore.h"
 #include "Internal.h"
@@ -95,7 +98,7 @@ extern "C" int LLVMFuzzerInitialize(int*, char***)
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
 {
     if (size == 0) return 0;
-    const int mode = data[0] % 3;
+    const int mode = data[0] % 4;
     ++data;
     --size;
 
@@ -116,6 +119,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
         static const Kdf kdfs[] = { Kdf::Argon2id, Kdf::Scrypt, Kdf::Argon2idStrong };
         o.kdf = kdfs[data[3] % 3];
         const bool useDecoy = (data[4] & 1) != 0;
+        o.compress = (data[4] & 2) == 0;
         const size_t flipAt = data[5];
         data += 6;
         size -= 6;
@@ -139,6 +143,45 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
 
         container[(flipAt * 2654435761u) % container.size()] ^= 0x5A;
         FailOrExact(container, Main(), plain);
+        return 0;
+    }
+
+    if (mode == 3) {
+        if (size < 3) return 0;
+        const int n = 2 + data[0] % (kMaxShares - 1);
+        const int k = 2 + data[1] % (n - 1);
+        const unsigned pickMask = data[2];
+        data += 3;
+        size -= 3;
+
+        // Arbitrary bytes as shares: two halves of the input.
+        {
+            const std::vector<uint8_t> a(data, data + size / 2), b(data + size / 2, data + size);
+            VectorSource sa(a), sb(b);
+            VectorSink out;
+            try { JoinShares({ &sa, &sb }, out); } catch (const Error&) {}
+        }
+        if (size == 0) return 0;
+
+        const std::vector<uint8_t> plain(data, data + size);
+        std::vector<VectorSink> sinks(n);
+        std::vector<ByteSink*> outs;
+        for (auto& x : sinks) outs.push_back(&x);
+        VectorSource src(plain);
+        SplitShares(src, k, outs);
+
+        std::vector<VectorSource> picked;
+        picked.reserve(n);
+        for (int i = 0; i < n; ++i)
+            if ((pickMask >> (i % 8)) & 1) picked.emplace_back(sinks[i].bytes);
+        if (picked.size() < 2) return 0;
+        std::vector<ByteSource*> in;
+        for (auto& x : picked) in.push_back(&x);
+        VectorSink out;
+        bool ok = true;
+        try { JoinShares(in, out); } catch (const Error&) { ok = false; }
+        if ((int)picked.size() >= k) Require(ok && out.bytes == plain, "enough shares did not rebuild the data");
+        else Require(!ok, "too few shares rebuilt something");
         return 0;
     }
 
