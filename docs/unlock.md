@@ -17,6 +17,9 @@ Unlocking creates a **new, decrypted copy** of a locked file. The locked file is
 
 Click **Browse…** or drop it on the window. The name does not matter: locked files can be renamed.
 
+If the file was locked as [shares]({% link shares.md %}), choose **Shares of a locked file** and add at
+least as many shares as were needed, in any order.
+
 ## Step 2: type the passphrase
 
 Type the passphrase used when locking.
@@ -53,7 +56,8 @@ deliberately the same for every cause, so it reveals nothing to someone trying t
 3. **The keyfile**: it must be the exact same file, byte for byte. An edited, re-saved or re-encoded copy
    (for example a photo re-compressed by a messaging app) does not work.
 4. **The right file**: a [fake container]({% link fake-containers.md %}) can never be unlocked; a decoy
-   opens only with the decoy passwords.
+   opens only with the decoy passwords. With shares, ChaffVault says so when they do not rebuild the
+   locked file (too few, or from different locks).
 5. **A newer version**: a file locked by a newer ChaffVault may use a format this version does not know.
    Update ChaffVault. See [Versions and compatibility]({% link versions.md %}).
 

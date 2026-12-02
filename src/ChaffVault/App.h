@@ -1,5 +1,6 @@
-// ChaffVault user interface (Dear ImGui): a Home screen with guided tasks (Lock a file,
-// Unlock a file, Fake container, Split or join). "Advanced options" reveals the expert settings;
+// ChaffVault user interface (Dear ImGui): a Home screen with two guided tasks (Lock a file,
+// Unlock a file). Locking can also write the locked file as shares and create fake containers;
+// unlocking can read from shares. "Advanced options" reveals the expert settings;
 // when it is off, safe defaults are used and the hidden settings are ignored.
 #pragma once
 
@@ -53,38 +54,24 @@ struct FilePick {
 
 struct LockPage {
     FilePick file, decoyFile;
-    std::string out;
+    std::string out;               // the locked file, or the base name of its shares (out.1 .. out.N)
     bool outEdited = false;
     SetupState setup;
+    bool split = false;            // write the locked file as shares
+    int shares = 3, needed = 2;
+    int fakes = 0;                 // fake containers to create next to it
 };
 
 struct UnlockPage {
+    bool fromShares = false;
     FilePick file;
+    std::vector<FilePick> parts;   // shares of a locked file
     std::string out;
     bool outEdited = false;
     SetupState setup;
 };
 
-struct FakePage {
-    FilePick reference;
-    std::string out;
-    bool outEdited = false;
-    int noise = chaff::kDefaultNoiseLevel;
-};
-
-// Split a file into N shares (any K rebuild it), or join shares back.
-struct SplitPage {
-    bool join = false;
-    FilePick file;                 // split: the file
-    std::string out;               // split: base name, shares are out.1 .. out.N
-    bool outEdited = false;
-    int shares = 3, needed = 2;
-    std::vector<FilePick> parts;   // join: the shares
-    std::string joinOut;
-    bool joinOutEdited = false;
-};
-
-enum class Screen { Home, Lock, Unlock, Fake, Split, About };
+enum class Screen { Home, Lock, Unlock, About };
 
 class App {
 public:
@@ -96,6 +83,9 @@ public:
     void Frame();
     void OnFileDropped(const std::string& pathUtf8);
     bool Busy() const { return m_job.Active(); }
+    // Client height (pixels) the current page needs to show everything without scrolling. The window
+    // grows to it: the app never shows scrollbars.
+    float NeededHeight() const { return m_neededHeight; }
 
 private:
     // Screens
@@ -103,9 +93,9 @@ private:
     void DrawAbout();
     void DrawLock();
     void DrawUnlock();
-    void DrawFake();
-    void DrawSplit();
     bool PageHeader(const char* title, const char* subtitle);   // false = back to Home
+    bool BeginPage(const char* id, float footer);   // scroll-free child holding a page's content
+    void EndPage();                                 // records how much height the content needed
 
     // Shared sections
     void DrawPassphrase(SetupState& s, bool forLock);
@@ -117,14 +107,8 @@ private:
     // Actions
     std::string LockBlocker() const;
     std::string UnlockBlocker() const;
-    std::string FakeBlocker() const;
-    std::string SplitBlocker() const;
-    std::string JoinBlocker() const;
     void StartLock();
     void StartUnlock();
-    void StartFake();
-    void StartSplit();
-    void StartJoin();
     void ConfirmOverwrite(const std::string& path, std::function<void()> go);
 
     // Modals
@@ -136,12 +120,11 @@ private:
     ImFont* m_monoFont = nullptr;
 
     Screen m_screen = Screen::Home;
+    float m_neededHeight = 0.0f;
     bool m_advanced = false;
     bool m_captureProtected = true;   // window hidden from screen capture (Hardening.h)
     LockPage m_lock;
     UnlockPage m_unlock;
-    FakePage m_fake;
-    SplitPage m_split;
 
     Job m_job;
 

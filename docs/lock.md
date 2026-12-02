@@ -69,7 +69,16 @@ shows the new file in File Explorer.
 
 ## With Advanced options
 
-Advanced mode adds extra passwords, a keyfile, a decoy file, the cipher choice, the key derivation and the
-noise level to this same page. See [Advanced options]({% link advanced.md %}).
+Advanced mode adds extra passwords, a keyfile, a decoy file, the cipher choice, the key derivation, the
+noise level and compression to this same page. See [Advanced options]({% link advanced.md %}).
 
 ![Lock with Advanced options]({{ '/images/lock-advanced.jpg' | relative_url }})
+
+It also adds **Shares and fake containers**:
+
+* **Write as shares**: the locked file is written as several files, any chosen number of
+  which unlock it (with the passphrase); fewer reveal nothing. See [Shares]({% link shares.md %}).
+* **Fake containers**: files of pure noise, sized like the locked file and saved next to it, that nobody
+  can tell apart from it. See [Fake containers]({% link fake-containers.md %}).
+
+![Shares and fake containers]({{ '/images/lock-shares.jpg' | relative_url }})

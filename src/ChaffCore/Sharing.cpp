@@ -19,6 +19,10 @@ namespace chaff {
 using namespace detail;
 using CryptoPP::byte;
 
+const char* const kSharesDoNotMatch =
+    "These shares do not rebuild the locked file: some are missing (fewer than the number needed), "
+    "they come from different splits, or one is damaged.";
+
 namespace {
 
 constexpr size_t kChunk = 1u << 16;
@@ -48,169 +52,219 @@ const GF256& Field()
     return f;
 }
 
-// Multiplication table by a fixed element.
-void MulTable(byte m, byte table[256])
+using MulTable = std::array<byte, 256>;
+
+MulTable TableFor(byte m)
 {
-    for (int v = 0; v < 256; ++v) table[v] = Field().Mul((byte)v, m);
+    MulTable t;
+    for (int v = 0; v < 256; ++v) t[v] = Field().Mul((byte)v, m);
+    return t;
 }
 
-// The secret stream: the data, then the check.
-class CheckedSource {
-public:
-    explicit CheckedSource(ByteSource& src) : m_src(src), m_size(src.Size())
-    {
-        m_hash.Update(reinterpret_cast<const byte*>(kCheckLabel), sizeof(kCheckLabel));
-    }
-    uint64_t Size() const { return m_size + kCheckSize; }
-    void Read(byte* out, size_t len)
-    {
-        while (len) {
-            if (m_pos < m_size) {
-                const size_t n = (size_t)std::min<uint64_t>(len, m_size - m_pos);
-                m_src.Read(out, n);
-                m_hash.Update(out, n);
-                out += n; len -= n; m_pos += n;
-            } else {
-                if (m_pos == m_size) {
-                    byte full[CryptoPP::SHA512::DIGESTSIZE];
-                    m_hash.Final(full);
-                    std::memcpy(m_check, full, kCheckSize);
-                    CryptoPP::SecureWipeBuffer(full, sizeof(full));
-                }
-                const size_t off = (size_t)(m_pos - m_size);
-                const size_t n = std::min(len, kCheckSize - off);
-                if (n == 0) throw Error("Unexpected end of data.");
-                std::memcpy(out, m_check + off, n);
-                out += n; len -= n; m_pos += n;
-            }
-        }
-    }
-    ~CheckedSource() { CryptoPP::SecureWipeBuffer(m_check, sizeof(m_check)); }
-private:
-    ByteSource& m_src;
-    uint64_t m_size, m_pos = 0;
-    CryptoPP::SHA512 m_hash;
-    byte m_check[kCheckSize] = {};
-};
+void StartCheck(CryptoPP::SHA512& h) { h.Update(reinterpret_cast<const byte*>(kCheckLabel), sizeof(kCheckLabel)); }
 
 } // namespace
 
 uint64_t ShareSize(uint64_t dataSize) { return dataSize + kShareOverhead; }
 
-void SplitShares(ByteSource& data, int threshold, const std::vector<ByteSink*>& shares, Progress* progress)
+// =============================================================================================
+// Split
+// =============================================================================================
+struct ShareWriter::Impl {
+    std::vector<ByteSink*> shares;
+    std::vector<MulTable> mulX;
+    int k1 = 1;
+    std::unique_ptr<KeyStream> noise;
+    CryptoPP::SHA512 hash;
+    SecByteBlock coeffs;
+    std::vector<byte> y;
+    bool finished = false;
+
+    void Emit(const byte* data, size_t len)
+    {
+        while (len) {
+            const size_t n = std::min(len, kChunk);
+            noise->Generate(coeffs, n * (size_t)k1);   // coefficient j of byte t at coeffs[j * n + t]
+            for (size_t i = 0; i < shares.size(); ++i) {
+                const byte* mx = mulX[i].data();
+                // Horner: ((c(K-1) x + c(K-2)) x + ... + c1) x + s
+                for (size_t t = 0; t < n; ++t) {
+                    byte acc = 0;
+                    for (int j = k1 - 1; j >= 0; --j) acc = mx[acc ^ coeffs[(size_t)j * n + t]];
+                    y[t] = acc ^ data[t];
+                }
+                shares[i]->Write(y.data(), n);
+            }
+            data += n;
+            len -= n;
+        }
+    }
+};
+
+ShareWriter::ShareWriter(int threshold, const std::vector<ByteSink*>& shares) : m(std::make_unique<Impl>())
 {
     const int n = (int)shares.size();
     if (n < 2 || n > kMaxShares) throw Error("Choose between 2 and " + std::to_string(kMaxShares) + " shares.");
     if (threshold < 2 || threshold > n) throw Error("The number of shares needed must be between 2 and the number of shares.");
-    if (data.Size() == 0) throw Error("Nothing to split: the file is empty.");
+    m->shares = shares;
+    m->k1 = threshold - 1;
+    m->noise = NewNoiseStream();
+    m->coeffs.New(kChunk * (size_t)m->k1);
+    m->y.resize(kChunk);
+    StartCheck(m->hash);
 
-    auto noise = NewNoiseStream();
-
-    // Distinct random nonzero x coordinates.
+    // Distinct random nonzero x coordinates, each share's first byte.
     std::vector<byte> xs;
     while ((int)xs.size() < n) {
-        const byte x = noise->NextByte();
+        const byte x = m->noise->NextByte();
         if (x && std::find(xs.begin(), xs.end(), x) == xs.end()) xs.push_back(x);
     }
-    std::vector<std::array<byte, 256>> mulX(n);
     for (int i = 0; i < n; ++i) {
-        MulTable(xs[i], mulX[i].data());
+        m->mulX.push_back(TableFor(xs[i]));
         shares[i]->Write(&xs[i], 1);
     }
-
-    CheckedSource src(data);
-    const uint64_t total = src.Size();
-    const int k1 = threshold - 1;
-    SecByteBlock secret(kChunk), coeffs(kChunk * (size_t)k1);
-    std::vector<byte> y(kChunk);
-
-    for (uint64_t done = 0; done < total;) {
-        const size_t len = (size_t)std::min<uint64_t>(kChunk, total - done);
-        src.Read(secret, len);
-        noise->Generate(coeffs, len * (size_t)k1);   // coefficient j of byte t at coeffs[j * len + t]
-        for (int i = 0; i < n; ++i) {
-            const byte* m = mulX[i].data();
-            // Horner: ((c(K-1) x + c(K-2)) x + ... + c1) x + s
-            for (size_t t = 0; t < len; ++t) {
-                byte acc = 0;
-                for (int j = k1 - 1; j >= 0; --j) acc = m[acc ^ coeffs[(size_t)j * len + t]];
-                y[t] = acc ^ secret[t];
-            }
-            shares[i]->Write(y.data(), len);
-        }
-        done += len;
-        Report(progress, "Splitting", (double)done / (double)total);
-    }
-    CryptoPP::SecureWipeBuffer(y.data(), y.size());
 }
 
-void JoinShares(const std::vector<ByteSource*>& in, ByteSink& out, Progress* progress)
+ShareWriter::~ShareWriter()
 {
-    const char* const kNoMatch =
-        "These shares do not rebuild a file: some are missing (fewer than the number needed), "
-        "they come from different splits, or one is damaged.";
+    if (m && !m->y.empty()) CryptoPP::SecureWipeBuffer(m->y.data(), m->y.size());
+}
+
+void ShareWriter::Write(const uint8_t* data, size_t len)
+{
+    if (m->finished) throw Error("Shares already finished.");
+    m->hash.Update(data, len);
+    m->Emit(data, len);
+}
+
+void ShareWriter::Finish()
+{
+    if (m->finished) return;
+    byte full[CryptoPP::SHA512::DIGESTSIZE];
+    m->hash.Final(full);
+    m->Emit(full, kCheckSize);
+    CryptoPP::SecureWipeBuffer(full, sizeof(full));
+    m->finished = true;
+}
+
+void SplitShares(ByteSource& data, int threshold, const std::vector<ByteSink*>& shares, Progress* progress)
+{
+    if (data.Size() == 0) throw Error("Nothing to split: the file is empty.");
+    ShareWriter w(threshold, shares);
+    const uint64_t total = data.Size();
+    SecByteBlock buf(kChunk);
+    for (uint64_t done = 0; done < total;) {
+        const size_t n = (size_t)std::min<uint64_t>(kChunk, total - done);
+        data.Read(buf, n);
+        w.Write(buf, n);
+        done += n;
+        Report(progress, "Splitting", (double)done / (double)total);
+    }
+    w.Finish();
+}
+
+// =============================================================================================
+// Join
+// =============================================================================================
+struct JoinSource::Impl {
+    std::vector<ByteSource*> shares;
+    std::vector<MulTable> mulL;
+    uint64_t dataSize = 0, pos = 0;
+    CryptoPP::SHA512 hash;
+    std::vector<byte> y;
+    int verified = -1;   // -1 not yet, 0 failed, 1 ok
+
+    // Interpolates the next `len` bytes of (data || check) into out.
+    void Combine(byte* out, size_t len)
+    {
+        std::memset(out, 0, len);
+        for (size_t i = 0; i < shares.size(); ++i) {
+            shares[i]->Read(y.data(), len);
+            const byte* mul = mulL[i].data();
+            for (size_t t = 0; t < len; ++t) out[t] ^= mul[y[t]];
+        }
+    }
+};
+
+JoinSource::JoinSource(const std::vector<ByteSource*>& in) : m(std::make_unique<Impl>())
+{
     if (in.size() < 2) throw Error("Select at least 2 shares.");
     const uint64_t size = in[0]->Size();
     for (ByteSource* s : in)
-        if (s->Size() != size) throw Error(kNoMatch);
+        if (s->Size() != size) throw Error(kSharesDoNotMatch);
     if (size <= kShareOverhead) throw Error("This is not a share: it is too small.");
 
     // x coordinates; the same share given twice counts once.
-    std::vector<ByteSource*> shares;
     std::vector<byte> xs;
     for (ByteSource* s : in) {
         byte x;
         s->Read(&x, 1);
-        if (x == 0) throw Error(kNoMatch);
+        if (x == 0) throw Error(kSharesDoNotMatch);
         if (std::find(xs.begin(), xs.end(), x) != xs.end()) continue;
         xs.push_back(x);
-        shares.push_back(s);
+        m->shares.push_back(s);
     }
-    if (shares.size() < 2) throw Error("Select at least 2 different shares.");
+    if (m->shares.size() < 2) throw Error("Select at least 2 different shares.");
 
     // Lagrange coefficients at 0: L_i = prod_{j != i} x_j / (x_j - x_i), "-" being XOR in GF(2^8).
-    const size_t n = shares.size();
-    std::vector<std::array<byte, 256>> mulL(n);
-    for (size_t i = 0; i < n; ++i) {
+    for (size_t i = 0; i < xs.size(); ++i) {
         byte l = 1;
-        for (size_t j = 0; j < n; ++j)
+        for (size_t j = 0; j < xs.size(); ++j)
             if (j != i) l = Field().Mul(l, Field().Div(xs[j], (byte)(xs[j] ^ xs[i])));
-        MulTable(l, mulL[i].data());
+        m->mulL.push_back(TableFor(l));
     }
+    m->dataSize = size - kShareOverhead;
+    m->y.resize(kChunk);
+    StartCheck(m->hash);
+}
 
-    const uint64_t total = size - 1;             // data + check
-    const uint64_t dataSize = total - kCheckSize;
-    CryptoPP::SHA512 hash;
-    hash.Update(reinterpret_cast<const byte*>(kCheckLabel), sizeof(kCheckLabel));
-    SecByteBlock secret(kChunk);
-    std::vector<byte> y(kChunk);
+JoinSource::~JoinSource()
+{
+    if (m && !m->y.empty()) CryptoPP::SecureWipeBuffer(m->y.data(), m->y.size());
+}
+
+uint64_t JoinSource::Size() const { return m->dataSize; }
+
+void JoinSource::Read(uint8_t* out, size_t len)
+{
+    if (len > m->dataSize - m->pos) throw Error("Unexpected end of data.");
+    while (len) {
+        const size_t n = std::min(len, kChunk);
+        m->Combine(out, n);
+        m->hash.Update(out, n);
+        out += n;
+        len -= n;
+        m->pos += n;
+    }
+}
+
+bool JoinSource::Verify()
+{
+    if (m->verified >= 0) return m->verified == 1;
+    SecByteBlock rest(kChunk);
+    while (m->pos < m->dataSize) Read(rest, (size_t)std::min<uint64_t>(kChunk, m->dataSize - m->pos));
     byte check[kCheckSize];
+    m->Combine(check, kCheckSize);
+    byte expect[CryptoPP::SHA512::DIGESTSIZE];
+    m->hash.Final(expect);
+    m->verified = CryptoPP::VerifyBufsEqual(expect, check, kCheckSize) ? 1 : 0;
+    CryptoPP::SecureWipeBuffer(check, sizeof(check));
+    return m->verified == 1;
+}
 
+void JoinShares(const std::vector<ByteSource*>& shares, ByteSink& out, Progress* progress)
+{
+    JoinSource src(shares);
+    const uint64_t total = src.Size();
+    SecByteBlock buf(kChunk);
     for (uint64_t done = 0; done < total;) {
-        const size_t len = (size_t)std::min<uint64_t>(kChunk, total - done);
-        std::memset(secret, 0, len);
-        for (size_t i = 0; i < n; ++i) {
-            shares[i]->Read(y.data(), len);
-            const byte* m = mulL[i].data();
-            for (size_t t = 0; t < len; ++t) secret[t] ^= m[y[t]];
-        }
-        // Data part to the output and the hash, check part kept.
-        const size_t dataLen = done < dataSize ? (size_t)std::min<uint64_t>(len, dataSize - done) : 0;
-        if (dataLen) {
-            hash.Update(secret, dataLen);
-            out.Write(secret, dataLen);
-        }
-        for (size_t t = dataLen; t < len; ++t) check[done + t - dataSize] = secret[t];
-        done += len;
+        const size_t n = (size_t)std::min<uint64_t>(kChunk, total - done);
+        src.Read(buf, n);
+        out.Write(buf, n);
+        done += n;
         Report(progress, "Joining", (double)done / (double)total);
     }
-    CryptoPP::SecureWipeBuffer(y.data(), y.size());
-
-    byte expect[CryptoPP::SHA512::DIGESTSIZE];
-    hash.Final(expect);
-    const bool ok = CryptoPP::VerifyBufsEqual(expect, check, kCheckSize);
-    CryptoPP::SecureWipeBuffer(check, sizeof(check));
-    if (!ok) throw Error(kNoMatch);
+    if (!src.Verify()) throw Error(kSharesDoNotMatch);
 }
 
 } // namespace chaff

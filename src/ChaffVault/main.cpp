@@ -8,6 +8,8 @@
 #include "imgui_impl_win32.h"
 #include "imgui_impl_dx11.h"
 
+#include <algorithm>
+#include <cmath>
 #include <d3d11.h>
 #include <objbase.h>
 #include <shellapi.h>
@@ -149,6 +151,45 @@ void ApplyStyle(float scale)
     style.Colors[ImGuiCol_WindowBg] = ImVec4(0.94f, 0.94f, 0.93f, 1.0f);
     style.ScaleAllSizes(scale);
     style.FontScaleDpi = scale;
+    // Never a scrollbar: pages size the window to their content (FitWindowToContent). Should anything
+    // still overflow, it has no visible scrollbar (the mouse wheel still scrolls it).
+    style.ScrollbarSize = 0.0f;
+}
+
+// Sizes the window to the page: when the height the page needs changes (another page, Advanced options,
+// a section opened), the client area becomes that height, but never less than the starting size and never
+// more than the monitor's work area. That height is also the minimum the user can resize the window to,
+// so the content always fits and no scrollbar is ever needed.
+UINT g_minWindowH = 0;
+
+void FitWindowToContent(HWND hwnd, float neededClient)
+{
+    static int baseClientH = 0;
+    static int lastNeed = -1;
+    if (neededClient <= 0.0f || ::IsIconic(hwnd)) return;
+    RECT wr, cr;
+    ::GetWindowRect(hwnd, &wr);
+    ::GetClientRect(hwnd, &cr);
+    const int clientH = cr.bottom - cr.top;
+    if (baseClientH == 0) baseClientH = clientH;
+    const int frameH = (wr.bottom - wr.top) - clientH;
+    const int need = (int)std::ceil(neededClient);
+    g_minWindowH = (UINT)(need + frameH);
+    if (::IsZoomed(hwnd)) { lastNeed = need; return; }
+
+    int target = clientH;
+    if (need != lastNeed) target = std::max(need, baseClientH);   // the page changed: follow it
+    else if (clientH < need) target = need;                        // never smaller than the content
+    lastNeed = need;
+    if (target == clientH) return;
+
+    MONITORINFO mi{ sizeof(mi) };
+    ::GetMonitorInfoW(::MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi);
+    const int height = std::min(target + frameH, (int)(mi.rcWork.bottom - mi.rcWork.top));
+    if (height == wr.bottom - wr.top) return;
+    int top = wr.top;
+    if (top + height > mi.rcWork.bottom) top = std::max((int)mi.rcWork.top, (int)mi.rcWork.bottom - height);
+    ::SetWindowPos(hwnd, nullptr, wr.left, top, wr.right - wr.left, height, SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 } // namespace
@@ -170,6 +211,11 @@ static LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
         const float s = ImGui_ImplWin32_GetDpiScaleForHwnd(hWnd);
         mmi->ptMinTrackSize.x = (LONG)(720 * s);
         mmi->ptMinTrackSize.y = (LONG)(560 * s);
+        // Not smaller than the current page needs (FitWindowToContent), within the work area.
+        MONITORINFO mi{ sizeof(mi) };
+        if (g_minWindowH && ::GetMonitorInfoW(::MonitorFromWindow(hWnd, MONITOR_DEFAULTTONEAREST), &mi))
+            mmi->ptMinTrackSize.y = std::max(mmi->ptMinTrackSize.y,
+                                             std::min((LONG)g_minWindowH, mi.rcWork.bottom - mi.rcWork.top));
         return 0;
     }
     case WM_DROPFILES: {
@@ -281,6 +327,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR cmdLine, int)
             ImGui::NewFrame();
             app.Frame();
             ImGui::Render();
+            FitWindowToContent(hwnd, app.NeededHeight());
 
             const float clear[4] = { 0.94f, 0.94f, 0.93f, 1.0f };
             g_context->OMSetRenderTargets(1, &g_rtv, nullptr);

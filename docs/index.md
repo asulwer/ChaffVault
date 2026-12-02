@@ -16,7 +16,8 @@ Layered file encryption hidden in noise, with deniable decoys.
 
 ChaffVault locks a copy of any file with a passphrase. The locked file has no header, no name and no
 visible structure: it looks like random bytes. You can hide a second, harmless **decoy** file in the
-same locked file, and create **fake containers** that nobody can tell apart from real ones.
+same locked file, create **fake containers** that nobody can tell apart from real ones, and write the
+locked file as **shares**, any few of which unlock it.
 
 ![ChaffVault home screen]({{ '/images/home.jpg' | relative_url }})
 
@@ -24,7 +25,7 @@ same locked file, and create **fake containers** that nobody can tell apart from
 
 * **Lock a file**: choose a file, type or generate a passphrase, save. Your original is never changed.
 * **Unlock a file**: choose the locked file, type the passphrase. Everything else is detected.
-* **Fake container**: create a noise file that looks exactly like a locked one.
+* **Optionally, while locking**: hide a decoy, write the locked file as shares, create fake containers.
 
 ## Why it is different
 
@@ -47,7 +48,7 @@ same locked file, and create **fake containers** that nobody can tell apart from
 | Choose a good passphrase, use extra passwords or a keyfile | [Passphrases and keyfiles]({% link passphrases.md %}) |
 | Hide a decoy | [Decoys]({% link decoy.md %}) |
 | Make fake containers | [Fake containers]({% link fake-containers.md %}) |
-| Split a file into shares (any k of n rebuild it) | [Split and join]({% link split.md %}) |
+| Lock a file as shares (any k of n unlock it) | [Shares]({% link shares.md %}) |
 | Pick ciphers, key derivation, noise | [Advanced options]({% link advanced.md %}) |
 | Understand the protection and its limits | [Security]({% link security.md %}) |
 | Review the cryptography in detail | [Design and threat model]({% link design.md %}) |

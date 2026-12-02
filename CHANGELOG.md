@@ -5,6 +5,12 @@ older versions; see [Versions and compatibility](https://asulwer.github.io/Chaff
 
 ## Unreleased
 
+### Changed
+- **Fake containers are created while locking** (0 to 10, next to the locked file, sized like it) instead of
+  on a page of their own. The *Fake container* page is gone; the Home screen has Lock, Unlock and About.
+- **No scrollbars**: the window sizes itself to the page (and cannot be made smaller than it), and the
+  Advanced options of the Lock page take less room (cipher layers on one row, shorter notes).
+
 ### Fixed
 - **XChaCha20 keystream on computers without AVX2.** Crypto++ is updated from the 8.9.0 release to its
   current `master` (commit `5873a73`), which fixes a wrong 4-byte keystream word in its SSE2 ChaCha code
@@ -20,9 +26,10 @@ older versions; see [Versions and compatibility](https://asulwer.github.io/Chaff
   costs no more than before. All older files open unchanged.
 - **Compression**: data is compressed with DEFLATE before locking when that makes the locked file smaller
   (text, documents, databases); already compressed data is detected and stored as it is. On by default
-  (*Compress before locking* in Advanced options).
-- **Split and join**: split any file (a keyfile, a locked file) into 2 to 16 shares, any chosen number of
-  which rebuild it; fewer reveal nothing (Shamir's secret sharing). Shares look like random data.
+  (*Compress* in Advanced options).
+- **Shares**: when locking, the locked file can be written as 2 to 16 shares, any chosen number of which
+  unlock it (with the passphrase); fewer reveal nothing (Shamir's secret sharing). Shares look like random
+  data and the whole locked file never touches the disk, neither when locking nor when unlocking.
 - Self test that the AVX2, SSE2 and plain ChaCha code paths give the same keystream (upstream vectors and an
   XChaCha20 case).
 - The weekly dependency check also reports upstream Crypto++ and Argon2 commits that look like fixes.

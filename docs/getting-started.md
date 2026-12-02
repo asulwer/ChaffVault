@@ -50,7 +50,6 @@ The executable is not code-signed, so Windows SmartScreen may block the first st
 |---|---|
 | **Lock a file** | Encrypts a copy of a file. See [Lock a file]({% link lock.md %}). |
 | **Unlock a file** | Restores the original from a locked file. See [Unlock a file]({% link unlock.md %}). |
-| **Fake container** | Creates a noise file that looks locked. See [Fake containers]({% link fake-containers.md %}). |
 | **About** | How ChaffVault protects your files, versions and credits. |
 
 {: .tip }
