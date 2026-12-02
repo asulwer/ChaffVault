@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag to submit (vyyyy.MM.dd)
+        description: Release tag to submit (vyyyy.MM.dd[.N])
         required: true
 
 permissions:
@@ -43,7 +43,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ($env:TAG -notmatch '^v(\d{4}\.\d{2}\.\d{2})$') { throw "Tag '$env:TAG' is not vyyyy.MM.dd" }
+          if ($env:TAG -notmatch '^v(\d{4}\.\d{2}\.\d{2}(\.\d+)?)$') { throw "Tag '$env:TAG' is not vyyyy.MM.dd[.N]" }
           $v = $Matches[1]
           $zip = "ChaffVault-$v-win-x64.zip"
           gh release download $env:TAG --pattern $zip --dir release

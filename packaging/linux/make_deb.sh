@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds the ChaffVault .deb (Debian 12+, Ubuntu 22.04+, Kubuntu) from a CMake build.
 #
-#   packaging/linux/make_deb.sh 2026.12.15 build dist
+#   packaging/linux/make_deb.sh 2026.12.15 build dist      (or 2026.12.15.1: a further release that day)
 #
 # Writes dist/chaffvault_<version>_amd64.deb. Reproducible: fixed file order, owners, permissions and
 # timestamps (SOURCE_DATE_EPOCH, default: the commit time), so the same binary gives the same .deb.
@@ -13,10 +13,10 @@ BUILD="$2"
 OUT="$3"
 ROOT_DIR=$(cd "$(dirname "$0")/../.." && pwd)
 HERE="$ROOT_DIR/packaging/linux"
-case "$VERSION" in
-  [0-9][0-9][0-9][0-9].[0-9][0-9].[0-9][0-9]) ;;
-  *) echo "version must look like yyyy.MM.dd, got '$VERSION'" >&2; exit 1 ;;
-esac
+if ! printf '%s\n' "$VERSION" | grep -Eq '^[0-9]{4}\.[0-9]{2}\.[0-9]{2}(\.[0-9]+)?$'; then
+  echo "version must look like yyyy.MM.dd or yyyy.MM.dd.N, got '$VERSION'" >&2
+  exit 1
+fi
 : "${SOURCE_DATE_EPOCH:=$(git -C "$ROOT_DIR" log -1 --format=%ct)}"
 export SOURCE_DATE_EPOCH
 

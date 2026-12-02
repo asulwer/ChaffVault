@@ -1,9 +1,15 @@
 # Changelog
 
-Versions are named after their build date (`yyyy.MM.dd`). Every version opens files locked by all
-older versions; see [Versions and compatibility](https://asulwer.github.io/ChaffVault/versions.html).
+Versions are named after their build date (`yyyy.MM.dd`, with `.N` for a further release on the same
+day). Every version opens files locked by all older versions; see
+[Versions and compatibility](https://asulwer.github.io/ChaffVault/versions.html).
 
-## Unreleased
+## 2026.12.02.1
+
+New container formats with two MACs and compression, shares and fake containers while locking, the
+Crypto++ ChaCha fix, a window without scrollbars, and the first Linux release: a `.deb` for Debian 12+,
+Ubuntu 22.04+ and Kubuntu, and a signed APT repository. Files locked by earlier versions open unchanged;
+files locked by this version need 2026.12.02.1 or later.
 
 ### Changed
 - **Fake containers are created while locking** (0 to 10, next to the locked file, sized like it) instead of

@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 PKG = Path(__file__).resolve().parent / "manifests" / "a" / "asulwer" / "ChaffVault"
-VERSION = re.compile(r"\d{4}\.\d{2}\.\d{2}")
+VERSION = re.compile(r"\d{4}\.\d{2}\.\d{2}(\.\d+)?")
 
 
 def main() -> int:
@@ -24,12 +24,13 @@ def main() -> int:
     args = ap.parse_args()
 
     if not VERSION.fullmatch(args.version):
-        sys.exit(f"version must look like yyyy.MM.dd, got {args.version!r}")
+        sys.exit(f"version must look like yyyy.MM.dd or yyyy.MM.dd.N, got {args.version!r}")
     if not re.fullmatch(r"[0-9a-fA-F]{64}", args.sha256):
         sys.exit("sha256 must be 64 hex digits")
-    date = args.date or args.version.replace(".", "-")
+    date = args.date or args.version[:10].replace(".", "-")
 
-    versions = sorted(p.name for p in PKG.iterdir() if p.is_dir() and VERSION.fullmatch(p.name))
+    versions = sorted((p.name for p in PKG.iterdir() if p.is_dir() and VERSION.fullmatch(p.name)),
+                      key=lambda v: tuple(int(x) for x in v.split(".")))
     template = versions[-1]
     if args.version == template:
         sys.exit(f"manifests for {template} already exist")

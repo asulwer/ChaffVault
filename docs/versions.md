@@ -7,7 +7,8 @@ nav_order: 12
 
 ## The version number is the build date
 
-ChaffVault versions are named after the day they were built, for example **2026.12.01**. The version is
+ChaffVault versions are named after the day they were built, for example **2026.12.01**. A further release
+on the same day gets a number after the date: **2026.12.02.1** comes after **2026.12.02**. The version is
 shown in the title bar, on the home screen and in **About**, and in the Properties of `ChaffVault.exe`.
 
 ## Can a new version open my old files?
@@ -19,16 +20,16 @@ version keep opening in every newer version.
 
 | Format | Key derivation | Introduced |
 |---|---|---|
-| 6 | Argon2id (1 GiB, 3 passes), two MACs, compression | ChaffVault 2026.12.03 (optional, *Argon2id 1 GiB*) |
-| 5 | scrypt (128 MiB), two MACs, compression | ChaffVault 2026.12.03 (optional, *scrypt*) |
-| 4 | Argon2id (256 MiB, 4 passes), two MACs, compression | ChaffVault 2026.12.03 (default) |
+| 6 | Argon2id (1 GiB, 3 passes), two MACs, compression | ChaffVault 2026.12.02.1 (optional, *Argon2id 1 GiB*) |
+| 5 | scrypt (128 MiB), two MACs, compression | ChaffVault 2026.12.02.1 (optional, *scrypt*) |
+| 4 | Argon2id (256 MiB, 4 passes), two MACs, compression | ChaffVault 2026.12.02.1 (default) |
 | 3 | Argon2id (1 GiB, 3 passes) | ChaffVault 2026.12.02 |
 | 2 | Argon2id (256 MiB, 4 passes) | ChaffVault 2026.12.01 |
 | 1 | scrypt (128 MiB) | first release |
 
 Formats 4 to 6 authenticate every file with two unrelated MACs (HMAC-SHA512 and BLAKE2b) and can store the
 data compressed. Each one shares its key derivation with the older format of the same key derivation, so a
-wrong passphrase still costs three derivations, not six. Files locked by 2026.12.03 or later do not open in
+wrong passphrase still costs three derivations, not six. Files locked by 2026.12.02.1 or later do not open in
 2026.12.02 or earlier.
 
 After unlocking, the summary tells you which format the file used.

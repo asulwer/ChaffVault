@@ -69,7 +69,7 @@ Argon2, the engine, Dear ImGui with its SDL2 and OpenGL 3 backends, and:
 | `build/PlatformTests` | Tests of the Linux platform layer (output files, paths) |
 
 Everything is built with the usual hardening flags (stack protector, `_FORTIFY_SOURCE`, PIE, full RELRO,
-CET) and without build paths in the binaries. `-DCHAFFVAULT_VERSION=yyyy.MM.dd` pins the version (the
+CET) and without build paths in the binaries. `-DCHAFFVAULT_VERSION=yyyy.MM.dd[.N]` pins the version (the
 default is today's date). `packaging/linux/make_deb.sh <version> build dist` packages the `.deb`; it needs
 `dpkg-dev`.
 
@@ -107,7 +107,8 @@ mkdir corpus; .\bin\x64\Release\Fuzz.exe -max_total_time=600 corpus
 
 The version is the build date. An MSBuild step in `src/ChaffVault/ChaffVault.vcxproj` writes
 `BuildInfo.h` (version string and Windows version resource) before compiling. Release builds pin it to
-the release tag with `-p:ChaffVaultVersion=yyyy.MM.dd`.
+the release tag with `-p:ChaffVaultVersion=yyyy.MM.dd` (or `yyyy.MM.dd.N` for a further release on the same
+day).
 
 ## Reproducible builds
 

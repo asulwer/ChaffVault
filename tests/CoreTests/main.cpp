@@ -493,7 +493,7 @@ static void TestVersions()
     CHECK(FormatName(1) == "format 1 (scrypt, since first release)");
     CHECK(FormatName(2) == "format 2 (Argon2id, since ChaffVault 2026.12.01)");
     CHECK(FormatName(3) == "format 3 (Argon2id 1 GiB, since ChaffVault 2026.12.02)");
-    CHECK(FormatName(4) == "format 4 (Argon2id, since ChaffVault 2026.12.03)");
+    CHECK(FormatName(4) == "format 4 (Argon2id, since ChaffVault 2026.12.02.1)");
     CHECK(FormatName(7) == "format 7 (unknown)");
     std::string msg;
     try { Unlock(newFile, main, 3); } catch (const Error& e) { msg = e.what(); }
