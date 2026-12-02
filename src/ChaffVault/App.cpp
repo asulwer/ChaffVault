@@ -80,7 +80,6 @@ void HelpMarker(const char* text)
 void Section(const char* title, const char* help = nullptr)
 {
     ImGui::Spacing();
-    ImGui::Spacing();
     ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.15f);
     ImGui::TextUnformatted(title);
     ImGui::PopFont();
@@ -158,20 +157,24 @@ void SetStrengthBar(double bits, double required)
     StatusBar(txt, bits >= required ? Tone::Ok : Tone::Bad);
 }
 
-void SuitePicker(const char* id, chaff::CipherSuite& suite)
+// "Layers  [cipher 1] + [cipher 2] + [cipher 3]" on one row.
+void SuitePicker(const char* id, const char* label, chaff::CipherSuite& suite)
 {
     ImGui::PushID(id);
     const auto& ciphers = chaff::AvailableCiphers();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(label);
+    ImGui::SameLine(LabelWidth());
     for (int layer = 0; layer < chaff::kMaxCipherLayers; ++layer) {
         ImGui::PushID(layer);
-        char label[32];
-        std::snprintf(label, sizeof(label), "Layer %d", layer + 1);
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(label);
-        ImGui::SameLine(LabelWidth());
+        if (layer > 0) {
+            ImGui::SameLine();
+            ImGui::TextUnformatted("+");
+            ImGui::SameLine();
+        }
         const chaff::CipherInfo* cur = chaff::FindCipher(suite.layers[layer]);
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14.0f);
-        if (ImGui::BeginCombo("##cipher", cur ? cur->name : "(none)")) {
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9.0f);
+        if (ImGui::BeginCombo("##cipher", cur ? cur->name : "(none)", ImGuiComboFlags_HeightLargest)) {
             if (layer > 0 && ImGui::Selectable("(none)", cur == nullptr))
                 for (int k = layer; k < chaff::kMaxCipherLayers; ++k) suite.layers[k] = 0;
             for (const chaff::CipherInfo& c : ciphers) {
@@ -186,11 +189,14 @@ void SuitePicker(const char* id, chaff::CipherSuite& suite)
             }
             ImGui::EndCombo();
         }
-        if (cur) { ImGui::SameLine(); ImGui::TextDisabled("%s", cur->family); }
+        if (cur) ImGui::SetItemTooltip("Layer %d: %s (%s)", layer + 1, cur->name, cur->family);
         ImGui::PopID();
     }
     std::string why;
-    if (!chaff::IsValidSuite(suite, &why)) ColoredText(kRed, why);
+    if (!chaff::IsValidSuite(suite, &why)) {
+        ImGui::SetCursorPosX(LabelWidth());
+        ColoredText(kRed, why);
+    }
     ImGui::PopID();
 }
 
@@ -422,6 +428,7 @@ void App::Frame()
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(vp->WorkPos);
     ImGui::SetNextWindowSize(vp->WorkSize);
+    m_neededHeight = 0.0f;
     ImGui::Begin("##root", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
                  ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus);
     switch (m_screen) {
@@ -452,6 +459,20 @@ void App::OnFileDropped(const std::string& path)
         break;
     }
     }
+}
+
+bool App::BeginPage(const char* id, float footer)
+{
+    return ImGui::BeginChild(id, ImVec2(0, -footer), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
+}
+
+void App::EndPage()
+{
+    // Needed = what the window has now + what the content is missing (or has to spare): it does not
+    // depend on the window size, so growing the window to it does not change it.
+    const float content = ImGui::GetCursorPosY();
+    m_neededHeight = std::max(m_neededHeight, ImGui::GetIO().DisplaySize.y + content - ImGui::GetWindowHeight());
+    ImGui::EndChild();
 }
 
 bool App::PageHeader(const char* title, const char* subtitle)
@@ -524,6 +545,7 @@ void App::DrawHome()
     HelpMarker("Off: one passphrase and safe defaults (recommended).\n"
                "On: extra passwords, keyfile, decoy file, cipher choice, key derivation, noise level, "
                "shares and fake containers.");
+    m_neededHeight = std::max(m_neededHeight, ImGui::GetCursorPosY() + ImGui::GetStyle().WindowPadding.y);
 }
 
 void App::DrawAbout()
@@ -532,7 +554,7 @@ void App::DrawAbout()
         m_screen = Screen::Home;
         return;
     }
-    ImGui::BeginChild("##about");
+    BeginPage("##about", 0.0f);
     Section("Privacy of this window");
     if (ImGui::Checkbox("Hide this window from screenshots, screen recording and screen sharing", &m_captureProtected))
         hardening::SetCaptureProtection(m_hwnd, m_captureProtected);
@@ -562,20 +584,29 @@ void App::DrawAbout()
     for (int id : { 6, 5, 4, 3, 2, 1 }) ImGui::BulletText("%s", chaff::FormatName(id).c_str());
 
     Section("Algorithms");
-    for (const chaff::CipherInfo& c : chaff::AvailableCiphers()) ImGui::BulletText("Cipher: %s (%s)", c.name, c.family);
-    ImGui::BulletText("Key derivation: %s (default)", chaff::KdfDescription(chaff::Kdf::Argon2id).c_str());
-    ImGui::BulletText("Key derivation: %s (stronger)", chaff::KdfDescription(chaff::Kdf::Argon2idStrong).c_str());
-    ImGui::BulletText("Key derivation: %s", chaff::KdfDescription(chaff::Kdf::Scrypt).c_str());
-    ImGui::BulletText("Authentication: HMAC-SHA512 and keyed BLAKE2b-512 (formats 4 to 6; HMAC-SHA512 alone before).");
-    ImGui::BulletText("Compression: DEFLATE, only when it makes the locked file smaller (formats 4 to 6).");
-    ImGui::BulletText("Shares: Shamir's secret sharing over GF(2^8), with a SHA-512 check.");
-    ImGui::BulletText("Randomness: OS generator mixed with CPU RDSEED/RDRAND.");
+    {
+        std::string ciphers = "Ciphers: ";
+        bool first = true;
+        for (const chaff::CipherInfo& c : chaff::AvailableCiphers()) {
+            ciphers += (first ? "" : ", ") + std::string(c.name);
+            first = false;
+        }
+        ImGui::TextWrapped("%s (block ciphers in CTR mode, the last two are ARX stream ciphers).", ciphers.c_str());
+        ImGui::TextWrapped("Key derivation: %s (default); %s (stronger); %s.",
+                           chaff::KdfDescription(chaff::Kdf::Argon2id).c_str(),
+                           chaff::KdfDescription(chaff::Kdf::Argon2idStrong).c_str(),
+                           chaff::KdfDescription(chaff::Kdf::Scrypt).c_str());
+        ImGui::TextWrapped("Authentication: HMAC-SHA512 and keyed BLAKE2b-512 (formats 4 to 6; HMAC-SHA512 alone before). "
+                           "Compression: DEFLATE, only when it makes the locked file smaller. Shares: Shamir's secret "
+                           "sharing over GF(2^8), with a SHA-512 check. Randomness: OS generator mixed with CPU "
+                           "RDSEED/RDRAND.");
+    }
 
     Section("Credits");
     ImGui::TextWrapped("Built with Dear ImGui, Crypto++ and the Argon2 reference implementation. "
                        "Passphrase words: EFF Large Wordlist (Electronic Frontier Foundation, CC BY 3.0 US).");
     ImGui::TextWrapped("This program was not written for illegal use. Usage that may violate your country's laws is forbidden.");
-    ImGui::EndChild();
+    EndPage();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -586,6 +617,15 @@ void App::DrawPassphrase(SetupState& s, bool forLock)
     PasswordRow("Passphrase", "##a", s.a, true, s.show, forLock);
     ImGui::SetCursorPosX(LabelWidth());
     ImGui::Checkbox("Show", &s.show);
+    if (m_advanced) {
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled("   Extra passwords B, C, D below are optional.");
+        ImGui::SameLine();
+        HelpMarker("The passphrase above is password A. Each extra password must be guessed too, so they add up. "
+                   "Password D also protects the noise and is shared with the decoy. Unused passwords are the same "
+                   "as password A.");
+    }
 
     if (forLock) {
         const chaff::CheckResult mc = chaff::CheckMainPasswords(s.Main(m_advanced));
@@ -608,12 +648,6 @@ void App::DrawPassphrase(SetupState& s, bool forLock)
         return;
     }
 
-    ImGui::Spacing();
-    ImGui::SetCursorPosX(LabelWidth());
-    ImGui::TextDisabled("Extra passwords (optional). The passphrase above is password A.");
-    ImGui::SameLine();
-    HelpMarker("Each extra password must be guessed too, so they add up. Password D also protects the noise "
-               "and is shared with the decoy. Unused passwords are the same as password A.");
     PasswordRow("Password B", "##b", s.b, s.enB, s.show, forLock, &s.enB, "Use B");
     PasswordRow("Password C", "##c", s.c, s.enC, s.show, forLock, &s.enC, "Use C");
     PasswordRow("Password D", "##d", s.d, s.enD, s.show, forLock, &s.enD, "Use D");
@@ -701,7 +735,7 @@ void App::DrawLock()
     SetupState& s = p.setup;
     const float footer = ImGui::GetFrameHeight() * 1.6f + ImGui::GetStyle().ItemSpacing.y * 3;
 
-    ImGui::BeginChild("##lock", ImVec2(0, -footer));
+    BeginPage("##lock", footer);
     Section("1. File to lock", "Any file, any size. To lock several files, put them in a zip archive first.");
     FileRow("##file", p.file, m_hwnd, L"Select the file to lock");
 
@@ -714,6 +748,8 @@ void App::DrawLock()
                 "A second, harmless file hidden in the same container with other passwords. If you are forced to "
                 "unlock, give the decoy passwords: the decoy comes out, and nothing shows that more is hidden.");
         ImGui::Checkbox("Hide a decoy file in the same container", &s.decoyOn);
+        ImGui::SameLine();
+        HelpMarker("To open the decoy later: the decoy passwords as A / B / C, plus the same password D.");
         if (s.decoyOn) {
             if (!s.enD)
                 ColoredText(kRed, "A decoy needs password D (shared by the secret and the decoy): turn on \"Use D\" above.");
@@ -734,14 +770,11 @@ void App::DrawLock()
             PasswordRow("Decoy C", "##dc", s.dc, s.denC, s.show, true, &s.denC, "Use C");
             const chaff::CheckResult dc = chaff::CheckDecoyPasswords(s.Decoy(true), s.Main(true));
             if (!dc.ok) ColoredText(kRed, Friendly(dc.message, false));
-            ImGui::TextDisabled("To open the decoy later: decoy passwords as A / B / C, plus the same password D.");
-            ImGui::Spacing();
-            ImGui::TextUnformatted("Decoy encryption");
-            SuitePicker("##decoysuite", s.decoySuite);
+            SuitePicker("##decoysuite", "Decoy layers", s.decoySuite);
         }
 
         Section("Encryption and noise", "Defaults are strong. Unlocking detects every one of these settings.");
-        SuitePicker("##mainsuite", s.mainSuite);
+        SuitePicker("##mainsuite", "Layers", s.mainSuite);
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted("Key derivation");
         ImGui::SameLine(LabelWidth());
@@ -760,8 +793,8 @@ void App::DrawLock()
                  : "");
         HelpMarker(kdfHelp.c_str());
         NoiseSlider(s.noise);
-        ImGui::SetCursorPosX(LabelWidth());
-        ImGui::Checkbox("Compress before locking", &s.compress);
+        ImGui::SameLine();
+        ImGui::Checkbox("Compress", &s.compress);
         ImGui::SameLine();
         HelpMarker("On by default. Text, documents and databases are compressed first, which makes the locked file "
                    "smaller. Photos, videos and archives are already compressed: they are detected and stored as they "
@@ -771,27 +804,27 @@ void App::DrawLock()
                 "Shares: the locked file is written as several files, any chosen number of which rebuild it when "
                 "unlocking; fewer reveal nothing. Fake containers: files of pure noise, sized like the locked file, "
                 "that nobody can tell apart from it.");
-        ImGui::Checkbox("Write the locked file as shares", &p.split);
+        ImGui::Checkbox("Write as shares", &p.split);
         ImGui::SameLine();
         HelpMarker("Example: 3 shares, any 2 needed. Keep them in different places: losing one loses nothing, finding "
                    "one reveals nothing. Unlocking needs the passphrase and enough shares. The shares do not say how "
                    "many are needed: write it down.");
         if (p.split) {
+            ImGui::SameLine(LabelWidth() * 1.6f);
             ImGui::AlignTextToFramePadding();
             ImGui::TextUnformatted("Shares");
-            ImGui::SameLine(LabelWidth());
-            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12.0f);
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
             ImGui::SliderInt("##n", &p.shares, 2, chaff::kMaxShares);
             p.shares = std::clamp(p.shares, 2, chaff::kMaxShares);
-            ImGui::AlignTextToFramePadding();
+            ImGui::SameLine();
             ImGui::TextUnformatted("Needed");
-            ImGui::SameLine(LabelWidth());
-            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12.0f);
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
             ImGui::SliderInt("##k", &p.needed, 2, p.shares);
             p.needed = std::clamp(p.needed, 2, p.shares);
-            ImGui::SetCursorPosX(LabelWidth());
-            ImGui::TextDisabled("Any %d of the %d shares rebuild the locked file; up to %d can be lost.", p.needed,
-                                p.shares, p.shares - p.needed);
+            ImGui::SameLine();
+            ImGui::TextDisabled("any %d of %d unlock it", p.needed, p.shares);
         }
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted("Fake containers");
@@ -812,20 +845,20 @@ void App::DrawLock()
                   : "A new file is created. The original file is never modified.");
     DrawOutput("##out", p.out, p.outEdited, LockSuggestion(p.file.path),
                split ? L"Base name of the shares" : L"Save the locked file as", !split);
-    if (split && !p.out.empty()) {
-        ImGui::TextDisabled("Creates %s ... %s", platform::FileName(SharePath(p.out, 1)).c_str(),
-                            platform::FileName(SharePath(p.out, p.shares)).c_str());
-        bool exists = false;
-        for (int i = 1; i <= p.shares && !exists; ++i) exists = platform::FileExists(SharePath(p.out, i));
-        if (exists) ColoredText(kAmber, "Some of these files already exist: you will be asked before they are replaced.");
-    }
-    if (fakes > 0 && !p.out.empty()) {
+    if ((split || fakes > 0) && !p.out.empty()) {
+        std::string line;
+        if (split)
+            line = "Creates " + platform::FileName(SharePath(p.out, 1)) + " ... " + platform::FileName(SharePath(p.out, p.shares));
         const std::vector<std::string> fp = FakePaths(p.out, fakes, {});
         if (!fp.empty()) {
-            std::string names = platform::FileName(fp.front());
-            if (fp.size() > 1) names += " ... " + platform::FileName(fp.back());
-            ImGui::TextDisabled("Fake containers: %s", names.c_str());
+            line += line.empty() ? "Fake containers: " : "  -  fake containers: ";
+            line += platform::FileName(fp.front());
+            if (fp.size() > 1) line += " ... " + platform::FileName(fp.back());
         }
+        ImGui::TextDisabled("%s", line.c_str());
+        bool exists = false;
+        for (int i = 1; split && i <= p.shares && !exists; ++i) exists = platform::FileExists(SharePath(p.out, i));
+        if (exists) ColoredText(kAmber, "Some of these files already exist: you will be asked before they are replaced.");
     }
     if (p.file.size > 0) {
         const int noise = m_advanced ? s.noise : chaff::kDefaultNoiseLevel;
@@ -840,7 +873,7 @@ void App::DrawLock()
         if (freeSpace != UINT64_MAX && freeSpace < total) ColoredText(kRed, line + "  (not enough space)");
         else ImGui::TextDisabled("%s", line.c_str());
     }
-    ImGui::EndChild();
+    EndPage();
 
     ImGui::Separator();
     const std::string blocker = LockBlocker();
@@ -997,7 +1030,7 @@ void App::DrawUnlock()
     SetupState& s = p.setup;
     const float footer = ImGui::GetFrameHeight() * 1.6f + ImGui::GetStyle().ItemSpacing.y * 3;
 
-    ImGui::BeginChild("##unlock", ImVec2(0, -footer));
+    BeginPage("##unlock", footer);
     Section("1. Locked file", "The file created by Lock (any name), or its shares. Encryption, noise level and format "
                               "are detected.");
     int from = p.fromShares ? 1 : 0;
@@ -1021,7 +1054,7 @@ void App::DrawUnlock()
     const std::string source = p.fromShares ? (p.parts.empty() ? std::string() : StripShareNumber(p.parts[0].path)) : p.file.path;
     DrawOutput("##out", p.out, p.outEdited, UnlockSuggestion(source), L"Save the unlocked file as");
     ImGui::TextDisabled("The unlocked copy is not encrypted. Deleting it later may not erase it from SSDs or backups.");
-    ImGui::EndChild();
+    EndPage();
 
     ImGui::Separator();
     const std::string blocker = UnlockBlocker();
@@ -1145,7 +1178,8 @@ void App::DrawModals()
     if (m_job.Active() && !ImGui::IsPopupOpen("Please wait")) ImGui::OpenPopup("Please wait");
     ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(fs * 26.0f, 0));
-    if (ImGui::BeginPopupModal("Please wait", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove)) {
+    if (ImGui::BeginPopupModal("Please wait", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+                                                       ImGuiWindowFlags_NoScrollbar)) {
         if (!m_job.Active()) {
             ImGui::CloseCurrentPopup();
         } else {
@@ -1170,7 +1204,7 @@ void App::DrawModals()
     // Overwrite confirmation
     if (m_confirmPending && !m_job.Active()) { ImGui::OpenPopup("Replace file?"); m_confirmPending = false; }
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (ImGui::BeginPopupModal("Replace file?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+    if (ImGui::BeginPopupModal("Replace file?", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoScrollbar)) {
         ImGui::PushTextWrapPos(fs * 34.0f);
         ImGui::TextUnformatted(m_confirmText.c_str());
         ImGui::PopTextWrapPos();
@@ -1194,7 +1228,7 @@ void App::DrawModals()
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSizeConstraints(ImVec2(fs * 18.0f, 0), ImVec2(fs * 38.0f, FLT_MAX));
     const std::string title = m_msgTitle + "###msg";
-    if (ImGui::BeginPopupModal(title.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+    if (ImGui::BeginPopupModal(title.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoScrollbar)) {
         ImGui::PushTextWrapPos(fs * 36.0f);
         ImGui::TextUnformatted(m_msgText.c_str());
         ImGui::PopTextWrapPos();

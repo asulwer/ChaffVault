@@ -22,7 +22,7 @@ someone with enough shares still needs the passphrase.
 ## Lock as shares
 
 1. On the **Lock a file** page, turn on **Advanced options** (top right).
-2. Under **Shares and fake containers**, tick **Write the locked file as shares**.
+2. Under **Shares and fake containers**, tick **Write as shares**.
 3. Choose the number of **Shares** (2 to 16) and how many are **Needed** (2 to the number of shares).
 4. Under **Save the shares as**, check the name: the shares get this name followed by `.1`, `.2`, and so
    on. Each share is the size of the locked file plus 33 bytes.

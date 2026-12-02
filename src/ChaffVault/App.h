@@ -83,6 +83,9 @@ public:
     void Frame();
     void OnFileDropped(const std::string& pathUtf8);
     bool Busy() const { return m_job.Active(); }
+    // Client height (pixels) the current page needs to show everything without scrolling. The window
+    // grows to it: the app never shows scrollbars.
+    float NeededHeight() const { return m_neededHeight; }
 
 private:
     // Screens
@@ -91,6 +94,8 @@ private:
     void DrawLock();
     void DrawUnlock();
     bool PageHeader(const char* title, const char* subtitle);   // false = back to Home
+    bool BeginPage(const char* id, float footer);   // scroll-free child holding a page's content
+    void EndPage();                                 // records how much height the content needed
 
     // Shared sections
     void DrawPassphrase(SetupState& s, bool forLock);
@@ -115,6 +120,7 @@ private:
     ImFont* m_monoFont = nullptr;
 
     Screen m_screen = Screen::Home;
+    float m_neededHeight = 0.0f;
     bool m_advanced = false;
     bool m_captureProtected = true;   // window hidden from screen capture (Hardening.h)
     LockPage m_lock;

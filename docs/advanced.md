@@ -102,7 +102,7 @@ Example: a 10 MB file becomes about 40 MB at 300% and about 100 MB at 900%.
 
 ## Compression
 
-**Compress before locking** (on by default) compresses the file with DEFLATE before it is encrypted, when
+**Compress** (on by default, next to the noise level) compresses the file with DEFLATE before it is encrypted, when
 that makes the locked file smaller. Text, documents, spreadsheets and databases often shrink to a fraction
 of their size, and the locked file shrinks with them. Photos, videos and archives are already compressed:
 ChaffVault notices it (on the first 8 MiB) and stores them as they are.
@@ -114,7 +114,7 @@ Compression needs container format 4 or later. Files locked by earlier versions 
 
 ## Shares and fake containers
 
-* **Write the locked file as shares**, with the number of **Shares** (2 to 16) and how many are **Needed**:
+* **Write as shares**, with the number of **Shares** (2 to 16) and how many are **Needed**:
   see [Shares]({% link shares.md %}).
 * **Fake containers** (0 to 10): noise files sized like the locked file, saved next to it: see
   [Fake containers]({% link fake-containers.md %}).

@@ -76,7 +76,7 @@ noise level and compression to this same page. See [Advanced options]({% link ad
 
 It also adds **Shares and fake containers**:
 
-* **Write the locked file as shares**: the locked file is written as several files, any chosen number of
+* **Write as shares**: the locked file is written as several files, any chosen number of
   which unlock it (with the passphrase); fewer reveal nothing. See [Shares]({% link shares.md %}).
 * **Fake containers**: files of pure noise, sized like the locked file and saved next to it, that nobody
   can tell apart from it. See [Fake containers]({% link fake-containers.md %}).
