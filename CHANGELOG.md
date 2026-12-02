@@ -3,7 +3,11 @@
 Versions are named after their build date (`yyyy.MM.dd`). Every version opens files locked by all
 older versions; see [Versions and compatibility](https://asulwer.github.io/ChaffVault/versions.html).
 
-## Unreleased
+## 2026.12.02
+
+Hardening release: stronger protection of the running program, safer output files, an optional
+1 GiB key derivation, and the first release built and attested by GitHub Actions. Files locked by
+2026.12.01 open unchanged.
 
 ### Added
 - Documentation website: [asulwer.github.io/ChaffVault](https://asulwer.github.io/ChaffVault/),
