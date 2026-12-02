@@ -1,6 +1,6 @@
-# Pushing a tag vyyyy.MM.dd builds that commit, runs the tests, packages the release reproducibly,
-# signs build provenance attestations and creates a DRAFT GitHub release. Review the draft and publish
-# it; publishing starts the winget workflow.
+# Pushing a tag vyyyy.MM.dd builds that commit for Windows and Linux, runs the tests, packages the
+# release reproducibly, signs build provenance attestations and creates a DRAFT GitHub release. Review
+# the draft and publish it; publishing starts the winget workflow and updates the APT repository.
 #
 #   git tag -s v2026.12.15 -m "ChaffVault 2026.12.15"
 #   git push origin v2026.12.15
@@ -14,15 +14,17 @@ permissions:
   contents: read
 
 jobs:
-  release:
+  windows:
     runs-on: windows-2025   # Visual Studio 2026 (toolset v145)
     timeout-minutes: 60
     permissions:
-      contents: write       # create the release
       id-token: write       # sign the attestations (Sigstore)
       attestations: write   # store the attestations
     env:
       TAG: ${{ github.ref_name }}
+    outputs:
+      version: ${{ steps.version.outputs.value }}
+      toolset: ${{ steps.toolset.outputs.value }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -64,14 +66,100 @@ jobs:
             dist/ChaffVault-*.zip
             dist/ChaffVault.exe
 
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows
+          path: dist/
+
+  linux:
+    runs-on: ubuntu-22.04   # the oldest supported release: the .deb then installs on 22.04 and later
+    timeout-minutes: 60
+    permissions:
+      id-token: write
+      attestations: write
+    env:
+      TAG: ${{ github.ref_name }}
+    outputs:
+      toolset: ${{ steps.toolset.outputs.value }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Version from tag
+        id: version
+        run: |
+          v="${TAG#v}"
+          echo "$v" | grep -Eq '^[0-9]{4}\.[0-9]{2}\.[0-9]{2}$' || { echo "Tag '$TAG' is not vyyyy.MM.dd"; exit 1; }
+          echo "value=$v" >> "$GITHUB_OUTPUT"
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake libsdl2-dev dpkg-dev
+
+      - name: Toolset
+        id: toolset
+        run: echo "value=$(lsb_release -ds), $(gcc --version | head -1), SDL $(dpkg-query -W -f='${Version}' libsdl2-dev)" >> "$GITHUB_OUTPUT"
+
+      - name: Build (Release)
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DCHAFFVAULT_VERSION=${{ steps.version.outputs.value }}
+          cmake --build build -j"$(nproc)"
+
+      - name: Tests
+        run: |
+          build/CoreTests
+          build/PlatformTests
+
+      - name: Package (.deb)
+        run: packaging/linux/make_deb.sh ${{ steps.version.outputs.value }} build dist
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/chaffvault_*.deb
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux
+          path: dist/
+
+  release:
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write       # create the release
+    env:
+      TAG: ${{ github.ref_name }}
+      V: ${{ needs.windows.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        run: |
+          cd dist
+          sha256sum "chaffvault_${V}_amd64.deb" >> SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
       - name: Release notes
-        run: python packaging/release_notes.py ${{ steps.version.outputs.value }} dist --toolset "${{ steps.toolset.outputs.value }}" --out notes.md
+        run: |
+          python3 packaging/release_notes.py "$V" dist --toolset "${{ needs.windows.outputs.toolset }}" \
+            --linux-toolset "${{ needs.linux.outputs.toolset }}" --out notes.md
 
       - name: Create draft release
-        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $v = '${{ steps.version.outputs.value }}'
-          gh release create $env:TAG --draft --verify-tag --title "ChaffVault $v" --notes-file notes.md `
-            "dist/ChaffVault-$v-win-x64.zip" dist/ChaffVault.exe dist/SHA256SUMS.txt
+          gh release create "$TAG" --repo "${{ github.repository }}" --draft --verify-tag \
+            --title "ChaffVault $V" --notes-file notes.md \
+            "dist/ChaffVault-$V-win-x64.zip" dist/ChaffVault.exe "dist/chaffvault_${V}_amd64.deb" dist/SHA256SUMS.txt

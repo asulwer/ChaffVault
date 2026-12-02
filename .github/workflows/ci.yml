@@ -1,4 +1,5 @@
-# Builds the solution and runs the core tests on every push to main and every pull request.
+# Builds and tests on Windows (MSBuild) and Linux (CMake, Ubuntu 22.04: the oldest release the .deb
+# supports) on every push to main and every pull request.
 name: CI
 
 on:
@@ -37,4 +38,58 @@ jobs:
         with:
           name: ChaffVault-${{ github.sha }}
           path: bin/x64/Release/ChaffVault.exe
+          retention-days: 14
+
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake libsdl2-dev dpkg-dev lintian             desktop-file-utils appstream xvfb xauth imagemagick libgl1-mesa-dri fonts-noto-core fontconfig
+
+      - name: Build (Release)
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j"$(nproc)"
+
+      - name: Core tests
+        run: build/CoreTests
+
+      - name: Platform tests
+        run: build/PlatformTests
+
+      - name: Package (.deb)
+        run: |
+          packaging/linux/make_deb.sh "$(date -u +%Y.%m.%d)" build dist
+          desktop-file-validate packaging/linux/chaffvault.desktop
+          appstreamcli validate --no-net packaging/linux/io.github.asulwer.ChaffVault.metainfo.xml || true
+          lintian --info --display-info dist/*.deb || true
+          sudo apt-get install -y ./dist/chaffvault_*.deb
+          test -x /usr/bin/chaffvault
+          dpkg -s chaffvault | sed -n 's/^Depends: //p'
+
+      - name: Start the app on a virtual display
+        run: |
+          xvfb-run -a -s "-screen 0 1280x900x24" sh -c '
+            chaffvault & pid=$!
+            sleep 6
+            kill -0 $pid
+            import -window root linux-home.png
+            kill $pid'
+
+      - name: Upload build and screenshot
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ChaffVault-linux-${{ github.sha }}
+          path: |
+            dist/*.deb
+            linux-home.png
           retention-days: 14

@@ -77,6 +77,12 @@ processor's hardware generator (RDSEED/RDRAND) when available.
 * **Safe output files.** A locked or unlocked file appears only when it is complete. A failure, cancel,
   crash or power loss leaves no partial file and never damages an existing file you chose to replace.
 
+On **Linux**, keys are likewise kept in locked memory (`mlock`, never swapped, left out of core dumps),
+core dumps are disabled, other programs of your user cannot attach a debugger to ChaffVault or read its
+memory, output files are created through an unnamed temporary file and are readable by your user only,
+and the clipboard is wiped after 30 seconds. Linux desktops cannot hide a window from screen capture, and
+clipboard managers may keep their own history: see [Install on Linux]({% link linux.md %}).
+
 These measures make some local attacks harder, but none of them protects against malware that already
 runs on your account (see above).
 

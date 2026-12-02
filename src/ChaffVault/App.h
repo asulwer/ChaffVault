@@ -75,7 +75,7 @@ enum class Screen { Home, Lock, Unlock, About };
 
 class App {
 public:
-    explicit App(HWND hwnd);
+    explicit App(platform::WindowHandle window);
     ~App();
 
     void SetFonts(ImFont* ui, ImFont* mono) { m_uiFont = ui; m_monoFont = mono; }
@@ -102,7 +102,7 @@ private:
     void DrawKeyfile(SetupState& s);
     // `existsNote` false: the caller tells itself whether the files it will create exist.
     void DrawOutput(const char* id, std::string& out, bool& edited, const std::string& suggestion,
-                    const wchar_t* dialogTitle, bool existsNote = true);
+                    const char* dialogTitle, bool existsNote = true);
 
     // Actions
     std::string LockBlocker() const;
@@ -115,7 +115,7 @@ private:
     void ShowMessage(const std::string& title, const std::string& text, const std::string& revealPath = {});
     void DrawModals();
 
-    HWND m_hwnd;
+    platform::WindowHandle m_hwnd;
     ImFont* m_uiFont = nullptr;
     ImFont* m_monoFont = nullptr;
 

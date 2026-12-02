@@ -251,5 +251,11 @@ and says so.
 * **Outputs**: written to a hidden temporary file marked for deletion, then renamed over the destination
   only when complete. A failure, cancel, crash or killed process never leaves a partial file and never
   damages an existing file with the same name.
+* **Linux** (`Hardening_linux.cpp`, `Platform_linux.cpp`): keys in `mmap` pages locked with `mlock` and
+  marked `MADV_DONTDUMP` / `MADV_DONTFORK`; `RLIMIT_CORE` 0 and `PR_SET_DUMPABLE` 0 (no core dumps, no
+  ptrace or `/proc/pid/mem` access by other processes of the user); `PR_SET_NO_NEW_PRIVS` for the dialog
+  helpers it starts; outputs written to an `O_TMPFILE` (mode 600) linked into place and renamed over the
+  destination on commit; built with stack protector, `_FORTIFY_SOURCE`, PIE, full RELRO and CET. No
+  screen-capture protection exists on X11 or Wayland.
 * **Fuzzing**: `tests/Fuzz` runs the engine under libFuzzer and AddressSanitizer with random, damaged and
   round-trip inputs, in CI on every engine change and weekly.

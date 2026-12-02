@@ -1,0 +1,26 @@
+.TH CHAFFVAULT 1 "" "ChaffVault" "User Commands"
+.SH NAME
+chaffvault \- layered file encryption hidden in noise, with deniable decoys
+.SH SYNOPSIS
+.B chaffvault
+.RI [ file ]
+.SH DESCRIPTION
+.B chaffvault
+opens the ChaffVault window. It locks a copy of any file with a passphrase: the
+locked file has no header, no name and no visible structure, and looks like
+random bytes. Optionally, a decoy file is hidden in the same locked file, the
+locked file is written as shares (any chosen number of which unlock it), and
+fake containers are created next to it.
+.PP
+If
+.I file
+is given, it opens on the Unlock page if its name ends in
+.BR .locked ,
+on the Lock page otherwise.
+.SH ENVIRONMENT
+.TP
+.B CHAFFVAULT_SCALE
+Display scale of the window (for example 1.5), instead of the one derived from
+the display DPI.
+.SH SEE ALSO
+https://asulwer.github.io/ChaffVault/

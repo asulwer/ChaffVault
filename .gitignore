@@ -17,3 +17,6 @@ crash-*
 leak-*
 timeout-*
 oom-*
+
+# Local secrets (APT signing key backup): never committed
+.secrets/

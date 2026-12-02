@@ -10,6 +10,7 @@ Layered file encryption hidden in noise, with deniable decoys.
 {: .fs-6 .fw-300 }
 
 [Download for Windows](https://github.com/asulwer/ChaffVault/releases/latest){: .btn .btn-primary .fs-5 .mb-4 .mb-md-0 .mr-2 }
+[Install on Linux]({% link linux.md %}){: .btn .btn-primary .fs-5 .mb-4 .mb-md-0 .mr-2 }
 [Get started]({% link getting-started.md %}){: .btn .fs-5 .mb-4 .mb-md-0 }
 
 ---
@@ -43,6 +44,7 @@ locked file as **shares**, any few of which unlock it.
 | I want to… | Read |
 |---|---|
 | Download and run it | [Getting started]({% link getting-started.md %}) |
+| Install it on Debian, Ubuntu or Kubuntu | [Install on Linux]({% link linux.md %}) |
 | Lock my first file | [Lock a file]({% link lock.md %}) |
 | Open a locked file | [Unlock a file]({% link unlock.md %}) |
 | Choose a good passphrase, use extra passwords or a keyfile | [Passphrases and keyfiles]({% link passphrases.md %}) |

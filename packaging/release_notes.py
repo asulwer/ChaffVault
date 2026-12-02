@@ -1,6 +1,7 @@
 """Write the GitHub release notes for a version.
 
-    python packaging/release_notes.py 2026.12.15 dist --toolset "Visual Studio 2026 18.x (MSVC 19.xx)" --out notes.md
+    python packaging/release_notes.py 2026.12.15 dist --toolset "Visual Studio 2026 ..." \
+        --linux-toolset "Ubuntu 22.04, gcc ..." --out notes.md
 
 Combines the version's CHANGELOG.md section, the download list, the checksums from
 dist/SHA256SUMS.txt and the instructions to verify the build.
@@ -29,25 +30,38 @@ def main() -> int:
     ap.add_argument("version")
     ap.add_argument("dist")
     ap.add_argument("--toolset", default="Visual Studio 2026")
+    ap.add_argument("--linux-toolset", default="Ubuntu 22.04")
     ap.add_argument("--out", default="notes.md")
     args = ap.parse_args()
 
     v = args.version
     sums = (Path(args.dist) / "SHA256SUMS.txt").read_text(encoding="ascii").strip()
     zip_name = f"ChaffVault-{v}-win-x64.zip"
+    deb_name = f"chaffvault_{v}_amd64.deb"
+    has_deb = (Path(args.dist) / deb_name).exists()
+    linux = f"""
+### Linux (Debian 12+, Ubuntu 22.04+, Kubuntu)
+
+* **{deb_name}**: install with `sudo apt install ./{deb_name}`, or add the APT repository to get updates
+  with the rest of the system (see [Install on Linux](https://asulwer.github.io/ChaffVault/linux.html)).
+""" if has_deb else ""
+    deb_verify = f"gh attestation verify {deb_name} --repo {REPO}\n" if has_deb else ""
+    linux_built = f" and {args.linux_toolset}" if has_deb else ""
 
     notes = f"""{changelog_section(v)}
 
 ## Download
 
+### Windows 10/11, 64-bit
+
 * **{zip_name}**: the app with its license files (recommended).
 * **ChaffVault.exe**: the app alone.
 
-Windows 10/11, 64-bit. Portable single executable: no installer, no registry keys or settings files.
+Portable single executable: no installer, no registry keys or settings files.
 
 > The executable is not code-signed, so Windows SmartScreen may show "Windows protected your PC".
 > Choose *More info* → *Run anyway*, or verify it as described below.
-
+{linux}
 ## Checksums (SHA-256)
 
 ```
@@ -63,12 +77,12 @@ a build provenance attestation that ties each file to that commit and workflow. 
 ```
 gh attestation verify {zip_name} --repo {REPO}
 gh attestation verify ChaffVault.exe --repo {REPO}
-```
+{deb_verify}```
 
 The build is reproducible: building tag `v{v}` with the same toolset gives the same `ChaffVault.exe`,
 byte for byte (see [Building from source](https://asulwer.github.io/ChaffVault/building.html)).
 
-Built with {args.toolset}; all core tests pass.
+Built with {args.toolset}{linux_built}; all core tests pass.
 """
     Path(args.out).write_text(notes, encoding="utf-8", newline="\n")
     return 0

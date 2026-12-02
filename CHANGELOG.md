@@ -20,6 +20,12 @@ older versions; see [Versions and compatibility](https://asulwer.github.io/Chaff
   The update also brings an upstream fix for a buffer overrun in Crypto++'s DEFLATE decoder.
 
 ### Added
+- **Linux: Debian 12+, Ubuntu 22.04+, Kubuntu** (amd64). A `.deb` on every release, and a signed APT
+  repository for updates with the rest of the system; see
+  [Install on Linux](https://asulwer.github.io/ChaffVault/linux.html). Same engine and file formats as on
+  Windows: files locked on one open on the other. The Linux app uses the desktop's own file dialogs
+  (kdialog on KDE, zenity elsewhere), writes output files through an unnamed temporary file, and
+  disables core dumps and debugger access. Built with CMake and tested in CI on Ubuntu 22.04.
 - **Container formats 4, 5 and 6** (Argon2id, scrypt, Argon2id 1 GiB), the new default for locking. Every
   file is authenticated by two unrelated MACs, HMAC-SHA512 and keyed BLAKE2b-512: a forgery has to break
   both. Each format shares the key derivation of the older format with the same KDF, so a wrong passphrase

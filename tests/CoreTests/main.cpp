@@ -1,9 +1,11 @@
 // ChaffCore (ChaffVault engine) self tests: layers, cipher suites, password rules, round trips, decoy
 // deniability, segmentation/streaming, versions, golden files, failure modes, sizes, statistics.
 #define _CRT_SECURE_NO_WARNINGS   // plain fopen for the golden files
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#endif
 
 #include "ChaffCore.h"
 #include "Internal.h"
@@ -667,9 +669,13 @@ static void TestLockedMemory()
     {
         detail::SecByteBlock k(64);
         p = k.data();
+#ifdef _WIN32
         MEMORY_BASIC_INFORMATION mbi{};
         CHECK(::VirtualQuery(p, &mbi, sizeof(mbi)) == sizeof(mbi));
         CHECK(mbi.BaseAddress == p && mbi.State == MEM_COMMIT);   // a page of its own
+#else
+        CHECK(reinterpret_cast<uintptr_t>(p) % 4096 == 0);        // a page of its own
+#endif
         k.Grow(5000);                                              // reallocation keeps working
         CHECK(k.size() == 5000);
     }

@@ -106,7 +106,7 @@ ImVec4 StrengthColor(int level)
 
 void SetBuf(PasswordBuf& buf, const std::string& v)
 {
-    ::SecureZeroMemory(buf.s, sizeof(buf.s));
+    platform::SecureWipe(buf.s, sizeof(buf.s));
     std::memcpy(buf.s, v.data(), std::min(v.size(), sizeof(buf.s) - 1));
 }
 
@@ -225,7 +225,7 @@ bool BigButton(const char* label, bool enabled = true, float widthEm = 9.0f)
 }
 
 // Browse row: read-only path + Browse. Returns true when a file was picked.
-bool FileRow(const char* id, FilePick& pick, HWND hwnd, const wchar_t* title)
+bool FileRow(const char* id, FilePick& pick, platform::WindowHandle hwnd, const char* title)
 {
     ImGui::PushID(id);
     const float buttonW = ImGui::GetFontSize() * 6.0f;
@@ -247,7 +247,7 @@ bool FileRow(const char* id, FilePick& pick, HWND hwnd, const wchar_t* title)
 
 void WipeString(std::string& s)
 {
-    if (!s.empty()) ::SecureZeroMemory(s.data(), s.size());
+    if (!s.empty()) platform::SecureWipe(s.data(), s.size());
     s.clear();
 }
 
@@ -276,10 +276,11 @@ std::string Friendly(std::string m, bool simple)
 std::string UniquePath(const std::string& pathUtf8)
 {
     if (!platform::FileExists(pathUtf8)) return pathUtf8;
-    const fs::path p(platform::Utf8ToWide(pathUtf8));
+    const fs::path p = platform::ToPath(pathUtf8);
     for (int i = 2; i < 1000; ++i) {
-        fs::path c = p.parent_path() / (p.stem().wstring() + L" (" + std::to_wstring(i) + L")" + p.extension().wstring());
-        const std::string s = platform::WideToUtf8(c.wstring());
+        const fs::path c = p.parent_path() / platform::ToPath(platform::FromPath(p.stem()) + " (" + std::to_string(i) + ")" +
+                                                           platform::FromPath(p.extension()));
+        const std::string s = platform::FromPath(c);
         if (!platform::FileExists(s)) return s;
     }
     return pathUtf8;
@@ -294,7 +295,7 @@ std::string UnlockSuggestion(const std::string& in)
 {
     if (in.empty()) return {};
     const std::string ext = ".locked";
-    if (in.size() > ext.size() && _stricmp(in.c_str() + in.size() - ext.size(), ext.c_str()) == 0)
+    if (in.size() > ext.size() && platform::EndsWithNoCase(in, ext))
         return UniquePath(in.substr(0, in.size() - ext.size()));
     return UniquePath(in + ".unlocked");
 }
@@ -318,10 +319,11 @@ std::vector<std::string> FakePaths(const std::string& out, int count, const std:
 {
     std::vector<std::string> paths;
     if (out.empty()) return paths;
-    const fs::path p(platform::Utf8ToWide(out));
+    const fs::path p = platform::ToPath(out);
     for (int i = 2; (int)paths.size() < count && i < 10000; ++i) {
-        const fs::path c = p.parent_path() / (p.stem().wstring() + L" (" + std::to_wstring(i) + L")" + p.extension().wstring());
-        const std::string path = platform::WideToUtf8(c.wstring());
+        const fs::path c = p.parent_path() / platform::ToPath(platform::FromPath(p.stem()) + " (" + std::to_string(i) + ")" +
+                                                           platform::FromPath(p.extension()));
+        const std::string path = platform::FromPath(c);
         if (platform::FileExists(path) || std::find(taken.begin(), taken.end(), path) != taken.end()) continue;
         paths.push_back(path);
     }
@@ -329,7 +331,7 @@ std::vector<std::string> FakePaths(const std::string& out, int count, const std:
 }
 
 // List of share files with Remove buttons and an Add button.
-void ShareList(std::vector<FilePick>& parts, HWND hwnd)
+void ShareList(std::vector<FilePick>& parts, platform::WindowHandle hwnd)
 {
     int remove = -1;
     for (size_t i = 0; i < parts.size(); ++i) {
@@ -343,7 +345,7 @@ void ShareList(std::vector<FilePick>& parts, HWND hwnd)
     if (remove >= 0) parts.erase(parts.begin() + remove);
     if (parts.empty()) ImGui::TextDisabled("No shares yet: click Add a share, or drop shares on this window.");
     std::string picked;
-    if (ImGui::Button("Add a share...") && platform::OpenFileDialog(hwnd, L"Select a share of the locked file", picked)) {
+    if (ImGui::Button("Add a share...") && platform::OpenFileDialog(hwnd, "Select a share of the locked file", picked)) {
         FilePick f;
         f.Set(picked);
         parts.push_back(f);
@@ -388,8 +390,8 @@ chaff::DecoyPasswords SetupState::Decoy(bool advanced) const
 
 void SetupState::Wipe()
 {
-    for (PasswordBuf* p : { &a, &b, &c, &d, &da, &db, &dc }) ::SecureZeroMemory(p->s, sizeof(p->s));
-    if (!keyfileDigest.empty()) ::SecureZeroMemory(keyfileDigest.data(), keyfileDigest.size());
+    for (PasswordBuf* p : { &a, &b, &c, &d, &da, &db, &dc }) platform::SecureWipe(p->s, sizeof(p->s));
+    if (!keyfileDigest.empty()) platform::SecureWipe(keyfileDigest.data(), keyfileDigest.size());
     keyfileDigest.clear();
 }
 
@@ -407,7 +409,7 @@ void FilePick::Refresh()
 // =============================================================================================
 // App
 // =============================================================================================
-App::App(HWND hwnd) : m_hwnd(hwnd) {}
+App::App(platform::WindowHandle window) : m_hwnd(window) {}
 
 App::~App()
 {
@@ -452,8 +454,7 @@ void App::OnFileDropped(const std::string& path)
     case Screen::Lock:   m_lock.file.Set(path); break;
     default: {
         const std::string ext = ".locked";
-        const bool looksLocked = path.size() > ext.size() &&
-                                 _stricmp(path.c_str() + path.size() - ext.size(), ext.c_str()) == 0;
+        const bool looksLocked = path.size() > ext.size() && platform::EndsWithNoCase(path, ext);
         if (looksLocked) { m_unlock.file.Set(path); m_screen = Screen::Unlock; }
         else             { m_lock.file.Set(path);   m_screen = Screen::Lock; }
         break;
@@ -555,13 +556,15 @@ void App::DrawAbout()
         return;
     }
     BeginPage("##about", 0.0f);
-    Section("Privacy of this window");
-    if (ImGui::Checkbox("Hide this window from screenshots, screen recording and screen sharing", &m_captureProtected))
-        hardening::SetCaptureProtection(m_hwnd, m_captureProtected);
-    ImGui::SameLine();
-    HelpMarker("On by default. Programs that capture the screen (including malware and remote-viewing tools) "
-               "see a blank window instead of your passphrases. Turn it off to take a screenshot of ChaffVault; "
-               "it is on again the next time ChaffVault starts (unless it is started with --allow-capture).");
+    if (hardening::CaptureProtectionAvailable()) {
+        Section("Privacy of this window");
+        if (ImGui::Checkbox("Hide this window from screenshots, screen recording and screen sharing", &m_captureProtected))
+            hardening::SetCaptureProtection(m_hwnd, m_captureProtected);
+        ImGui::SameLine();
+        HelpMarker("On by default. Programs that capture the screen (including malware and remote-viewing tools) "
+                   "see a blank window instead of your passphrases. Turn it off to take a screenshot of ChaffVault; "
+                   "it is on again the next time ChaffVault starts (unless it is started with --allow-capture).");
+    }
 
     Section("How your file is protected");
     ImGui::TextWrapped(
@@ -672,7 +675,7 @@ void App::DrawKeyfile(SetupState& s)
     ImGui::SameLine();
     if (ImGui::Button("Browse...##kf")) {
         std::string picked;
-        if (platform::OpenFileDialog(m_hwnd, L"Select a keyfile (any file that never changes)", picked)) {
+        if (platform::OpenFileDialog(m_hwnd, "Select a keyfile (any file that never changes)", picked)) {
             try {
                 const std::vector<uint8_t> content = platform::ReadFileBytes(picked, 64ull * 1024 * 1024);
                 if (content.empty()) throw std::runtime_error("The keyfile is empty.");
@@ -686,7 +689,7 @@ void App::DrawKeyfile(SetupState& s)
     ImGui::SameLine();
     ImGui::BeginDisabled(s.keyfilePath.empty());
     if (ImGui::Button("Clear##kf")) {
-        ::SecureZeroMemory(s.keyfileDigest.data(), s.keyfileDigest.size());
+        platform::SecureWipe(s.keyfileDigest.data(), s.keyfileDigest.size());
         s.keyfileDigest.clear();
         s.keyfilePath.clear();
     }
@@ -697,7 +700,7 @@ void App::DrawKeyfile(SetupState& s)
 }
 
 void App::DrawOutput(const char* id, std::string& out, bool& edited, const std::string& suggestion,
-                     const wchar_t* dialogTitle, bool existsNote)
+                     const char* dialogTitle, bool existsNote)
 {
     ImGui::PushID(id);
     if (!edited) out = suggestion;
@@ -737,7 +740,7 @@ void App::DrawLock()
 
     BeginPage("##lock", footer);
     Section("1. File to lock", "Any file, any size. To lock several files, put them in a zip archive first.");
-    FileRow("##file", p.file, m_hwnd, L"Select the file to lock");
+    FileRow("##file", p.file, m_hwnd, "Select the file to lock");
 
     Section("2. Passphrase", "The only thing needed to unlock (unless Advanced options add more). "
                              "Six random words are strong and easy to remember.");
@@ -753,7 +756,7 @@ void App::DrawLock()
         if (s.decoyOn) {
             if (!s.enD)
                 ColoredText(kRed, "A decoy needs password D (shared by the secret and the decoy): turn on \"Use D\" above.");
-            FileRow("##decoy", p.decoyFile, m_hwnd, L"Select the decoy file");
+            FileRow("##decoy", p.decoyFile, m_hwnd, "Select the decoy file");
             if (p.file.size > 0 && p.decoyFile.size > 0) {
                 const chaff::Range r = chaff::DecoySizeRange((uint64_t)p.file.size, s.noise);
                 const uint64_t ds = (uint64_t)p.decoyFile.size;
@@ -844,7 +847,7 @@ void App::DrawLock()
             split ? "The shares get this name followed by .1, .2, ... The original file is never modified."
                   : "A new file is created. The original file is never modified.");
     DrawOutput("##out", p.out, p.outEdited, LockSuggestion(p.file.path),
-               split ? L"Base name of the shares" : L"Save the locked file as", !split);
+               split ? "Base name of the shares" : "Save the locked file as", !split);
     if ((split || fakes > 0) && !p.out.empty()) {
         std::string line;
         if (split)
@@ -1039,7 +1042,7 @@ void App::DrawUnlock()
     ImGui::RadioButton("Shares of a locked file", &from, 1);
     p.fromShares = from == 1;
     if (!p.fromShares) {
-        FileRow("##file", p.file, m_hwnd, L"Select the locked file");
+        FileRow("##file", p.file, m_hwnd, "Select the locked file");
         if (p.file.size >= 0 && !chaff::IsValidLockedSize((uint64_t)p.file.size))
             ColoredText(kRed, "This file is too small to be a locked file.");
     } else {
@@ -1052,7 +1055,7 @@ void App::DrawUnlock()
 
     Section("3. Save the unlocked file as", "A new file is created. The locked file is never modified.");
     const std::string source = p.fromShares ? (p.parts.empty() ? std::string() : StripShareNumber(p.parts[0].path)) : p.file.path;
-    DrawOutput("##out", p.out, p.outEdited, UnlockSuggestion(source), L"Save the unlocked file as");
+    DrawOutput("##out", p.out, p.outEdited, UnlockSuggestion(source), "Save the unlocked file as");
     ImGui::TextDisabled("The unlocked copy is not encrypted. Deleting it later may not erase it from SSDs or backups.");
     EndPage();
 
