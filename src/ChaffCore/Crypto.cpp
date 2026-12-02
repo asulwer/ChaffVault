@@ -205,13 +205,13 @@ std::vector<FormatSpec>& Formats()
     // Segments of 65536 blocks: 60 Mb of container, <= 15 Mb of stream in memory.
     static std::vector<FormatSpec> formats = {
         // Argon2id: 256 MiB, 4 passes, 4 lanes (RFC 9106 style parameters, memory-hard). Default.
-        { 4, Kdf::Argon2id, 256 * 1024, 4, 4, 65536, "CHV4", "ChaffVault 2026.12.03", 2, "CHV2", 2 },
+        { 4, Kdf::Argon2id, 256 * 1024, 4, 4, 65536, "CHV4", "ChaffVault 2026.12.02.1", 2, "CHV2", 2 },
         { 2, Kdf::Argon2id, 256 * 1024, 4, 4, 65536, "CHV2", "ChaffVault 2026.12.01" },
         // scrypt: N = 2^17, r = 8 (128 MiB). Frozen label bytes of the first release.
-        { 5, Kdf::Scrypt, 1ull << 17, 8, 1, 65536, "CHV5", "ChaffVault 2026.12.03", 2, kFormat1Label, 1 },
+        { 5, Kdf::Scrypt, 1ull << 17, 8, 1, 65536, "CHV5", "ChaffVault 2026.12.02.1", 2, kFormat1Label, 1 },
         { 1, Kdf::Scrypt, 1ull << 17, 8, 1, 65536, kFormat1Label, "first release" },
         // Argon2id: 1 GiB, 3 passes, 4 lanes. Optional, for passphrases that must resist more.
-        { 6, Kdf::Argon2idStrong, 1024 * 1024, 3, 4, 65536, "CHV6", "ChaffVault 2026.12.03", 2, "CHV3", 3 },
+        { 6, Kdf::Argon2idStrong, 1024 * 1024, 3, 4, 65536, "CHV6", "ChaffVault 2026.12.02.1", 2, "CHV3", 3 },
         { 3, Kdf::Argon2idStrong, 1024 * 1024, 3, 4, 65536, "CHV3", "ChaffVault 2026.12.02" },
     };
     return formats;

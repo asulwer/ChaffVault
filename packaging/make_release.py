@@ -52,14 +52,14 @@ def sha256(path: Path) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("version", help="yyyy.MM.dd")
+    ap.add_argument("version", help="yyyy.MM.dd or yyyy.MM.dd.N")
     ap.add_argument("--exe", default=str(ROOT / "bin/x64/Release/ChaffVault.exe"))
     ap.add_argument("--out", default=str(ROOT / "dist"))
     args = ap.parse_args()
 
-    m = re.fullmatch(r"(\d{4})\.(\d{2})\.(\d{2})", args.version)
+    m = re.fullmatch(r"(\d{4})\.(\d{2})\.(\d{2})(?:\.\d+)?", args.version)
     if not m:
-        sys.exit(f"version must look like yyyy.MM.dd, got {args.version!r}")
+        sys.exit(f"version must look like yyyy.MM.dd or yyyy.MM.dd.N, got {args.version!r}")
     date_time = (int(m[1]), int(m[2]), int(m[3]), 0, 0, 0)
 
     exe = Path(args.exe)

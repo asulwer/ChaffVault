@@ -1,4 +1,4 @@
-# Pushing a tag vyyyy.MM.dd builds that commit for Windows and Linux, runs the tests, packages the
+# Pushing a tag vyyyy.MM.dd (or vyyyy.MM.dd.N for a further release on the same day) builds that commit for Windows and Linux, runs the tests, packages the
 # release reproducibly, signs build provenance attestations and creates a DRAFT GitHub release. Review
 # the draft and publish it; publishing starts the winget workflow and updates the APT repository.
 #
@@ -35,7 +35,7 @@ jobs:
         id: version
         shell: pwsh
         run: |
-          if ($env:TAG -notmatch '^v(\d{4}\.\d{2}\.\d{2})$') { throw "Tag '$env:TAG' is not vyyyy.MM.dd" }
+          if ($env:TAG -notmatch '^v(\d{4}\.\d{2}\.\d{2}(\.\d+)?)$') { throw "Tag '$env:TAG' is not vyyyy.MM.dd[.N]" }
           "value=$($Matches[1])" >> $env:GITHUB_OUTPUT
 
       - uses: microsoft/setup-msbuild@30375c66a4eea26614e0d39710365f22f8b0af57 # v3
@@ -91,7 +91,7 @@ jobs:
         id: version
         run: |
           v="${TAG#v}"
-          echo "$v" | grep -Eq '^[0-9]{4}\.[0-9]{2}\.[0-9]{2}$' || { echo "Tag '$TAG' is not vyyyy.MM.dd"; exit 1; }
+          echo "$v" | grep -Eq '^[0-9]{4}\.[0-9]{2}\.[0-9]{2}(\.[0-9]+)?$' || { echo "Tag '$TAG' is not vyyyy.MM.dd[.N]"; exit 1; }
           echo "value=$v" >> "$GITHUB_OUTPUT"
 
       - name: Install build dependencies
