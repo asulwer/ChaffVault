@@ -10,6 +10,11 @@ older versions; see [Versions and compatibility](https://asulwer.github.io/Chaff
   including a design and threat-model page and a comparison with other tools.
 - `SECURITY.md` (private vulnerability reporting) and this changelog.
 - winget package manifest (`packaging/winget`).
+- Reproducible builds: the same source and toolset give a byte-identical `ChaffVault.exe` and release zip.
+- Releases are built by GitHub Actions from the tag and carry signed build provenance attestations
+  (`gh attestation verify`); publishing a release submits it to winget automatically.
+- Continuous integration (build and tests on every push and pull request), CodeQL scanning, Dependabot
+  for workflow actions and a weekly check for new Crypto++ / Dear ImGui / Argon2 releases.
 
 ### Changed
 - The README now covers only the basics and links to the documentation.

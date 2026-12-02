@@ -1,0 +1,79 @@
+# When a release is published, submits the new version to the Windows Package Manager
+# (microsoft/winget-pkgs). Needs a repository secret WINGET_TOKEN: a classic personal access token
+# with the public_repo scope, from the account that owns the winget-pkgs fork. Without the secret
+# the job is skipped.
+name: winget
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to submit (vyyyy.MM.dd)
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  submit:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      attestations: read
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      HAS_TOKEN: ${{ secrets.WINGET_TOKEN != '' }}
+    steps:
+      - name: Check token
+        if: env.HAS_TOKEN != 'true'
+        run: echo "::notice::WINGET_TOKEN secret is not set; skipping the winget submission."
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.HAS_TOKEN == 'true'
+        with:
+          persist-credentials: false
+
+      - name: Download and verify the release zip
+        if: env.HAS_TOKEN == 'true'
+        id: zip
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ($env:TAG -notmatch '^v(\d{4}\.\d{2}\.\d{2})$') { throw "Tag '$env:TAG' is not vyyyy.MM.dd" }
+          $v = $Matches[1]
+          $zip = "ChaffVault-$v-win-x64.zip"
+          gh release download $env:TAG --pattern $zip --dir release
+          # Only submit a zip that this repository's release workflow built.
+          gh attestation verify "release/$zip" --repo $env:GITHUB_REPOSITORY --signer-workflow "$env:GITHUB_REPOSITORY/.github/workflows/release.yml"
+          if ($LASTEXITCODE -ne 0) { throw "attestation verification failed" }
+          $sha = (Get-FileHash "release/$zip" -Algorithm SHA256).Hash
+          "version=$v" >> $env:GITHUB_OUTPUT
+          "sha256=$sha" >> $env:GITHUB_OUTPUT
+
+      - name: Create manifests
+        if: env.HAS_TOKEN == 'true'
+        id: manifest
+        shell: pwsh
+        run: |
+          $dir = python packaging/winget/make_manifest.py ${{ steps.zip.outputs.version }} ${{ steps.zip.outputs.sha256 }}
+          if ($LASTEXITCODE -ne 0) { throw "make_manifest failed" }
+          Get-ChildItem $dir | ForEach-Object { "== $($_.Name)"; Get-Content $_ }
+          "dir=$dir" >> $env:GITHUB_OUTPUT
+
+      - name: Submit with wingetcreate
+        if: env.HAS_TOKEN == 'true'
+        shell: pwsh
+        env:
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          $url = 'https://github.com/microsoft/winget-create/releases/download/v1.28.1.0/wingetcreate.exe'
+          Invoke-WebRequest $url -OutFile wingetcreate.exe
+          $hash = (Get-FileHash wingetcreate.exe -Algorithm SHA256).Hash
+          if ($hash -ne '63D980BA79E97042395BD6EB5992C2DB9E01E9E7A8A22958A95C288F27310413') { throw "wingetcreate.exe hash mismatch: $hash" }
+          .\wingetcreate.exe submit '${{ steps.manifest.outputs.dir }}' --token $env:WINGET_TOKEN `
+            --prtitle "New version: asulwer.ChaffVault version ${{ steps.zip.outputs.version }}"
+          if ($LASTEXITCODE -ne 0) { throw "wingetcreate submit failed" }

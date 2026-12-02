@@ -6,3 +6,6 @@ obj/
 .vs/
 *.user
 *.aps
+
+# Release packaging output
+dist/

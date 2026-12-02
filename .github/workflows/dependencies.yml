@@ -1,0 +1,51 @@
+# Weekly check of the third-party submodules against their latest upstream release tags.
+# Opens (or updates) one issue per outdated library; nothing is changed automatically.
+name: Dependencies
+
+on:
+  schedule:
+    - cron: '41 5 * * 1'   # weekly, Monday 05:41 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compare submodule tags with upstream releases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # path  upstream-repo  tag-pattern
+          while read -r path repo pattern; do
+            pinned=$(git ls-tree HEAD "$path" | awk '{print $3}')
+            current=$(git ls-remote --tags "https://github.com/$repo" | awk -v s="$pinned" '$1==s {sub("refs/tags/","",$2); sub(/\^\{\}$/,"",$2); print $2; exit}')
+            latest=$(gh api "repos/$repo/releases/latest" --jq .tag_name 2>/dev/null || true)
+            if [ -z "$latest" ]; then
+              latest=$(git ls-remote --tags --refs --sort=-v:refname "https://github.com/$repo" | awk '{sub("refs/tags/","",$2); print $2}' | grep -E "$pattern" | head -1)
+            fi
+            echo "$path: pinned ${current:-$pinned}, latest $latest"
+            if [ -n "$latest" ] && [ "$latest" != "$current" ]; then
+              title="Update $path to $latest"
+              if [ -z "$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number')" ]; then
+                gh issue create --title "$title" --label dependencies --body "\`$path\` is pinned to \`${current:-$pinned}\`; upstream [$repo](https://github.com/$repo) has released \`$latest\`. Review the upstream changes, update the submodule, rebuild and run the core tests (the golden-file tests must still pass)." \
+                  || gh issue create --title "$title" --body "\`$path\` is pinned to \`${current:-$pinned}\`; upstream $repo has released \`$latest\`."
+              fi
+            fi
+          done <<'EOF'
+          external/cryptopp weidai11/cryptopp ^CRYPTOPP_[0-9_]+$
+          external/imgui ocornut/imgui ^v[0-9.]+$
+          external/argon2 P-H-C/phc-winner-argon2 ^[0-9]{8}$
+          EOF

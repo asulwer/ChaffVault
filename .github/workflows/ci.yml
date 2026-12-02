@@ -1,0 +1,40 @@
+# Builds the solution and runs the core tests on every push to main and every pull request.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-2025   # Visual Studio 2026 (toolset v145)
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: microsoft/setup-msbuild@30375c66a4eea26614e0d39710365f22f8b0af57 # v3
+
+      - name: Build (Release x64)
+        run: msbuild ChaffVault.slnx /m /nologo /v:minimal /p:Configuration=Release /p:Platform=x64
+
+      - name: Core tests
+        run: bin\x64\Release\CoreTests.exe
+
+      - name: Upload build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ChaffVault-${{ github.sha }}
+          path: bin/x64/Release/ChaffVault.exe
+          retention-days: 14

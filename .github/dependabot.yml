@@ -1,0 +1,11 @@
+# Keeps the pinned GitHub Actions up to date. The submodules (Crypto++, Dear ImGui, Argon2) are pinned
+# to release tags, which Dependabot cannot follow; .github/workflows/dependencies.yml watches them.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ['*']

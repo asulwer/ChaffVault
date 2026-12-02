@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Imported after every project under this folder, including the Crypto++ submodule.
+     Makes builds deterministic: the same source and toolset give byte-identical binaries, wherever
+     the repository is checked out and whenever it is built.
+       /Brepro          no timestamps in objects, libraries and the exe (a content hash instead)
+       /experimental:deterministic /pathmap
+                        source paths in debug info and assertions become relative to the repository
+       /PDBALTPATH      the exe names its PDB without the build folder -->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <ReproRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)').TrimEnd('\'))</ReproRoot>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalOptions>%(AdditionalOptions) /Brepro /experimental:deterministic /pathmap:"$(ReproRoot)"=.</AdditionalOptions>
+    </ClCompile>
+    <Link>
+      <AdditionalOptions>%(AdditionalOptions) /Brepro /PDBALTPATH:%_PDB%</AdditionalOptions>
+    </Link>
+    <Lib>
+      <AdditionalOptions>%(AdditionalOptions) /Brepro</AdditionalOptions>
+    </Lib>
+  </ItemDefinitionGroup>
+</Project>

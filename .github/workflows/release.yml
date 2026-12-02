@@ -1,0 +1,77 @@
+# Pushing a tag vyyyy.MM.dd builds that commit, runs the tests, packages the release reproducibly,
+# signs build provenance attestations and creates a DRAFT GitHub release. Review the draft and publish
+# it; publishing starts the winget workflow.
+#
+#   git tag -s v2026.12.15 -m "ChaffVault 2026.12.15"
+#   git push origin v2026.12.15
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: windows-2025   # Visual Studio 2026 (toolset v145)
+    timeout-minutes: 60
+    permissions:
+      contents: write       # create the release
+      id-token: write       # sign the attestations (Sigstore)
+      attestations: write   # store the attestations
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Version from tag
+        id: version
+        shell: pwsh
+        run: |
+          if ($env:TAG -notmatch '^v(\d{4}\.\d{2}\.\d{2})$') { throw "Tag '$env:TAG' is not vyyyy.MM.dd" }
+          "value=$($Matches[1])" >> $env:GITHUB_OUTPUT
+
+      - uses: microsoft/setup-msbuild@30375c66a4eea26614e0d39710365f22f8b0af57 # v3
+
+      - name: Toolset
+        id: toolset
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -property catalog_productDisplayVersion
+          $path = & $vswhere -latest -property installationPath
+          $tools = (Get-Content "$path\VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt").Trim()
+          "value=Visual Studio $vs (MSVC tools $tools)" >> $env:GITHUB_OUTPUT
+
+      - name: Build (Release x64)
+        run: msbuild ChaffVault.slnx /m /nologo /v:minimal /p:Configuration=Release /p:Platform=x64 /p:ChaffVaultVersion=${{ steps.version.outputs.value }}
+
+      - name: Core tests
+        run: bin\x64\Release\CoreTests.exe
+
+      - name: Package
+        run: python packaging/make_release.py ${{ steps.version.outputs.value }} --out dist
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/ChaffVault-*.zip
+            dist/ChaffVault.exe
+
+      - name: Release notes
+        run: python packaging/release_notes.py ${{ steps.version.outputs.value }} dist --toolset "${{ steps.toolset.outputs.value }}" --out notes.md
+
+      - name: Create draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = '${{ steps.version.outputs.value }}'
+          gh release create $env:TAG --draft --verify-tag --title "ChaffVault $v" --notes-file notes.md `
+            "dist/ChaffVault-$v-win-x64.zip" dist/ChaffVault.exe dist/SHA256SUMS.txt

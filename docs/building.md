@@ -69,7 +69,50 @@ never to make a failing test pass.
 ## Version number
 
 The version is the build date. An MSBuild step in `src/ChaffVault/ChaffVault.vcxproj` writes
-`BuildInfo.h` (version string and Windows version resource) before compiling.
+`BuildInfo.h` (version string and Windows version resource) before compiling. Release builds pin it to
+the release tag with `-p:ChaffVaultVersion=yyyy.MM.dd`.
+
+## Reproducible builds
+
+Builds are deterministic (`Directory.Build.targets`: `/Brepro`, `/experimental:deterministic`,
+`/pathmap`, `/PDBALTPATH`): no timestamps and no build folder paths end up in the executable. Building the
+same commit with the same version and the same Visual Studio toolset gives the same `ChaffVault.exe`,
+byte for byte, whatever folder it is built in.
+
+To check an official release yourself, build its tag with the toolset named in the release notes
+(here for a hypothetical version 2026.12.15):
+
+```powershell
+git clone --recurse-submodules --branch v2026.12.15 https://github.com/asulwer/ChaffVault.git
+cd ChaffVault
+msbuild ChaffVault.slnx -p:Configuration=Release -p:Platform=x64 -p:ChaffVaultVersion=2026.12.15 -m
+Get-FileHash .\bin\x64\Release\ChaffVault.exe   # compare with SHA256SUMS.txt of the release
+```
+
+`python packaging/make_release.py 2026.12.15` packages the zip the same way the release does (fixed
+timestamps and order), so the zip checksum matches too.
+
+{: .note }
+Version 2026.12.01 was built on a personal computer before deterministic builds and attestations were
+added; it cannot be reproduced byte for byte or verified with `gh attestation`. Later releases can.
+
+## Verify a downloaded release
+
+Releases are built by GitHub Actions (`.github/workflows/release.yml`) from the tagged commit, and each
+file carries a signed [build provenance attestation](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations).
+With the [GitHub CLI](https://cli.github.com/):
+
+```powershell
+gh attestation verify ChaffVault.exe --repo asulwer/ChaffVault
+```
+
+This confirms that the file was built by this repository's release workflow, and from which commit.
+
+## Continuous integration
+
+Every push and pull request is built and tested (`ci.yml`), and the code is scanned by CodeQL
+(`codeql.yml`). Dependabot keeps the workflow actions current, and `dependencies.yml` opens an issue when
+Crypto++, Dear ImGui or Argon2 publish a new release.
 
 ## Third-party code
 

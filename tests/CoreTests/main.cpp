@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <random>
 #include <string>
 #include <vector>
@@ -591,17 +592,22 @@ int main(int argc, char** argv)
     const std::string arg1 = argc > 1 ? argv[1] : "";
     const bool quick = arg1 == "--quick";
 
-    // Golden files live next to this source file.
-    std::string goldenDir = __FILE__;
-    goldenDir = goldenDir.substr(0, goldenDir.find_last_of("/\\")) + "/golden";
+    // Golden files live next to this source file. Deterministic builds (/pathmap) make __FILE__
+    // relative to the repository root, so a relative path is resolved from the current folder first,
+    // then from the executable's folder (bin\x64\<Configuration>\ is three levels below the root).
+    std::filesystem::path goldenDir = std::filesystem::path(__FILE__).parent_path() / "golden";
+    if (goldenDir.is_relative() && !std::filesystem::exists(goldenDir) && argc > 0) {
+        const auto root = std::filesystem::absolute(argv[0]).parent_path() / ".." / ".." / "..";
+        goldenDir = std::filesystem::weakly_canonical(root / goldenDir);
+    }
     if (arg1 == "--make-golden") {
-        MakeGolden(goldenDir);
+        MakeGolden(goldenDir.string());
         return 0;
     }
 
     detail::g_fastKdfForTests = true;
     try {
-        TestGolden(goldenDir);
+        TestGolden(goldenDir.string());
         TestLayers();
         TestSuites();
         TestPasswordRules();

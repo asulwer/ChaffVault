@@ -1,0 +1,90 @@
+"""Package a ChaffVault release deterministically.
+
+    python packaging/make_release.py 2026.12.01 [--exe bin/x64/Release/ChaffVault.exe] [--out dist]
+
+Writes into the output folder:
+    ChaffVault-<version>-win-x64.zip   the exe, LICENSE, README.md and third-party licenses
+    ChaffVault.exe                     the exe alone
+    SHA256SUMS.txt                     checksums of both
+
+The zip is reproducible: entries are sorted, every timestamp is the release date, text files use CRLF
+line endings and permissions are fixed. The same exe always gives the same zip, byte for byte.
+"""
+
+import argparse
+import hashlib
+import re
+import shutil
+import sys
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+# (path inside the zip folder, source relative to the repository root)
+TEXT_FILES = [
+    ("LICENSE", "LICENSE"),
+    ("README.md", "README.md"),
+    ("licenses/Argon2-LICENSE.txt", "external/argon2/LICENSE"),
+    ("licenses/CryptoPP-License.txt", "external/cryptopp/License.txt"),
+    ("licenses/Dear-ImGui-LICENSE.txt", "external/imgui/LICENSE.txt"),
+    ("licenses/EFF-Wordlist-NOTICE.txt", "packaging/EFF-Wordlist-NOTICE.txt"),
+]
+
+
+def crlf(data: bytes) -> bytes:
+    return data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+
+
+def add(zf: zipfile.ZipFile, name: str, data: bytes, date_time) -> None:
+    info = zipfile.ZipInfo(name, date_time=date_time)
+    info.compress_type = zipfile.ZIP_DEFLATED
+    info.create_system = 0          # MS-DOS: no Unix permission bits
+    info.external_attr = 0x20       # FILE_ATTRIBUTE_ARCHIVE
+    zf.writestr(info, data, compresslevel=9)
+
+
+def sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("version", help="yyyy.MM.dd")
+    ap.add_argument("--exe", default=str(ROOT / "bin/x64/Release/ChaffVault.exe"))
+    ap.add_argument("--out", default=str(ROOT / "dist"))
+    args = ap.parse_args()
+
+    m = re.fullmatch(r"(\d{4})\.(\d{2})\.(\d{2})", args.version)
+    if not m:
+        sys.exit(f"version must look like yyyy.MM.dd, got {args.version!r}")
+    date_time = (int(m[1]), int(m[2]), int(m[3]), 0, 0, 0)
+
+    exe = Path(args.exe)
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+
+    folder = f"ChaffVault-{args.version}-win-x64"
+    entries = [(f"{folder}/ChaffVault.exe", exe.read_bytes())]
+    entries += [(f"{folder}/{name}", crlf((ROOT / src).read_bytes())) for name, src in TEXT_FILES]
+    entries.sort(key=lambda e: e[0])
+
+    zip_path = out / f"{folder}.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        for name, data in entries:
+            add(zf, name, data, date_time)
+
+    exe_copy = out / "ChaffVault.exe"
+    if exe.resolve() != exe_copy.resolve():
+        shutil.copyfile(exe, exe_copy)
+
+    sums = out / "SHA256SUMS.txt"
+    sums.write_text(
+        "".join(f"{sha256(p)}  {p.name}\n" for p in (zip_path, exe_copy)), encoding="ascii", newline="\n"
+    )
+    print(sums.read_text(), end="")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

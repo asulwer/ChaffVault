@@ -4,11 +4,26 @@
 The package installs the portable `ChaffVault.exe` from the release zip and adds a `chaffvault`
 command alias.
 
-## Validate
+## New release (automatic)
+
+Publishing a GitHub release runs `.github/workflows/winget.yml`. It downloads the release zip, checks its
+build provenance attestation, creates the manifests with `make_manifest.py` and submits them with
+[wingetcreate](https://github.com/microsoft/winget-create).
+
+It needs a repository secret **`WINGET_TOKEN`**: a classic personal access token with the `public_repo`
+scope (Settings → Developer settings → Personal access tokens → Tokens (classic)). Without it the job is
+skipped. The workflow can also be started by hand (Actions → winget → Run workflow) with a tag.
+
+## New release (by hand)
 
 ```powershell
-winget validate --manifest .\manifests\a\asulwer\ChaffVault\2026.12.01
+python packaging\winget\make_manifest.py 2026.12.15 <SHA-256 of the release zip>
+winget validate --manifest .\packaging\winget\manifests\a\asulwer\ChaffVault\2026.12.15
+wingetcreate submit .\packaging\winget\manifests\a\asulwer\ChaffVault\2026.12.15
 ```
+
+`make_manifest.py` copies the newest version folder and updates the version, download URL, nested exe
+path, release notes link, SHA-256 and release date.
 
 ## Test locally (optional, needs admin once)
 
@@ -16,17 +31,3 @@ winget validate --manifest .\manifests\a\asulwer\ChaffVault\2026.12.01
 winget settings --enable LocalManifestFiles
 winget install --manifest .\manifests\a\asulwer\ChaffVault\2026.12.01
 ```
-
-## Submit
-
-Copy the version folder into a fork of `microsoft/winget-pkgs` at the same path and open a pull request,
-or use [wingetcreate](https://github.com/microsoft/winget-create):
-
-```powershell
-wingetcreate submit .\manifests\a\asulwer\ChaffVault\2026.12.01
-```
-
-## New release
-
-Create a folder for the new version, update `PackageVersion`, `InstallerUrl`, `InstallerSha256`
-(SHA-256 of the release zip, upper case), `RelativeFilePath`, `ReleaseDate` and `ReleaseNotesUrl`.
