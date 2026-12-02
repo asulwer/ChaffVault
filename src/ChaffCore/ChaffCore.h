@@ -42,8 +42,9 @@ constexpr double   kKeyfileBits       = 128.0;                // strength credit
 constexpr int      kNoiseLevelCount   = 9;
 constexpr int      kDefaultNoiseLevel = 0;                    // 300% (locked file ~4x the original)
 
-// Password-hashing function used to derive the keys.
-enum class Kdf { Argon2id, Scrypt };
+// Password-hashing function used to derive the keys. Argon2idStrong uses 4x the memory of
+// Argon2id (1 GiB): each guess costs more, and so does every unlock.
+enum class Kdf { Argon2id, Scrypt, Argon2idStrong };
 const char* KdfName(Kdf k);
 
 struct NoiseLevel {

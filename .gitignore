@@ -9,3 +9,11 @@ obj/
 
 # Release packaging output
 dist/
+
+# Fuzzing output
+corpus/
+artifacts/
+crash-*
+leak-*
+timeout-*
+oom-*

@@ -31,7 +31,7 @@ for confidentiality.
 
 | Purpose | Primitive |
 |---|---|
-| Password hashing | Argon2id (m = 256 MiB, t = 4, p = 4) — or scrypt (N = 2^17, r = 8, p = 1) |
+| Password hashing | Argon2id (m = 256 MiB, t = 4, p = 4) — or Argon2id (m = 1 GiB, t = 3, p = 4), or scrypt (N = 2^17, r = 8, p = 1) |
 | Key expansion | HKDF-SHA512 |
 | Encryption | Cascade of 1–3 keystreams: AES-256, Serpent-256, Twofish-256, Camellia-256, ARIA-256, CAST-256 in CTR mode; XChaCha20, XSalsa20 |
 | Authentication | HMAC-SHA512, truncated to 256 bits |
@@ -137,6 +137,11 @@ modified after release; new ones are added. Golden containers for each format ar
 |---|---|---|---|
 | 2 | Argon2id 256 MiB, t = 4, p = 4 | `CHV2` | default |
 | 1 | scrypt N = 2^17, r = 8 | frozen legacy bytes | supported |
+| 3 | Argon2id 1 GiB, t = 3, p = 4 | `CHV3` | optional |
+
+Unlock tries the formats in this order (default first, most expensive last). Format 3 derives its keys
+one after the other rather than in parallel, so it never needs more than 1 GiB at once; if that memory is
+not available, Unlock skips the format and says so.
 
 ## Threat model
 
@@ -169,7 +174,9 @@ modified after release; new ones are added. Golden containers for each format ar
 
 ### Out of scope
 
-* A compromised endpoint (malware, keyloggers, memory or swap forensics while the program runs).
+* A compromised endpoint (malware, keyloggers, memory forensics while the program runs). The hardening
+  below raises the bar against some local attacks (screen capture, swap, crash dumps, DLL planting), but
+  malware running as the user can still read the process.
 * Plaintext copies outside ChaffVault (originals, unlocked outputs, backups, cloud sync, SSD remanence).
 * Side channels (timing, power, cache) on the user's machine.
 
@@ -183,4 +190,28 @@ modified after release; new ones are added. Golden containers for each format ar
   years, common words).
 * **Unlock timing** depends on which aspect and noise level the payload uses (local information only).
 * **Size overhead** is at least ~4× (by design of the noise layer).
-* **Memory hygiene**: secrets are wiped when no longer needed, but memory is not locked against paging.
+* **Memory hygiene**: engine keys live in locked pages (never paged out) and are wiped on release, but
+  cipher key schedules, the Argon2 work area and passphrase copies made by the operating system are only
+  wiped, not locked. Hibernation can still write memory to disk.
+
+## Hardening of the application
+
+* **Keys in locked memory**: every master key and derived key is allocated in its own pages, locked into
+  RAM with `VirtualLock` and wiped before release (`SecureMemory.cpp`). The password fields and every
+  buffer Dear ImGui frees (its text-edit copies) are wiped too.
+* **No crash dumps**: an unhandled exception terminates the process immediately instead of letting
+  Windows Error Reporting write a memory dump.
+* **DLL loading** from System32 only (`/DEPENDENTLOADFLAG:0x800`, `SetDefaultDllDirectories`): a DLL
+  placed next to the executable, for example in a Downloads folder, is never loaded.
+* **Exploit mitigations**: Control Flow Guard, CET shadow stacks, ASLR and DEP; process policies that
+  refuse remote and low-integrity images, disable legacy extension points (AppInit DLLs, global hooks)
+  and terminate on invalid handles.
+* **Screen capture**: the window is excluded from screenshots, recordings and screen sharing
+  (`WDA_EXCLUDEFROMCAPTURE`), unless turned off on the About page or with `--allow-capture`.
+* **Clipboard**: copied text is marked to stay out of clipboard history and cloud clipboard, and is
+  cleared after 30 seconds.
+* **Outputs**: written to a hidden temporary file marked for deletion, then renamed over the destination
+  only when complete. A failure, cancel, crash or killed process never leaves a partial file and never
+  damages an existing file with the same name.
+* **Fuzzing**: `tests/Fuzz` runs the engine under libFuzzer and AddressSanitizer with random, damaged and
+  round-trip inputs, in CI on every engine change and weekly.

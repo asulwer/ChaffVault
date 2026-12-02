@@ -14,7 +14,8 @@ nav_order: 2
 * Windows 10 or 11, 64-bit.
 * Direct3D 11 (any graphics card of the last decade; a software fallback is used otherwise).
 * Memory: about 200 MB while processing a file of any size, plus up to 512 MB (768 MB with a decoy)
-  for a fraction of a second while the passphrase is hashed (this is deliberately memory-hungry).
+  for a fraction of a second while the passphrase is hashed (this is deliberately memory-hungry). The
+  optional *Argon2id 1 GiB* setting needs 1 GiB instead.
 * Disk space for the output file (shown before you start).
 
 ## Download

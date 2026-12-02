@@ -8,6 +8,11 @@
 #include <fstream>
 #include <stdexcept>
 #include <system_error>
+#include <cstring>
+#include <cwchar>
+#include <iterator>
+#include <random>
+#include <vector>
 
 namespace fs = std::filesystem;
 
@@ -197,17 +202,33 @@ void FileSource::Read(uint8_t* out, size_t len)
     }
 }
 
-FileSink::FileSink(const std::string& pathUtf8) : m_path(Utf8ToWide(pathUtf8)), m_pathUtf8(pathUtf8)
+FileSink::FileSink(const std::string& pathUtf8) : m_final(Utf8ToWide(pathUtf8)), m_pathUtf8(pathUtf8)
 {
-    m_h = ::CreateFileW(m_path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
-                        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    // Hidden temporary file in the same folder, so that the final rename never copies data.
+    std::random_device rd;
+    for (int attempt = 0; attempt < 8 && m_h == INVALID_HANDLE_VALUE; ++attempt) {
+        wchar_t suffix[24];
+        std::swprintf(suffix, std::size(suffix), L".%08x.partial", (unsigned)rd());
+        m_temp = m_final + suffix;
+        m_h = ::CreateFileW(m_temp.c_str(), GENERIC_WRITE | DELETE, 0, nullptr, CREATE_NEW,
+                            FILE_ATTRIBUTE_HIDDEN | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+        if (m_h == INVALID_HANDLE_VALUE && ::GetLastError() != ERROR_FILE_EXISTS) break;
+    }
     if (m_h == INVALID_HANDLE_VALUE) throw std::runtime_error("Cannot create file:\n" + pathUtf8);
+    m_autoDelete = SetDeleteOnClose(true);
+}
+
+bool FileSink::SetDeleteOnClose(bool on)
+{
+    FILE_DISPOSITION_INFO di{};
+    di.DeleteFile = on ? TRUE : FALSE;
+    return ::SetFileInformationByHandle(m_h, FileDispositionInfo, &di, sizeof(di)) != FALSE;
 }
 
 FileSink::~FileSink()
 {
-    if (m_h != INVALID_HANDLE_VALUE) ::CloseHandle(m_h);
-    if (!m_committed) ::DeleteFileW(m_path.c_str());
+    if (m_h != INVALID_HANDLE_VALUE) ::CloseHandle(m_h);   // deletes the temporary file if marked
+    if (!m_committed && !m_autoDelete) ::DeleteFileW(m_temp.c_str());
 }
 
 void FileSink::Write(const uint8_t* data, size_t len)
@@ -226,9 +247,26 @@ void FileSink::Write(const uint8_t* data, size_t len)
 void FileSink::Commit()
 {
     if (!::FlushFileBuffers(m_h)) throw std::runtime_error("Cannot write file:\n" + m_pathUtf8);
+    if (m_autoDelete && !SetDeleteOnClose(false)) throw std::runtime_error("Cannot write file:\n" + m_pathUtf8);
+
+    // Rename the open temporary file over the destination (replacing it atomically).
+    std::vector<uint8_t> buf(sizeof(FILE_RENAME_INFO) + (m_final.size() + 1) * sizeof(wchar_t));
+    auto* ri = reinterpret_cast<FILE_RENAME_INFO*>(buf.data());
+    ri->ReplaceIfExists = TRUE;
+    ri->RootDirectory = nullptr;
+    ri->FileNameLength = (DWORD)(m_final.size() * sizeof(wchar_t));
+    std::memcpy(ri->FileName, m_final.c_str(), (m_final.size() + 1) * sizeof(wchar_t));
+    if (!::SetFileInformationByHandle(m_h, FileRenameInfo, ri, (DWORD)buf.size())) {
+        if (m_autoDelete) SetDeleteOnClose(true);
+        throw std::runtime_error("Cannot replace the file (is it open in another program?):\n" + m_pathUtf8);
+    }
+    m_committed = true;
+
+    FILE_BASIC_INFO bi{};
+    bi.FileAttributes = FILE_ATTRIBUTE_NORMAL;   // no longer hidden; zero times = unchanged
+    ::SetFileInformationByHandle(m_h, FileBasicInfo, &bi, sizeof(bi));
     ::CloseHandle(m_h);
     m_h = INVALID_HANDLE_VALUE;
-    m_committed = true;
 }
 
 std::string FormatBytes(uint64_t n)

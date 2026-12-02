@@ -1,6 +1,10 @@
 // ChaffCore (ChaffVault engine) self tests: layers, cipher suites, password rules, round trips, decoy
 // deniability, segmentation/streaming, versions, golden files, failure modes, sizes, statistics.
 #define _CRT_SECURE_NO_WARNINGS   // plain fopen for the golden files
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+
 #include "ChaffCore.h"
 #include "Internal.h"
 
@@ -12,6 +16,7 @@
 #include <filesystem>
 #include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace chaff;
@@ -443,6 +448,21 @@ static void TestVersions()
     scryptOpt.kdf = Kdf::Scrypt;
     const auto scryptFile = Lock(data, main, DecoyPasswords(), nullptr, scryptOpt);
     CHECK(Unlock(scryptFile, main, 3, nullptr, &info) == data && info.formatId == 1);
+    LockOptions strongOpt = Opt(3);
+    strongOpt.kdf = Kdf::Argon2idStrong;
+    const auto strongFile = Lock(data, main, DecoyPasswords(), nullptr, strongOpt);
+    CHECK(Unlock(strongFile, main, 3, nullptr, &info) == data && info.formatId == 3);
+    // Unlock tries the default format first and the 1 GiB format last.
+    CHECK(detail::Formats()[0].id == 2 && detail::Formats().back().id == 3);
+    CHECK(!detail::RunKdfsInParallel(detail::Formats().back()) && detail::RunKdfsInParallel(detail::Formats()[0]));
+    // With a decoy, the 1 GiB format derives its keys one after the other; both sides open.
+    {
+        const DecoyPasswords dec = GoodDecoy();
+        const auto decoyData = RandomBytes(30000, 32);
+        const auto both = Lock(data, main, dec, &decoyData, strongOpt);
+        CHECK(Unlock(both, main, 3, nullptr, &info) == data && info.formatId == 3);
+        CHECK(Unlock(both, AsDecoy(dec, main), 3) == decoyData);
+    }
 
     // A future build adds format 7: new files use it, every older file still opens.
     std::vector<uint8_t> newFile;
@@ -458,6 +478,7 @@ static void TestVersions()
 
     CHECK(FormatName(1) == "format 1 (scrypt, since first release)");
     CHECK(FormatName(2) == "format 2 (Argon2id, since ChaffVault 2026.12.01)");
+    CHECK(FormatName(3) == "format 3 (Argon2id 1 GiB, since ChaffVault 2026.12.02)");
     CHECK(FormatName(7) == "format 7 (unknown)");
     std::string msg;
     try { Unlock(newFile, main, 3); } catch (const Error& e) { msg = e.what(); }
@@ -492,16 +513,21 @@ static std::vector<uint8_t> ReadAll(const std::string& path)
     return v;
 }
 
+// Released formats and the KDF that selects each one when locking.
+static const std::pair<int, Kdf> kGoldenFormats[] = { { 1, Kdf::Scrypt }, { 2, Kdf::Argon2id }, { 3, Kdf::Argon2idStrong } };
+
+// Writes the golden file of every format that has none yet. Existing golden files are never
+// rewritten: they are the files that past releases produced.
 static void MakeGolden(const std::string& dir)
 {
     detail::g_fastKdfForTests = false;
-    for (Kdf k : { Kdf::Scrypt, Kdf::Argon2id }) {
+    for (const auto& [id, k] : kGoldenFormats) {
+        const std::string path = dir + "/format" + std::to_string(id) + ".locked";
+        if (!ReadAll(path).empty()) { std::printf("kept %s\n", path.c_str()); continue; }
         LockOptions o = Opt(3);
         o.kdf = k;
-        const int id = k == Kdf::Scrypt ? 1 : 2;
         const std::string plain = GoldenPlain(id);
         const auto locked = Lock(std::vector<uint8_t>(plain.begin(), plain.end()), GoldenMain(), DecoyPasswords(), nullptr, o);
-        const std::string path = dir + "/format" + std::to_string(id) + ".locked";
         if (FILE* f = std::fopen(path.c_str(), "wb")) { std::fwrite(locked.data(), 1, locked.size(), f); std::fclose(f); }
         std::printf("wrote %s (%zu bytes)\n", path.c_str(), locked.size());
     }
@@ -511,7 +537,8 @@ static void TestGolden(const std::string& dir)
 {
     std::printf("[golden files: every released format still opens]\n");
     detail::g_fastKdfForTests = false;
-    for (int id : { 1, 2 }) {
+    for (const auto& [id, kdf] : kGoldenFormats) {
+        (void)kdf;
         const auto locked = ReadAll(dir + "/format" + std::to_string(id) + ".locked");
         CHECK(!locked.empty());
         if (locked.empty()) { std::printf("  missing golden file for format %d\n", id); continue; }
@@ -525,13 +552,32 @@ static void TestGolden(const std::string& dir)
     detail::g_fastKdfForTests = true;
 }
 
+// Keys live in whole pages locked into RAM and are wiped on release.
+static void TestLockedMemory()
+{
+    std::printf("[locked key memory]\n");
+    const uint8_t* p = nullptr;
+    {
+        detail::SecByteBlock k(64);
+        p = k.data();
+        MEMORY_BASIC_INFORMATION mbi{};
+        CHECK(::VirtualQuery(p, &mbi, sizeof(mbi)) == sizeof(mbi));
+        CHECK(mbi.BaseAddress == p && mbi.State == MEM_COMMIT);   // a page of its own
+        k.Grow(5000);                                              // reallocation keeps working
+        CHECK(k.size() == 5000);
+    }
+    // Every allocation made so far by the whole test run could be locked.
+    CHECK(detail::LockFailureCount() == 0);
+    std::printf("  lock failures: %zu\n", detail::LockFailureCount());
+}
+
 static void TestRealKdf()
 {
     std::printf("[real key derivation cost]\n");
     detail::g_fastKdfForTests = false;
     const MainPasswords main = GoodMain();
     const auto data = RandomBytes(1000, 5);
-    for (Kdf k : { Kdf::Argon2id, Kdf::Scrypt }) {
+    for (Kdf k : { Kdf::Argon2id, Kdf::Scrypt, Kdf::Argon2idStrong }) {
         LockOptions o = Opt(3);
         o.kdf = k;
         auto t0 = std::chrono::steady_clock::now();
@@ -539,7 +585,7 @@ static void TestRealKdf()
         auto t1 = std::chrono::steady_clock::now();
         CHECK(Unlock(locked, main, 3) == data);
         auto t2 = std::chrono::steady_clock::now();
-        std::printf("  %-8s lock %.2fs, unlock %.2fs\n", KdfName(k), std::chrono::duration<double>(t1 - t0).count(),
+        std::printf("  %-14s lock %.2fs, unlock %.2fs\n", KdfName(k), std::chrono::duration<double>(t1 - t0).count(),
                     std::chrono::duration<double>(t2 - t1).count());
     }
     detail::g_fastKdfForTests = true;
@@ -620,6 +666,7 @@ int main(int argc, char** argv)
         TestVersions();
         TestStatistics();
         TestRealKdf();
+        TestLockedMemory();
         if (!quick) TestLarge();
     } catch (const std::exception& e) {
         std::printf("UNEXPECTED EXCEPTION: %s\n", e.what());

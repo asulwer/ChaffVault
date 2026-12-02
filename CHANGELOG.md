@@ -15,9 +15,22 @@ older versions; see [Versions and compatibility](https://asulwer.github.io/Chaff
   (`gh attestation verify`); publishing a release submits it to winget automatically.
 - Continuous integration (build and tests on every push and pull request), CodeQL scanning, Dependabot
   for workflow actions and a weekly check for new Crypto++ / Dear ImGui / Argon2 releases.
+- **Argon2id 1 GiB** key derivation (container format 3), an optional stronger setting in Advanced options.
+  Unlocking tries the default format first, so existing files open as fast as before.
+- Hardening of the running program: keys in locked memory (never paged out), Dear ImGui buffers wiped on
+  release, no crash dumps, DLLs loaded from System32 only, Control Flow Guard and CET shadow stacks,
+  process mitigation policies.
+- The window is hidden from screenshots, screen recording and screen sharing (About page or
+  `--allow-capture` to turn it off).
+- Copied text stays out of Windows clipboard history and cloud clipboard.
+- Fuzz testing of the engine with libFuzzer and AddressSanitizer, in CI.
 
 ### Changed
 - The README now covers only the basics and links to the documentation.
+- Output files are written to a hidden temporary file that Windows deletes on failure, crash or cancel,
+  then renamed over the destination when complete: an existing file is never damaged by a failed operation.
+- Unlocking on a computer without enough free memory for a format now says so instead of only reporting a
+  wrong passphrase.
 
 ## 2026.12.01
 

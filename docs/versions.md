@@ -13,12 +13,13 @@ shown in the title bar, on the home screen and in **About**, and in the Properti
 ## Can a new version open my old files?
 
 **Yes, always.** Locked files contain no version number (that would make them recognizable). Instead,
-every version of ChaffVault knows a list of **container formats** and tries all of them, newest first,
-when unlocking. A format, once released, is never changed or removed, so files locked by any older
+every version of ChaffVault knows a list of **container formats** and tries all of them when unlocking
+(the default first). A format, once released, is never changed or removed, so files locked by any older
 version keep opening in every newer version.
 
 | Format | Key derivation | Introduced |
 |---|---|---|
+| 3 | Argon2id (1 GiB, 3 passes) | ChaffVault 2026.12.02 (optional, *Argon2id 1 GiB*) |
 | 2 | Argon2id (256 MiB, 4 passes) | ChaffVault 2026.12.01 (default) |
 | 1 | scrypt (128 MiB) | first release |
 

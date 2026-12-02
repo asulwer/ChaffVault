@@ -79,6 +79,7 @@ public:
     ~App();
 
     void SetFonts(ImFont* ui, ImFont* mono) { m_uiFont = ui; m_monoFont = mono; }
+    void SetCaptureProtected(bool on) { m_captureProtected = on; }
     void Frame();
     void OnFileDropped(const std::string& pathUtf8);
     bool Busy() const { return m_job.Active(); }
@@ -117,6 +118,7 @@ private:
 
     Screen m_screen = Screen::Home;
     bool m_advanced = false;
+    bool m_captureProtected = true;   // window hidden from screen capture (Hardening.h)
     LockPage m_lock;
     UnlockPage m_unlock;
     FakePage m_fake;

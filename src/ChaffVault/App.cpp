@@ -1,5 +1,6 @@
 #include "App.h"
 #include "BuildInfo.h"
+#include "Hardening.h"
 
 #include "misc/cpp/imgui_stdlib.h"
 
@@ -481,6 +482,14 @@ void App::DrawAbout()
         return;
     }
     ImGui::BeginChild("##about");
+    Section("Privacy of this window");
+    if (ImGui::Checkbox("Hide this window from screenshots, screen recording and screen sharing", &m_captureProtected))
+        hardening::SetCaptureProtection(m_hwnd, m_captureProtected);
+    ImGui::SameLine();
+    HelpMarker("On by default. Programs that capture the screen (including malware and remote-viewing tools) "
+               "see a blank window instead of your passphrases. Turn it off to take a screenshot of ChaffVault; "
+               "it is on again the next time ChaffVault starts (unless it is started with --allow-capture).");
+
     Section("How your file is protected");
     ImGui::TextWrapped(
         "1. Your passphrase (plus any extra passwords and keyfile) goes through Argon2id or scrypt, which are "
@@ -497,11 +506,12 @@ void App::DrawAbout()
     ImGui::TextWrapped(
         "Locked files store no version. Unlocking tries every container format this build knows, so files made "
         "by any older build always open. A file made by a newer build may use a format this one does not know.");
-    for (int id : { 2, 1 }) ImGui::BulletText("%s", chaff::FormatName(id).c_str());
+    for (int id : { 3, 2, 1 }) ImGui::BulletText("%s", chaff::FormatName(id).c_str());
 
     Section("Algorithms");
     for (const chaff::CipherInfo& c : chaff::AvailableCiphers()) ImGui::BulletText("Cipher: %s (%s)", c.name, c.family);
     ImGui::BulletText("Key derivation: %s (default)", chaff::KdfDescription(chaff::Kdf::Argon2id).c_str());
+    ImGui::BulletText("Key derivation: %s (stronger)", chaff::KdfDescription(chaff::Kdf::Argon2idStrong).c_str());
     ImGui::BulletText("Key derivation: %s", chaff::KdfDescription(chaff::Kdf::Scrypt).c_str());
     ImGui::BulletText("Authentication: HMAC-SHA512. Randomness: OS generator mixed with CPU RDSEED/RDRAND.");
 
@@ -678,13 +688,20 @@ void App::DrawLock()
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted("Key derivation");
         ImGui::SameLine(LabelWidth());
-        int kdf = s.kdf == chaff::Kdf::Argon2id ? 0 : 1;
+        int kdf = s.kdf == chaff::Kdf::Argon2id ? 0 : s.kdf == chaff::Kdf::Argon2idStrong ? 1 : 2;
         ImGui::RadioButton("Argon2id (recommended)", &kdf, 0);
         ImGui::SameLine();
-        ImGui::RadioButton("scrypt", &kdf, 1);
-        s.kdf = kdf == 0 ? chaff::Kdf::Argon2id : chaff::Kdf::Scrypt;
+        ImGui::RadioButton("Argon2id 1 GiB (stronger)", &kdf, 1);
         ImGui::SameLine();
-        HelpMarker(chaff::KdfDescription(s.kdf).c_str());
+        ImGui::RadioButton("scrypt", &kdf, 2);
+        s.kdf = kdf == 0 ? chaff::Kdf::Argon2id : kdf == 1 ? chaff::Kdf::Argon2idStrong : chaff::Kdf::Scrypt;
+        ImGui::SameLine();
+        const std::string kdfHelp = chaff::KdfDescription(s.kdf) +
+            (s.kdf == chaff::Kdf::Argon2idStrong
+                 ? "\n\nEvery passphrase guess costs 4x more than with the default. Locking and unlocking need 1 GiB "
+                   "of free memory and take a few seconds longer, on every computer that opens the file."
+                 : "");
+        HelpMarker(kdfHelp.c_str());
         NoiseSlider(s.noise);
     }
 

@@ -66,6 +66,19 @@ fail.
 `CoreTests.exe --make-golden` regenerates the golden files. Only do this when **adding** a new format,
 never to make a failing test pass.
 
+## Fuzzing
+
+`tests/Fuzz` is a libFuzzer + AddressSanitizer build of the engine (not part of the solution). It feeds
+random containers, damaged containers and random round trips to the engine and stops on any crash,
+memory error, or unlock that returns anything but the exact original data.
+
+```powershell
+msbuild tests\Fuzz\Fuzz.vcxproj -p:Configuration=Release -p:Platform=x64
+# The AddressSanitizer runtime DLL is in the MSVC bin folder:
+$env:PATH = "$(Split-Path (Get-Command cl).Source);$env:PATH"   # from a Developer PowerShell
+mkdir corpus; .\bin\x64\Release\Fuzz.exe -max_total_time=600 corpus
+```
+
 ## Version number
 
 The version is the build date. An MSBuild step in `src/ChaffVault/ChaffVault.vcxproj` writes
@@ -111,7 +124,7 @@ This confirms that the file was built by this repository's release workflow, and
 ## Continuous integration
 
 Every push and pull request is built and tested (`ci.yml`), and the code is scanned by CodeQL
-(`codeql.yml`). Dependabot keeps the workflow actions current, and `dependencies.yml` opens an issue when
+(`codeql.yml`). `fuzz.yml` fuzzes the engine on every engine change and weekly. Dependabot keeps the workflow actions current, and `dependencies.yml` opens an issue when
 Crypto++, Dear ImGui or Argon2 publish a new release.
 
 ## Third-party code

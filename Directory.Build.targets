@@ -5,7 +5,8 @@
        /Brepro          no timestamps in objects, libraries and the exe (a content hash instead)
        /experimental:deterministic /pathmap
                         source paths in debug info and assertions become relative to the repository
-       /PDBALTPATH      the exe names its PDB without the build folder -->
+       /PDBALTPATH      the exe names its PDB without the build folder
+     Every compile also gets Control Flow Guard (/guard:cf), except the fuzzing build. -->
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <PropertyGroup>
     <ReproRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)').TrimEnd('\'))</ReproRoot>
@@ -13,6 +14,7 @@
   <ItemDefinitionGroup>
     <ClCompile>
       <AdditionalOptions>%(AdditionalOptions) /Brepro /experimental:deterministic /pathmap:"$(ReproRoot)"=.</AdditionalOptions>
+      <ControlFlowGuard Condition="'$(ChaffVaultFuzz)'!='true'">Guard</ControlFlowGuard>
     </ClCompile>
     <Link>
       <AdditionalOptions>%(AdditionalOptions) /Brepro /PDBALTPATH:%_PDB%</AdditionalOptions>

@@ -57,10 +57,27 @@ The result has no header, no file name, no version number and no recognizable st
 Salts, noise and generated passwords come from the Windows cryptographic random generator mixed with the
 processor's hardware generator (RDSEED/RDRAND) when available.
 
-## Memory hygiene
+## Protection of the running program
 
-Passwords and keys are wiped from memory when no longer needed, and text copied from ChaffVault is wiped
-from the clipboard after 30 seconds. Windows may still swap memory to disk while the program runs.
+* **Keys stay in RAM.** Encryption keys are kept in memory that Windows may not write to the page file,
+  and are wiped as soon as they are no longer needed. Passwords are wiped when you leave a page or close
+  the program. (Hibernation can still save memory to disk; shut down instead of hibernating if that
+  matters to you.)
+* **No crash dumps.** If ChaffVault ever crashes, it exits immediately instead of letting Windows save a
+  copy of its memory.
+* **Hidden from screen capture.** Screenshots, screen recordings, screen sharing and remote-viewing tools
+  see a blank window. To take a screenshot of ChaffVault, turn this off on the About page (or start it
+  with `ChaffVault.exe --allow-capture`).
+* **Private clipboard.** Text you copy from ChaffVault is kept out of Windows clipboard history (Win+V)
+  and cloud clipboard sync, and is wiped from the clipboard after 30 seconds.
+* **No DLL planting.** ChaffVault loads system libraries from the Windows folder only, so a malicious
+  DLL placed next to it (for example in your Downloads folder) is ignored. Control Flow Guard, CET shadow
+  stacks and other Windows exploit protections are enabled.
+* **Safe output files.** A locked or unlocked file appears only when it is complete. A failure, cancel,
+  crash or power loss leaves no partial file and never damages an existing file you chose to replace.
+
+These measures make some local attacks harder, but none of them protects against malware that already
+runs on your account (see above).
 
 ## Libraries
 

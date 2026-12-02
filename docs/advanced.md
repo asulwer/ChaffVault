@@ -63,7 +63,17 @@ every guess expensive for an attacker.
 | Option | Cost per derivation | Notes |
 |---|---|---|
 | **Argon2id** (recommended) | 256 MiB of memory, 4 passes | Winner of the Password Hashing Competition, RFC 9106 |
+| Argon2id 1 GiB (stronger) | 1 GiB of memory, 3 passes | About 4× the cost per guess; needs 1 GiB of free memory to lock **and to unlock** |
 | scrypt | 128 MiB of memory | Older, widely used |
+
+**Argon2id 1 GiB** makes every passphrase guess several times more expensive for an attacker. The price:
+locking and unlocking take a second or two longer, and every computer that opens the file needs 1 GiB of
+free memory. It is worth it for a passphrase you cannot make longer. A long generated passphrase is
+already far beyond guessing with the default.
+
+When unlocking, ChaffVault tries the default first and the 1 GiB setting last, so files locked with the
+default open just as fast as before. If a computer does not have the memory, ChaffVault says so instead
+of reporting a wrong passphrase.
 
 ## Noise level
 

@@ -16,7 +16,50 @@
 namespace chaff::detail {
 
 using CryptoPP::byte;
-using CryptoPP::SecByteBlock;
+
+// ---------------------------------------------------------------------------------------------
+// Locked key memory (SecureMemory.cpp). Every key, master and derived secret of the engine lives
+// in whole pages that are locked into RAM (VirtualLock: never written to the page file) and wiped
+// before they are released. Locking is best effort: if Windows refuses it, the memory is still
+// wiped on release.
+// ---------------------------------------------------------------------------------------------
+void* LockedAllocate(size_t bytes);
+void  LockedFree(void* p, size_t bytes);   // wipes, unlocks and releases
+// Number of allocations whose pages Windows refused to lock (tests and diagnostics).
+size_t LockFailureCount();
+
+template <class T>
+class LockedAllocator : public CryptoPP::AllocatorBase<T> {
+    using Base = CryptoPP::AllocatorBase<T>;
+public:
+    using value_type = typename Base::value_type;
+    using size_type = typename Base::size_type;
+    using difference_type = typename Base::difference_type;
+    using pointer = typename Base::pointer;
+    using const_pointer = typename Base::const_pointer;
+    using reference = typename Base::reference;
+    using const_reference = typename Base::const_reference;
+
+    pointer allocate(size_type n, const void* = nullptr)
+    {
+        this->CheckSize(n);
+        return n ? static_cast<pointer>(LockedAllocate(n * sizeof(T))) : nullptr;
+    }
+    void deallocate(void* p, size_type n)
+    {
+        if (p) LockedFree(p, n * sizeof(T));
+    }
+    pointer reallocate(T* oldPtr, size_type oldSize, size_type newSize, bool preserve)
+    {
+        return CryptoPP::StandardReallocate(*this, oldPtr, oldSize, newSize, preserve);
+    }
+    template <class U> struct rebind { typedef LockedAllocator<U> other; };
+    LockedAllocator() {}
+    template <class U> LockedAllocator(const LockedAllocator<U>&) {}
+};
+
+// Secret byte buffers of the engine: Crypto++ SecBlock in locked, wiped pages.
+using SecByteBlock = CryptoPP::SecBlock<byte, LockedAllocator<byte>>;
 
 // ---------------------------------------------------------------------------------------------
 // Deterministic CSPRNG: AES-256 in CTR mode over a zero stream. Random access via Seek().
@@ -47,11 +90,11 @@ constexpr size_t kWordlistSize = 7776;
 extern const char* const kWordlist[kWordlistSize];
 
 // ---------------------------------------------------------------------------------------------
-// Format versions. Containers carry no version field: Lock uses Formats().front(), Unlock tries
-// every entry (newest first).
+// Format versions. Containers carry no version field: Lock uses the first entry of Formats()
+// with the requested KDF, Unlock tries every entry in order.
 // ---------------------------------------------------------------------------------------------
 // A released format must never change (otherwise its files no longer open): add a new entry
-// instead. Unlock tries every entry, newest first.
+// instead.
 struct FormatSpec {
     uint8_t  id;
     Kdf      kdf;
@@ -64,6 +107,17 @@ struct FormatSpec {
 };
 
 std::vector<FormatSpec>& Formats();
+
+// Derivations above this memory cost run one after the other instead of in parallel, so that
+// locking with a decoy never needs several GiB at once.
+constexpr uint64_t kParallelKdfMaxKiB = 256 * 1024;
+inline bool RunKdfsInParallel(const FormatSpec& f) { return f.kdf == Kdf::Scrypt || f.cost <= kParallelKdfMaxKiB; }
+
+// Thrown when a key derivation cannot get its memory (Argon2id 1 GiB on a busy computer).
+class KdfMemoryError : public Error {
+public:
+    using Error::Error;
+};
 
 // Tests only: use a tiny scrypt cost so thousands of derivations stay fast.
 extern std::atomic<bool> g_fastKdfForTests;

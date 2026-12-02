@@ -187,13 +187,14 @@ void Lock(ByteSource& data, ByteSource* decoyData, ByteSink& out,
     byte salt[kSaltSize];
     noise->Generate(salt, kSaltSize);
 
-    // Keys: the scrypt derivations run in parallel.
+    // Keys: the derivations run in parallel, unless they need too much memory at once.
     Report(progress, "Deriving keys", 0.0);
     const std::string& D = main.EffD();
-    auto fWhite = std::async(std::launch::async, [&] { return DeriveWhiteMaster(spec, salt, D); });
+    const auto policy = RunKdfsInParallel(spec) ? std::launch::async : std::launch::deferred;
+    auto fWhite = std::async(policy, [&] { return DeriveWhiteMaster(spec, salt, D); });
     std::future<SecByteBlock> fDecoy;
     if (useDecoy)
-        fDecoy = std::async(std::launch::async, [&] {
+        fDecoy = std::async(policy, [&] {
             return DeriveSetMaster(spec, salt, decoy.EffA(), decoy.EffB(), decoy.EffC(), D, {});
         });
     const SecByteBlock mainMaster = DeriveSetMaster(spec, salt, main.EffA(), main.EffB(), main.EffC(), D, main.keyfile);
@@ -305,17 +306,28 @@ UnlockInfo Unlock(ByteSource& locked, ByteSink& out, const MainPasswords& passwo
     const std::string& D = passwords.EffD();
     const auto& formats = Formats();
     char stage[96];
+    std::string skipped;   // formats that could not be tried for lack of memory
 
     for (size_t fi = 0; fi < formats.size(); ++fi) {
         const FormatSpec& spec = formats[fi];
         const double fbase = (double)fi / (double)formats.size();
         Report(progress, "Deriving keys", fbase);
 
-        auto fWhite = std::async(std::launch::async, [&] { return DeriveWhiteMaster(spec, salt, D); });
-        const SecByteBlock master = DeriveSetMaster(spec, salt, passwords.EffA(), passwords.EffB(),
-                                                    passwords.EffC(), D, passwords.keyfile);
+        SecByteBlock master, whiteMaster;
+        try {
+            auto fWhite = std::async(RunKdfsInParallel(spec) ? std::launch::async : std::launch::deferred,
+                                     [&] { return DeriveWhiteMaster(spec, salt, D); });
+            master = DeriveSetMaster(spec, salt, passwords.EffA(), passwords.EffB(), passwords.EffC(), D,
+                                     passwords.keyfile);
+            whiteMaster = fWhite.get();
+        } catch (const KdfMemoryError&) {
+            // A file of another format must still open on a computer short of memory.
+            skipped += skipped.empty() ? "" : ", ";
+            skipped += FormatName(spec.id);
+            continue;
+        }
         const StreamKeys keys = ExpandStreamKeys(master, salt, spec);
-        const WhiteKeys whiteKeys = ExpandWhiteKeys(fWhite.get(), salt, spec);
+        const WhiteKeys whiteKeys = ExpandWhiteKeys(whiteMaster, salt, spec);
 
         const Segmentation segs(blocks, spec.segmentBlocks);
         const uint64_t nb0 = segs.Blocks(0);
@@ -440,6 +452,9 @@ UnlockInfo Unlock(ByteSource& locked, ByteSink& out, const MainPasswords& passwo
         return info;
     }
 
+    if (!skipped.empty())
+        throw Error("Unlock failed: wrong passwords or keyfile, or not a locked container. Not enough free memory "
+                    "to try " + skipped + ": close other programs and try again.");
     throw Error("Unlock failed: wrong passwords or keyfile, or not a locked container. "
                 "The file may also have been locked by a newer version of ChaffVault.");
 }

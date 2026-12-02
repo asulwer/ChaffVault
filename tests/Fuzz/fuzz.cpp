@@ -1,0 +1,162 @@
+// libFuzzer harness for the ChaffVault engine, built with AddressSanitizer (Fuzz.vcxproj).
+//
+//   Fuzz.exe -max_total_time=600 corpus\
+//
+// The first input byte picks a mode:
+//   0  arbitrary bytes as a container: Unlock must fail cleanly (an Error), never crash or hang.
+//   1  round trip: the input chooses the noise level, ciphers, decoy and data; Lock then Unlock
+//      must give back exactly the data and the decoy. Then one byte of the container is changed:
+//      Unlock must either fail or still give back exactly the data (bytes outside the
+//      authenticated stream, such as noise, may change without effect). It must never return
+//      anything else.
+//   2  a fixed valid container damaged by the input (bit flips, truncation, appended bytes):
+//      same rule, fail or return exactly the original data.
+// Any violation calls abort(), which libFuzzer reports with the input that caused it.
+#include "ChaffCore.h"
+#include "Internal.h"
+
+#include <cstdint>
+#include <cstdlib>
+#include <cstdio>
+#include <vector>
+
+using namespace chaff;
+
+namespace {
+
+MainPasswords Main()
+{
+    MainPasswords m;
+    m.a = "fuzzing-password-A1";
+    m.d = "fuzzing-password-D4";
+    m.enableD = true;
+    return m;
+}
+
+DecoyPasswords Decoy()
+{
+    DecoyPasswords d;
+    d.enabled = true;
+    d.a = "fuzzing-decoy-password-A2";
+    return d;
+}
+
+MainPasswords DecoyAsMain()
+{
+    MainPasswords m = Main();
+    m.a = Decoy().a;
+    m.keyfile.clear();
+    return m;
+}
+
+void Require(bool ok, const char* what)
+{
+    if (!ok) {
+        std::fprintf(stderr, "FUZZ PROPERTY VIOLATED: %s\n", what);
+        std::abort();
+    }
+}
+
+// Unlock must throw an Error or return exactly `expect`.
+void FailOrExact(const std::vector<uint8_t>& container, const MainPasswords& pw, const std::vector<uint8_t>& expect)
+{
+    try {
+        Require(Unlock(container, pw) == expect, "a damaged container unlocked to different data");
+    } catch (const Error&) {
+    }
+}
+
+CipherSuite SuiteFrom(uint8_t a, uint8_t b)
+{
+    const auto& ciphers = AvailableCiphers();
+    const int n = (int)ciphers.size();
+    CipherSuite s;
+    s.layers = { ciphers[a % n].id, 0, 0 };
+    const int count = 1 + (b % kMaxCipherLayers);
+    for (int i = 1; i < count; ++i) s.layers[i] = ciphers[(a / n + b * 7 + i * 3) % n].id;
+    return IsValidSuite(s) ? s : CipherSuite{};
+}
+
+std::vector<uint8_t> g_fixedPlain;
+std::vector<uint8_t> g_fixedContainer;
+
+} // namespace
+
+extern "C" int LLVMFuzzerInitialize(int*, char***)
+{
+    detail::g_fastKdfForTests = true;   // tiny KDF cost: thousands of executions per minute
+    for (int i = 0; i < 3000; ++i) g_fixedPlain.push_back((uint8_t)(i * 31 + 7));
+    LockOptions o;
+    o.noiseIndex = 3;
+    g_fixedContainer = Lock(g_fixedPlain, Main(), DecoyPasswords(), nullptr, o);
+    return 0;
+}
+
+extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
+{
+    if (size == 0) return 0;
+    const int mode = data[0] % 3;
+    ++data;
+    --size;
+
+    if (mode == 0) {
+        try {
+            Unlock(std::vector<uint8_t>(data, data + size), Main());
+        } catch (const Error&) {
+        }
+        return 0;
+    }
+
+    if (mode == 1) {
+        if (size < 6) return 0;
+        LockOptions o;
+        o.noiseIndex = data[0] % kNoiseLevelCount;
+        o.mainSuite = SuiteFrom(data[1], data[2]);
+        o.decoySuite = SuiteFrom(data[2], data[1]);
+        static const Kdf kdfs[] = { Kdf::Argon2id, Kdf::Scrypt, Kdf::Argon2idStrong };
+        o.kdf = kdfs[data[3] % 3];
+        const bool useDecoy = (data[4] & 1) != 0;
+        const size_t flipAt = data[5];
+        data += 6;
+        size -= 6;
+
+        // With a decoy, the second half of the data is the decoy (it must fit).
+        const size_t mainLen = useDecoy ? size / 2 : size;
+        const std::vector<uint8_t> plain(data, data + mainLen);
+        std::vector<uint8_t> decoyData(data + mainLen, data + size);
+        if (useDecoy && plain.empty()) return 0;
+        if (useDecoy && decoyData.size() > DecoySizeRange(plain.size(), o.noiseIndex).sup)
+            decoyData.resize((size_t)DecoySizeRange(plain.size(), o.noiseIndex).sup);
+
+        std::vector<uint8_t> container;
+        try {
+            container = Lock(plain, Main(), useDecoy ? Decoy() : DecoyPasswords(), useDecoy ? &decoyData : nullptr, o);
+        } catch (const Error&) {
+            return 0;   // input the engine rejects on purpose (e.g. empty data)
+        }
+        Require(Unlock(container, Main()) == plain, "round trip lost the data");
+        if (useDecoy) Require(Unlock(container, DecoyAsMain()) == decoyData, "round trip lost the decoy");
+
+        container[(flipAt * 2654435761u) % container.size()] ^= 0x5A;
+        FailOrExact(container, Main(), plain);
+        return 0;
+    }
+
+    // mode 2: damage the fixed container as the input says.
+    std::vector<uint8_t> c = g_fixedContainer;
+    size_t i = 0;
+    while (i + 3 <= size) {
+        const uint8_t op = data[i];
+        const size_t pos = ((size_t)data[i + 1] << 8 | data[i + 2]) * 61 % (c.size() + 1);
+        i += 3;
+        switch (op % 4) {
+        case 0: if (pos < c.size()) c[pos] ^= (uint8_t)(1u << (op >> 5)); break;   // flip one bit
+        case 1: c.resize(pos); break;                                                  // truncate
+        case 2: c.push_back(op); break;                                                // append
+        case 3: if (pos < c.size()) c.erase(c.begin() + (ptrdiff_t)pos); break;      // remove one byte
+        }
+        if (c.empty()) break;
+    }
+    FailOrExact(c, Main(), g_fixedPlain);
+    return 0;
+}

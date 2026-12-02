@@ -1,6 +1,7 @@
 // ChaffVault - Win32 + Direct3D 11 + Dear ImGui host.
 #include "App.h"
 #include "BuildInfo.h"
+#include "Hardening.h"
 #include "Platform.h"
 
 #include "imgui.h"
@@ -11,6 +12,8 @@
 #include <objbase.h>
 #include <shellapi.h>
 
+#include <cstdlib>
+#include <cwchar>
 #include <filesystem>
 #include <iterator>
 #include <string>
@@ -29,18 +32,36 @@ bool                    g_occluded = false;
 UINT                    g_resizeW = 0, g_resizeH = 0;
 std::vector<std::string> g_dropped;
 
-// Clipboard hygiene: whatever this app copies is wiped after 30 s, unless the user copied
-// something else in the meantime.
+// Clipboard hygiene: whatever this app copies stays out of clipboard history and cloud sync,
+// and is wiped after 30 s unless the user copied something else in the meantime.
 constexpr ULONGLONG kClipboardClearMs = 30000;
-void (*g_prevSetClipboard)(ImGuiContext*, const char*) = nullptr;
+HWND      g_mainHwnd = nullptr;
 DWORD     g_clipSequence = 0;
 ULONGLONG g_clipTime = 0;
 
-void SetClipboardHook(ImGuiContext* ctx, const char* text)
+void SetClipboardHook(ImGuiContext*, const char* text)
 {
-    if (g_prevSetClipboard) g_prevSetClipboard(ctx, text);
+    if (!hardening::CopyPrivateText(g_mainHwnd, text ? text : "")) return;
     g_clipSequence = ::GetClipboardSequenceNumber();
     g_clipTime = ::GetTickCount64();
+}
+
+// Every buffer Dear ImGui frees is wiped first: its text-edit state holds copies of what is typed
+// in the password fields.
+void* WipingAlloc(size_t size, void*)
+{
+    auto* p = static_cast<size_t*>(std::malloc(size + 16));
+    if (!p) return nullptr;
+    *p = size;
+    return reinterpret_cast<char*>(p) + 16;
+}
+
+void WipingFree(void* ptr, void*)
+{
+    if (!ptr) return;
+    char* base = static_cast<char*>(ptr) - 16;
+    ::SecureZeroMemory(base, *reinterpret_cast<size_t*>(base) + 16);
+    std::free(base);
 }
 
 void ClearOurClipboard(HWND hwnd, bool force)
@@ -169,8 +190,11 @@ static LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
     return ::DefWindowProcW(hWnd, msg, wParam, lParam);
 }
 
-int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int)
+int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR cmdLine, int)
 {
+    hardening::HardenProcess();
+    // --allow-capture: start with screen-capture protection off (for screenshots and tutorials).
+    const bool allowCapture = cmdLine && std::wcsstr(cmdLine, L"--allow-capture") != nullptr;
     ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     ::HeapSetInformation(nullptr, HeapEnableTerminationOnCorruption, nullptr, 0);
 
@@ -192,11 +216,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int)
         return 1;
     }
 
+    g_mainHwnd = hwnd;
+    hardening::SetCaptureProtection(hwnd, !allowCapture);
     ::DragAcceptFiles(hwnd, TRUE);
     ::ShowWindow(hwnd, SW_SHOWDEFAULT);
     ::UpdateWindow(hwnd);
 
     IMGUI_CHECKVERSION();
+    ImGui::SetAllocatorFunctions(WipingAlloc, WipingFree);
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;   // portable: no .ini files
@@ -208,7 +235,6 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int)
     ImGui_ImplDX11_Init(g_device, g_context);
 
     ImGuiPlatformIO& pio = ImGui::GetPlatformIO();
-    g_prevSetClipboard = pio.Platform_SetClipboardTextFn;
     pio.Platform_SetClipboardTextFn = SetClipboardHook;
 
     ImFont* ui = LoadSystemFont(L"segoeui.ttf");
@@ -219,7 +245,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int)
 
     {
         App app(hwnd);
+        hardening::LockInRam(&app, sizeof(app));   // the password fields live in App
         app.SetFonts(ui, mono);
+        app.SetCaptureProtected(!allowCapture);
 
         bool done = false;
         while (!done) {

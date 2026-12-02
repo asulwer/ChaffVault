@@ -50,7 +50,9 @@ You can type another name or click **Change…**.
 ## Press Lock
 
 A progress window shows what is happening and the remaining time. You can cancel at any moment; a
-cancelled or failed operation never leaves a partial file behind.
+cancelled or failed operation never leaves a partial file behind, even if the computer crashes, and never
+damages an existing file you chose to replace. While it runs, the data goes to a hidden temporary file
+(`name.xxxxxxxx.partial`) next to the output, which becomes the output only when it is complete.
 
 When it is done, the summary shows the size, the encryption used and the noise level. **Open folder**
 shows the new file in File Explorer.

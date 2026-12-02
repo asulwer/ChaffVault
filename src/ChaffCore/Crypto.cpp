@@ -197,13 +197,17 @@ static const char kFormat1Label[] = "\x4D\x4F\x42\x46\x33";
 
 std::vector<FormatSpec>& Formats()
 {
-    // Newest first. NEVER edit a released entry: files locked with it would stop opening.
+    // NEVER edit a released entry: files locked with it would stop opening.
+    // Lock uses the first entry with the requested KDF; Unlock tries the entries in this order, so
+    // the default format comes first and the slowest one last (a wrong password costs them all).
     // Segments of 65536 blocks: 60 Mb of container, <= 15 Mb of stream in memory.
     static std::vector<FormatSpec> formats = {
-        // Argon2id: 256 MiB, 4 passes, 4 lanes (RFC 9106 style parameters, memory-hard).
+        // Argon2id: 256 MiB, 4 passes, 4 lanes (RFC 9106 style parameters, memory-hard). Default.
         { 2, Kdf::Argon2id, 256 * 1024, 4, 4, 65536, "CHV2", "ChaffVault 2026.12.01" },
         // scrypt: N = 2^17, r = 8 (128 MiB). Frozen label bytes of the first release.
         { 1, Kdf::Scrypt, 1ull << 17, 8, 1, 65536, kFormat1Label, "first release" },
+        // Argon2id: 1 GiB, 3 passes, 4 lanes. Optional, for passphrases that must resist more.
+        { 3, Kdf::Argon2idStrong, 1024 * 1024, 3, 4, 65536, "CHV3", "ChaffVault 2026.12.02" },
     };
     return formats;
 }
@@ -252,9 +256,11 @@ SecByteBlock Derive64(const FormatSpec& f, const byte* secret, size_t secretLen,
         const uint32_t m = fast ? 1024u : (uint32_t)f.cost;
         const uint32_t p = fast ? 1u : (uint32_t)f.lanes;
         const int rc = argon2id_hash_raw(t, m, p, secret, secretLen, s.data(), s.size(), out.data(), out.size());
+        if (rc == ARGON2_MEMORY_ALLOCATION_ERROR)
+            throw KdfMemoryError("Not enough free memory for the key derivation (" + std::to_string(m / 1024) +
+                                 " MiB). Close other programs and try again.");
         if (rc != ARGON2_OK)
-            throw Error(std::string("Argon2id failed: ") + argon2_error_message(rc) +
-                        (rc == ARGON2_MEMORY_ALLOCATION_ERROR ? " (not enough memory)" : ""));
+            throw Error(std::string("Argon2id failed: ") + argon2_error_message(rc));
     }
     return out;
 }
@@ -486,7 +492,12 @@ void Scramble(byte* data, size_t len, const StreamKeys& keys, uint64_t segment, 
 namespace chaff {
 const char* KdfName(Kdf k)
 {
-    return k == Kdf::Argon2id ? "Argon2id" : "scrypt";
+    switch (k) {
+    case Kdf::Argon2id:       return "Argon2id";
+    case Kdf::Argon2idStrong: return "Argon2id 1 GiB";
+    case Kdf::Scrypt:         return "scrypt";
+    }
+    return "?";
 }
 
 std::string KdfDescription(Kdf k)
@@ -494,7 +505,7 @@ std::string KdfDescription(Kdf k)
     for (const detail::FormatSpec& f : detail::Formats()) {
         if (f.kdf != k) continue;
         char buf[160];
-        if (k == Kdf::Argon2id)
+        if (k != Kdf::Scrypt)
             std::snprintf(buf, sizeof(buf), "Argon2id (m = %llu MiB, t = %llu, p = %llu)",
                           (unsigned long long)(f.cost / 1024), (unsigned long long)f.rounds, (unsigned long long)f.lanes);
         else

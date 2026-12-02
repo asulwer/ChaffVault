@@ -45,15 +45,22 @@
     <Link>
       <SubSystem>Windows</SubSystem>
       <AdditionalDependencies>d3d11.lib;dxgi.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <!-- Exploit mitigations: CET shadow stack, Control Flow Guard (with ControlFlowGuard in
+           Directory.Build.targets), and the loader resolves this exe's DLL imports from System32
+           only (0x800 = LOAD_LIBRARY_SEARCH_SYSTEM32), so a DLL dropped next to it is never used. -->
+      <CETCompat>true</CETCompat>
+      <AdditionalOptions>/guard:cf /DEPENDENTLOADFLAG:0x800 %(AdditionalOptions)</AdditionalOptions>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="App.h" />
+    <ClInclude Include="Hardening.h" />
     <ClInclude Include="Job.h" />
     <ClInclude Include="Platform.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="App.cpp" />
+    <ClCompile Include="Hardening.cpp" />
     <ClCompile Include="Job.cpp" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="Platform.cpp" />

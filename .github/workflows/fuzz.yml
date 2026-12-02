@@ -1,0 +1,70 @@
+# Fuzzes the engine (tests/Fuzz) with libFuzzer and AddressSanitizer: damaged and random
+# containers must fail cleanly, round trips must be exact. The corpus is kept between runs.
+name: Fuzz
+
+on:
+  push:
+    branches: [main]
+    paths: ['src/ChaffCore/**', 'tests/Fuzz/**', '.github/workflows/fuzz.yml']
+  schedule:
+    - cron: '17 3 * * 3'   # weekly, Wednesday 03:17 UTC
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: Fuzzing time in minutes
+        default: '20'
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    runs-on: windows-2025
+    timeout-minutes: 120
+    env:
+      MINUTES: ${{ inputs.minutes || '15' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: microsoft/setup-msbuild@30375c66a4eea26614e0d39710365f22f8b0af57 # v3
+
+      - name: Build the fuzzer
+        run: msbuild tests\Fuzz\Fuzz.vcxproj /m /nologo /v:minimal /p:Configuration=Release /p:Platform=x64 /p:SolutionDir=%CD%\
+        shell: cmd
+
+      - name: Restore corpus
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: corpus
+          key: fuzz-corpus-${{ github.run_id }}
+          restore-keys: fuzz-corpus-
+
+      - name: Fuzz
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -property installationPath
+          $tools = (Get-Content "$vs\VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt").Trim()
+          $env:PATH = "$vs\VC\Tools\MSVC\$tools\bin\Hostx64\x64;$env:PATH"   # AddressSanitizer runtime
+          New-Item -ItemType Directory -Force corpus, artifacts | Out-Null
+          $seconds = [int]$env:MINUTES * 60
+          bin\x64\Release\Fuzz.exe -max_total_time=$seconds -timeout=60 -rss_limit_mb=4096 `
+            -print_final_stats=1 -artifact_prefix=artifacts\ corpus
+          if ($LASTEXITCODE -ne 0) { throw "the fuzzer found a problem (exit code $LASTEXITCODE)" }
+
+      - name: Save corpus
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: corpus
+          key: fuzz-corpus-${{ github.run_id }}
+
+      - name: Upload crashing inputs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-artifacts
+          path: artifacts/

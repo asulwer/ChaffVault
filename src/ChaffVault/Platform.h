@@ -55,8 +55,10 @@ private:
     std::string m_path;
 };
 
-// Writes to `path`; the file is deleted on destruction unless Commit() succeeded, so a failed
-// or cancelled operation never leaves a partial output behind.
+// Creates `path` safely. The data goes to a hidden temporary file next to it, which Windows
+// deletes by itself if the operation fails, is cancelled, or the program crashes or is killed.
+// Only Commit() moves it to `path`, replacing an existing file in one step: an existing file is
+// never damaged by a failed operation.
 class FileSink : public chaff::ByteSink {
 public:
     explicit FileSink(const std::string& pathUtf8);
@@ -65,11 +67,13 @@ public:
     void Commit();
     uint64_t Written() const { return m_written; }
 private:
+    bool SetDeleteOnClose(bool on);
     HANDLE m_h = INVALID_HANDLE_VALUE;
-    std::wstring m_path;
+    std::wstring m_final, m_temp;
     std::string m_pathUtf8;
     uint64_t m_written = 0;
     bool m_committed = false;
+    bool m_autoDelete = false;   // the temporary file is marked for deletion by Windows
 };
 
 } // namespace platform
