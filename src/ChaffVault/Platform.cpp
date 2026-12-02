@@ -1,3 +1,4 @@
+// Platform services, Windows implementation (see Platform.h).
 #include "Platform.h"
 
 #include <shobjidl.h>
@@ -36,6 +37,19 @@ std::string WideToUtf8(const std::wstring& w)
     return s;
 }
 
+std::filesystem::path ToPath(const std::string& utf8) { return std::filesystem::path(Utf8ToWide(utf8)); }
+std::string FromPath(const std::filesystem::path& p) { return WideToUtf8(p.wstring()); }
+
+void SecureWipe(void* p, size_t n)
+{
+    if (p && n) ::SecureZeroMemory(p, n);
+}
+
+bool EndsWithNoCase(const std::string& s, const std::string& suffix)
+{
+    return s.size() >= suffix.size() && _stricmp(s.c_str() + s.size() - suffix.size(), suffix.c_str()) == 0;
+}
+
 namespace {
 
 template <class T>
@@ -63,7 +77,7 @@ const COMDLG_FILTERSPEC kAllFiles[] = { { L"All files (*.*)", L"*.*" } };
 
 } // namespace
 
-bool OpenFileDialog(HWND owner, const wchar_t* title, std::string& pathUtf8)
+bool OpenFileDialog(WindowHandle owner, const char* title, std::string& pathUtf8)
 {
     ComPtr<IFileOpenDialog> dlg;
     if (FAILED(::CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg))))
@@ -71,12 +85,12 @@ bool OpenFileDialog(HWND owner, const wchar_t* title, std::string& pathUtf8)
     DWORD opts = 0;
     dlg->GetOptions(&opts);
     dlg->SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST);
-    dlg->SetTitle(title);
+    dlg->SetTitle(Utf8ToWide(title).c_str());
     dlg->SetFileTypes(1, kAllFiles);
     return RunDialog(dlg.p, owner, pathUtf8);
 }
 
-bool SaveFileDialog(HWND owner, const wchar_t* title, const std::string& suggestedUtf8, std::string& pathUtf8)
+bool SaveFileDialog(WindowHandle owner, const char* title, const std::string& suggestedUtf8, std::string& pathUtf8)
 {
     ComPtr<IFileSaveDialog> dlg;
     if (FAILED(::CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg))))
@@ -84,7 +98,7 @@ bool SaveFileDialog(HWND owner, const wchar_t* title, const std::string& suggest
     DWORD opts = 0;
     dlg->GetOptions(&opts);
     dlg->SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT | FOS_PATHMUSTEXIST);
-    dlg->SetTitle(title);
+    dlg->SetTitle(Utf8ToWide(title).c_str());
     dlg->SetFileTypes(1, kAllFiles);
 
     if (!suggestedUtf8.empty()) {

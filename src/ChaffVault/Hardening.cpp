@@ -1,4 +1,4 @@
-// Process and window hardening (see Hardening.h).
+// Process and window hardening, Windows implementation (see Hardening.h).
 #include "Hardening.h"
 
 #include <cstdlib>
@@ -53,6 +53,8 @@ void HardenProcess()
     ::SetUnhandledExceptionFilter(TerminateOnCrash);
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
 }
+
+bool CaptureProtectionAvailable() { return true; }
 
 bool SetCaptureProtection(HWND hwnd, bool on)
 {

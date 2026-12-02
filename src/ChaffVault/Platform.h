@@ -1,6 +1,8 @@
-// Win32 helpers: UTF-8 <-> UTF-16, native file dialogs, binary file I/O.
+// Operating-system services for the app: file dialogs, binary file I/O, paths. Platform.cpp
+// implements them for Windows, Platform_linux.cpp for Linux. Strings are UTF-8 everywhere.
 #pragma once
 
+#ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -8,8 +10,10 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#endif
 
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -17,16 +21,32 @@
 
 namespace platform {
 
+#ifdef _WIN32
+using WindowHandle = HWND;
 std::wstring Utf8ToWide(const std::string& s);
 std::string  WideToUtf8(const std::wstring& s);
+#else
+using WindowHandle = void*;   // the SDL window
+// Called repeatedly while a file dialog (a child process) is open, to keep the window responsive.
+void SetDialogPump(void (*pump)());
+#endif
 
-// Native Explorer dialogs. Return false if the user cancelled.
-bool OpenFileDialog(HWND owner, const wchar_t* title, std::string& pathUtf8);
-bool SaveFileDialog(HWND owner, const wchar_t* title, const std::string& suggestedUtf8, std::string& pathUtf8);
+// UTF-8 path string <-> std::filesystem::path.
+std::filesystem::path ToPath(const std::string& utf8);
+std::string FromPath(const std::filesystem::path& p);
+
+// Wipes memory in a way the compiler cannot optimize away.
+void SecureWipe(void* p, size_t n);
+// Case-insensitive (ASCII) suffix test: EndsWithNoCase("a.LOCKED", ".locked").
+bool EndsWithNoCase(const std::string& s, const std::string& suffix);
+
+// Native file dialogs. Return false if the user cancelled (or no dialog is available).
+bool OpenFileDialog(WindowHandle owner, const char* title, std::string& pathUtf8);
+bool SaveFileDialog(WindowHandle owner, const char* title, const std::string& suggestedUtf8, std::string& pathUtf8);
 
 int64_t FileSize(const std::string& pathUtf8);               // -1 if missing
 bool    FileExists(const std::string& pathUtf8);
-// Opens File Explorer with the file selected.
+// Shows the file in the file manager (selected where the file manager supports it).
 void    RevealInExplorer(const std::string& pathUtf8);
 // Same folder, different name.
 std::string ReplaceFileName(const std::string& pathUtf8, const std::string& newNameUtf8);
@@ -49,17 +69,22 @@ public:
     ~FileSource() override;
     uint64_t Size() const override { return m_size; }
     void Read(uint8_t* out, size_t len) override;
-    bool Rewind() override;   // the file is opened without write sharing: it cannot change in between
+    bool Rewind() override;
 private:
-    HANDLE m_h = INVALID_HANDLE_VALUE;
+#ifdef _WIN32
+    HANDLE m_h = INVALID_HANDLE_VALUE;   // opened without write sharing: it cannot change meanwhile
+#else
+    int m_fd = -1;
+#endif
     uint64_t m_size = 0;
     std::string m_path;
 };
 
-// Creates `path` safely. The data goes to a hidden temporary file next to it, which Windows
-// deletes by itself if the operation fails, is cancelled, or the program crashes or is killed.
-// Only Commit() moves it to `path`, replacing an existing file in one step: an existing file is
-// never damaged by a failed operation.
+// Creates `path` safely. The data goes to a temporary file next to it that the system removes by
+// itself if the operation fails, is cancelled, or the program crashes or is killed (Windows:
+// delete-on-close; Linux: an unnamed O_TMPFILE where the file system supports it). Only Commit()
+// moves it to `path`, replacing an existing file in one step: an existing file is never damaged by a
+// failed operation.
 class FileSink : public chaff::ByteSink {
 public:
     explicit FileSink(const std::string& pathUtf8);
@@ -68,13 +93,18 @@ public:
     void Commit();
     uint64_t Written() const { return m_written; }
 private:
+#ifdef _WIN32
     bool SetDeleteOnClose(bool on);
     HANDLE m_h = INVALID_HANDLE_VALUE;
     std::wstring m_final, m_temp;
+    bool m_autoDelete = false;   // the temporary file is marked for deletion by Windows
+#else
+    int m_fd = -1;
+    std::string m_temp;          // empty for an unnamed O_TMPFILE
+#endif
     std::string m_pathUtf8;
     uint64_t m_written = 0;
     bool m_committed = false;
-    bool m_autoDelete = false;   // the temporary file is marked for deletion by Windows
 };
 
 } // namespace platform
