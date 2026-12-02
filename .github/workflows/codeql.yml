@@ -45,3 +45,26 @@ jobs:
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: /language:c-cpp
+          output: sarif
+          upload: never
+
+      # Dear ImGui and Argon2 are compiled into our projects; their findings belong upstream.
+      - name: Drop third-party results
+        shell: python
+        run: |
+          import json, pathlib
+          for f in pathlib.Path("sarif").glob("*.sarif"):
+              data = json.loads(f.read_text(encoding="utf-8"))
+              for run in data["runs"]:
+                  run["results"] = [
+                      r for r in run.get("results", [])
+                      if not any(loc["physicalLocation"]["artifactLocation"]["uri"].startswith("external/")
+                                 for loc in r.get("locations", []))
+                  ]
+                  print(f"{f.name}: {len(run['results'])} results kept")
+              f.write_text(json.dumps(data), encoding="utf-8")
+
+      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: sarif
+          category: /language:c-cpp
