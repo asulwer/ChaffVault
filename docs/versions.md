@@ -19,11 +19,31 @@ version keep opening in every newer version.
 
 | Format | Key derivation | Introduced |
 |---|---|---|
-| 3 | Argon2id (1 GiB, 3 passes) | ChaffVault 2026.12.02 (optional, *Argon2id 1 GiB*) |
-| 2 | Argon2id (256 MiB, 4 passes) | ChaffVault 2026.12.01 (default) |
+| 6 | Argon2id (1 GiB, 3 passes), two MACs, compression | ChaffVault 2026.12.03 (optional, *Argon2id 1 GiB*) |
+| 5 | scrypt (128 MiB), two MACs, compression | ChaffVault 2026.12.03 (optional, *scrypt*) |
+| 4 | Argon2id (256 MiB, 4 passes), two MACs, compression | ChaffVault 2026.12.03 (default) |
+| 3 | Argon2id (1 GiB, 3 passes) | ChaffVault 2026.12.02 |
+| 2 | Argon2id (256 MiB, 4 passes) | ChaffVault 2026.12.01 |
 | 1 | scrypt (128 MiB) | first release |
 
+Formats 4 to 6 authenticate every file with two unrelated MACs (HMAC-SHA512 and BLAKE2b) and can store the
+data compressed. Each one shares its key derivation with the older format of the same key derivation, so a
+wrong passphrase still costs three derivations, not six. Files locked by 2026.12.03 or later do not open in
+2026.12.02 or earlier.
+
 After unlocking, the summary tells you which format the file used.
+
+{: .warning }
+**XChaCha20 files locked on a computer without AVX2 by 2026.12.01 or 2026.12.02.** These versions used
+Crypto++ 8.9.0, whose SSE2 ChaCha code sometimes produced a wrong 4-byte keystream word
+([Crypto++ #1362](https://github.com/weidai11/cryptopp/issues/1362)). Computers with AVX2 (nearly all PCs
+since 2013) were practically unaffected. On a computer without AVX2 (some Pentium, Celeron and Atom
+processors, and some virtual machines), a file whose cipher selection includes XChaCha20, the default, has
+about a 0.6% chance per GiB of containing such a word. Later versions compute the correct keystream on
+every computer; for such a file they restore 4 wrong bytes of the original at each affected place, and the
+MAC cannot detect it because it checks the encrypted data. If you locked large files with XChaCha20 on a
+computer without AVX2, unlock them with the version and the computer that locked them, and lock them again
+with the current version.
 
 ## Can an old version open new files?
 

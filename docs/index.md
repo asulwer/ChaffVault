@@ -47,6 +47,7 @@ same locked file, and create **fake containers** that nobody can tell apart from
 | Choose a good passphrase, use extra passwords or a keyfile | [Passphrases and keyfiles]({% link passphrases.md %}) |
 | Hide a decoy | [Decoys]({% link decoy.md %}) |
 | Make fake containers | [Fake containers]({% link fake-containers.md %}) |
+| Split a file into shares (any k of n rebuild it) | [Split and join]({% link split.md %}) |
 | Pick ciphers, key derivation, noise | [Advanced options]({% link advanced.md %}) |
 | Understand the protection and its limits | [Security]({% link security.md %}) |
 | Review the cryptography in detail | [Design and threat model]({% link design.md %}) |

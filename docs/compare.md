@@ -21,12 +21,13 @@ popular alternatives. Corrections are welcome through
 | **Locked data recognizable?** | No: no header, random-looking, any size | No signature, but a fixed-size container | Yes (7z signature; file names visible unless "encrypt file names") | Yes (text header) | Yes (vault structure) |
 | **Deniable hidden data** | Yes (decoy file) | Yes (hidden volumes) | No | No | No |
 | **Key derivation** | Argon2id (default) or scrypt | PBKDF2 (default), Argon2id optional in recent versions | Iterated SHA-256 | scrypt (passphrases) | scrypt |
-| **Authenticated encryption** | Yes (HMAC-SHA512) | Integrity not authenticated (disk-style encryption) | No (CRC only) | Yes | Yes |
+| **Authenticated encryption** | Yes (HMAC-SHA512 and BLAKE2b) | Integrity not authenticated (disk-style encryption) | No (CRC only) | Yes | Yes |
 | **Multiple ciphers** | 1–3 cascade, user choice | Cascades available | AES only | ChaCha20-Poly1305 | AES |
 | **Public keys / sharing** | No (passwords, keyfile) | No (passwords, keyfiles) | No | Yes (X25519, SSH keys) | No |
 | **Independent audit** | **No** | Yes | No | — | Yes |
 | **Platforms** | Windows | Windows, macOS, Linux | Windows (+ console versions elsewhere) | All (command line) | All, including mobile |
-| **Size overhead** | ~4× and more (noise) | Container preallocated | Usually smaller (compression) | Tiny | Small |
+| **Size overhead** | ~4× and more (noise), of the compressed size | Container preallocated | Usually smaller (compression) | Tiny | Small |
+| **Secret sharing (k of n)** | Yes (split / join any file) | No | No | No | No |
 | **Installation** | None (portable exe) | Installer + driver (admin rights to mount) | Installer | Single binary | Installer / app |
 
 ## When to choose ChaffVault
@@ -43,8 +44,8 @@ popular alternatives. Corrections are welcome through
   **VeraCrypt**, or **Cryptomator** for cloud folders. ChaffVault always produces copies.
 * **You need cross-platform or mobile access**: ChaffVault is Windows-only today.
 * **You need to send files to other people with public keys**: use **age** (or OpenPGP).
-* **Size matters**: ChaffVault's noise makes locked files at least ~4× larger. **7-Zip** compresses;
-  **age** adds almost nothing.
+* **Size matters**: ChaffVault's noise makes locked files at least ~4× larger (of the compressed size, for
+  data that compresses). **age** adds almost nothing.
 * **You need an audited tool**: VeraCrypt and Cryptomator have had independent security audits;
   ChaffVault has not.
 
@@ -53,8 +54,9 @@ popular alternatives. Corrections are welcome through
 * **Recognizability matters for deniability.** A file that is obviously encrypted invites the question
   "what is the password?". ChaffVault containers and [fake containers]({% link fake-containers.md %}) look
   like random data; VeraCrypt containers also have no signature.
-* **Compression before encryption.** ChaffVault does not compress. Lock a `.zip` archive if you want
-  both: compress first, then lock.
+* **Compression before encryption.** ChaffVault compresses data that compresses (text, documents,
+  databases) before locking it, and stores already compressed data (photos, videos, archives) as it is. To
+  lock several files, put them in a `.zip` archive first.
 * **Combining tools** is possible: for example, keep ChaffVault-locked files inside a VeraCrypt volume or
   a Cryptomator vault.
 

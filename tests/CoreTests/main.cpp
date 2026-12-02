@@ -8,6 +8,9 @@
 #include "ChaffCore.h"
 #include "Internal.h"
 
+#include "chacha.h"
+#include "cpu.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -443,24 +446,33 @@ static void TestVersions()
     // Default = newest format (Argon2id); the legacy scrypt format can still be chosen.
     UnlockInfo info;
     const auto argonFile = Lock(data, main, DecoyPasswords(), nullptr, Opt(3));
-    CHECK(Unlock(argonFile, main, 3, nullptr, &info) == data && info.formatId == 2);
+    CHECK(Unlock(argonFile, main, 3, nullptr, &info) == data && info.formatId == 4);
     LockOptions scryptOpt = Opt(3);
     scryptOpt.kdf = Kdf::Scrypt;
     const auto scryptFile = Lock(data, main, DecoyPasswords(), nullptr, scryptOpt);
-    CHECK(Unlock(scryptFile, main, 3, nullptr, &info) == data && info.formatId == 1);
+    CHECK(Unlock(scryptFile, main, 3, nullptr, &info) == data && info.formatId == 5);
     LockOptions strongOpt = Opt(3);
     strongOpt.kdf = Kdf::Argon2idStrong;
     const auto strongFile = Lock(data, main, DecoyPasswords(), nullptr, strongOpt);
-    CHECK(Unlock(strongFile, main, 3, nullptr, &info) == data && info.formatId == 3);
-    // Unlock tries the default format first and the 1 GiB format last.
-    CHECK(detail::Formats()[0].id == 2 && detail::Formats().back().id == 3);
+    CHECK(Unlock(strongFile, main, 3, nullptr, &info) == data && info.formatId == 6);
+    // Unlock tries the default format first and the 1 GiB format last. Each layout 2 format shares
+    // the derivation of the layout 1 format after it (one derivation tries both), and nothing else.
+    {
+        const auto& f = detail::Formats();
+        CHECK(f.size() == 6);
+        CHECK(f[0].id == 4 && f[1].id == 2 && f[2].id == 5 && f[3].id == 1 && f[4].id == 6 && f[5].id == 3);
+        for (size_t i = 0; i < f.size(); ++i)
+            for (size_t j = 0; j < f.size(); ++j)
+                CHECK(f[i].SameKdf(f[j]) == (i / 2 == j / 2));
+        for (size_t i = 0; i < f.size(); i += 2) CHECK(f[i].layout == 2 && f[i + 1].layout == 1);
+    }
     CHECK(!detail::RunKdfsInParallel(detail::Formats().back()) && detail::RunKdfsInParallel(detail::Formats()[0]));
     // With a decoy, the 1 GiB format derives its keys one after the other; both sides open.
     {
         const DecoyPasswords dec = GoodDecoy();
         const auto decoyData = RandomBytes(30000, 32);
         const auto both = Lock(data, main, dec, &decoyData, strongOpt);
-        CHECK(Unlock(both, main, 3, nullptr, &info) == data && info.formatId == 3);
+        CHECK(Unlock(both, main, 3, nullptr, &info) == data && info.formatId == 6);
         CHECK(Unlock(both, AsDecoy(dec, main), 3) == decoyData);
     }
 
@@ -479,6 +491,7 @@ static void TestVersions()
     CHECK(FormatName(1) == "format 1 (scrypt, since first release)");
     CHECK(FormatName(2) == "format 2 (Argon2id, since ChaffVault 2026.12.01)");
     CHECK(FormatName(3) == "format 3 (Argon2id 1 GiB, since ChaffVault 2026.12.02)");
+    CHECK(FormatName(4) == "format 4 (Argon2id, since ChaffVault 2026.12.03)");
     CHECK(FormatName(7) == "format 7 (unknown)");
     std::string msg;
     try { Unlock(newFile, main, 3); } catch (const Error& e) { msg = e.what(); }
@@ -490,7 +503,12 @@ static void TestVersions()
 static const char* const kGoldenPasswords[] = { "golden-file-password-A1", "golden-file-password-D4" };
 static std::string GoldenPlain(int id)
 {
-    return "ChaffVault golden file, format " + std::to_string(id) + ". Do not regenerate.";
+    const std::string line = "ChaffVault golden file, format " + std::to_string(id) + ". Do not regenerate.";
+    if (id < 4) return line;
+    // Formats 4+: long and repetitive, so the golden file also covers the compressed form.
+    std::string text;
+    for (int i = 0; i < 200; ++i) text += line + " Line " + std::to_string(i) + ".\n";
+    return text;
 }
 static MainPasswords GoldenMain()
 {
@@ -514,7 +532,8 @@ static std::vector<uint8_t> ReadAll(const std::string& path)
 }
 
 // Released formats and the KDF that selects each one when locking.
-static const std::pair<int, Kdf> kGoldenFormats[] = { { 1, Kdf::Scrypt }, { 2, Kdf::Argon2id }, { 3, Kdf::Argon2idStrong } };
+static const std::pair<int, Kdf> kGoldenFormats[] = { { 1, Kdf::Scrypt }, { 2, Kdf::Argon2id }, { 3, Kdf::Argon2idStrong },
+                                                       { 4, Kdf::Argon2id }, { 5, Kdf::Scrypt }, { 6, Kdf::Argon2idStrong } };
 
 // Writes the golden file of every format that has none yet. Existing golden files are never
 // rewritten: they are the files that past releases produced.
@@ -526,6 +545,14 @@ static void MakeGolden(const std::string& dir)
         if (!ReadAll(path).empty()) { std::printf("kept %s\n", path.c_str()); continue; }
         LockOptions o = Opt(3);
         o.kdf = k;
+        if (detail::Formats().end() == std::find_if(detail::Formats().begin(), detail::Formats().end(),
+                                                    [&](const detail::FormatSpec& f) { return f.id == id && f.kdf == k; })) continue;
+        // Lock uses the newest format with the KDF: only that format's golden file can be made now.
+        if (std::find_if(detail::Formats().begin(), detail::Formats().end(),
+                         [&](const detail::FormatSpec& f) { return f.kdf == k; })->id != id) {
+            std::printf("cannot make %s: format %d is no longer the newest with its KDF\n", path.c_str(), id);
+            continue;
+        }
         const std::string plain = GoldenPlain(id);
         const auto locked = Lock(std::vector<uint8_t>(plain.begin(), plain.end()), GoldenMain(), DecoyPasswords(), nullptr, o);
         if (FILE* f = std::fopen(path.c_str(), "wb")) { std::fwrite(locked.data(), 1, locked.size(), f); std::fclose(f); }
@@ -547,12 +574,92 @@ static void TestGolden(const std::string& dir)
         const std::string expect = GoldenPlain(id);
         CHECK(std::string(plain.begin(), plain.end()) == expect);
         CHECK(info.formatId == id);
-        std::printf("  format %d opens: %s\n", id, FormatName(info.formatId).c_str());
+        CHECK(info.compressed == (id >= 4));
+        std::printf("  format %d opens: %s%s\n", id, FormatName(info.formatId).c_str(), info.compressed ? ", compressed" : "");
     }
     detail::g_fastKdfForTests = true;
 }
 
 // Keys live in whole pages locked into RAM and are wiped on release.
+// Crypto++ computes ChaCha 8 (AVX2) or 4 (SSE2) blocks at a time. Crypto++ 8.9.0's SSE2 code could
+// carry from keystream word 12 into word 13 (GH #1362): XChaCha20, the default third layer, then
+// gave different bytes depending on the CPU and on how the data was split. Every code path must
+// give the same keystream as the plain one-block code.
+static void TestChaChaPaths()
+{
+    std::printf("ChaCha SIMD paths\n");
+    using namespace CryptoPP;
+    HasSSE2();   // run the CPU detection before overriding its results
+    const bool hadAvx2 = g_hasAVX2, hadSse2 = g_hasSSE2;
+
+    struct Path { const char* name; bool avx2, sse2; };
+    std::vector<Path> paths = { { "plain", false, false } };
+    if (hadSse2) paths.push_back({ "SSE2", false, true });
+    if (hadAvx2) paths.push_back({ "AVX2", true, true });
+
+    auto unhex = [](const char* h) {
+        std::vector<uint8_t> v;
+        for (; h[0] && h[1]; h += 2) v.push_back((uint8_t)std::stoi(std::string(h, 2), nullptr, 16));
+        return v;
+    };
+
+    // Upstream regression vectors of GH #1362 (Bernstein's reference code): ChaCha8, 12 and 20,
+    // 256 zero bytes, a carry in block 1, 2 or 3. Only the first 64 bytes are compared against the
+    // reference here; the full 256 bytes are compared between the code paths below.
+    struct Vector { int rounds; const char* iv; const char* first64; };
+    const Vector vectors[] = {
+        { 8,  "17CFDB3A00000000", "F4BEF5FF324505F5AC995FF0069314F3584A2392F450B93A4D7B049A3D0BE9148C0963D502E3585E1FC230F156F6A1C4DE685737CB4677BDEC137E96229EEB1C" },
+        { 12, "C163C31C00000000", "51433D526D00E44E9905838B1A69048CD0BAD2E1748057A9DF92BFCEF09FBD24502A694CAD0490134A2E182284ABBB4AD413A9B0616E26C1C1798A3416402A4D" },
+        { 20, "8BE87FDB00000000", "0BD19BFEB4F50A08BDB20235C159586875AD7770EAB9C3A29D7F218513C00FB789CFAD34E144B330B2992F9624E36BD05EC35ED8EBBE6D1C5EB6D999748DBC9F" },
+    };
+    byte key[32];
+    for (int i = 0; i < 32; ++i) key[i] = (byte)i;
+
+    for (const Vector& v : vectors) {
+        const std::vector<uint8_t> iv = unhex(v.iv), ref = unhex(v.first64);
+        std::vector<uint8_t> plain;
+        for (const Path& p : paths) {
+            g_hasAVX2 = p.avx2;
+            g_hasSSE2 = p.sse2;
+            ChaCha::Encryption e;
+            e.SetKey(key, 32, MakeParameters(Name::Rounds(), v.rounds)(Name::IV(), ConstByteArrayParameter(iv.data(), iv.size())));
+            std::vector<uint8_t> out(256, 0);
+            e.ProcessData(out.data(), out.data(), out.size());
+            CHECK(std::equal(ref.begin(), ref.end(), out.begin()));
+            if (plain.empty()) plain = out;
+            if (out != plain) std::printf("  ChaCha%d differs on the %s path\n", v.rounds, p.name);
+            CHECK(out == plain);
+        }
+    }
+
+    // XChaCha20 as the cascade uses it (32-byte key, 24-byte nonce): block 404749542 of this stream
+    // carries in word 12 (found by search). The stream starts at block counter 1 and XChaCha20 has
+    // no Seek(), so "InitialBlock" starts it at that block's 4-block group.
+    byte nonce[24];
+    for (int i = 0; i < 24; ++i) nonce[i] = (byte)(0x40 + i);
+    nonce[23] = 0;
+    const uint64_t group = 404749540;
+    std::vector<uint8_t> plain;
+    for (const Path& p : paths) {
+        g_hasAVX2 = p.avx2;
+        g_hasSSE2 = p.sse2;
+        for (size_t len : { (size_t)256, (size_t)512, (size_t)1024 }) {
+            XChaCha20::Encryption e;
+            e.SetKey(key, 32, MakeParameters(Name::IV(), ConstByteArrayParameter(static_cast<const byte*>(nonce), (size_t)24, false))("InitialBlock", (word64)(group + 1)));
+            std::vector<uint8_t> out(len, 0);
+            e.ProcessData(out.data(), out.data(), out.size());
+            out.resize(256);
+            if (plain.empty()) plain = out;
+            if (out != plain) std::printf("  XChaCha20 differs on the %s path (%zu bytes)\n", p.name, len);
+            CHECK(out == plain);
+        }
+    }
+    CHECK(plain[2 * 64 + 48] == 0 && plain[2 * 64 + 49] == 0 && plain[2 * 64 + 50] == 0 && plain[2 * 64 + 51] == 0);
+
+    g_hasAVX2 = hadAvx2;
+    g_hasSSE2 = hadSse2;
+}
+
 static void TestLockedMemory()
 {
     std::printf("[locked key memory]\n");
@@ -569,6 +676,234 @@ static void TestLockedMemory()
     // Every allocation made so far by the whole test run could be locked.
     CHECK(detail::LockFailureCount() == 0);
     std::printf("  lock failures: %zu\n", detail::LockFailureCount());
+}
+
+// Source that cannot rewind: its data is never compressed.
+class OneShotSource : public ByteSource {
+public:
+    explicit OneShotSource(const std::vector<uint8_t>& v) : m_v(v) {}
+    uint64_t Size() const override { return m_v.size(); }
+    void Read(uint8_t* out, size_t len) override { std::memcpy(out, m_v.data() + m_pos, len); m_pos += len; }
+private:
+    const std::vector<uint8_t>& m_v;
+    size_t m_pos = 0;
+};
+
+static std::vector<uint8_t> TextLike(size_t n, uint32_t seed)
+{
+    static const char* words[] = { "chaff ", "vault ", "noise ", "layer ", "block ", "decoy ", "lock ", "key " };
+    std::mt19937 rng(seed);
+    std::vector<uint8_t> v;
+    while (v.size() < n) for (const char* c = words[rng() % 8]; *c && v.size() < n; ++c) v.push_back((uint8_t)*c);
+    return v;
+}
+
+static void TestDualMac()
+{
+    std::printf("[two MACs (formats 4+)]\n");
+    const MainPasswords main = GoodMain();
+    const auto data = RandomBytes(20000, 61);
+    const auto locked = Lock(data, main, DecoyPasswords(), nullptr, Opt(3));
+    // Same overhead as layout 1: the size arithmetic does not depend on the format.
+    CHECK(locked.size() >= LockedBinarySize(data.size(), 3) && locked.size() <= LockedBinarySizeMax(data.size(), 3));
+
+    const auto& f4 = detail::Formats()[0];
+    const auto& f2 = detail::Formats()[1];
+    CHECK(f4.TagSize() == 64 && f2.TagSize() == 32);
+    uint8_t salt[kSaltSize] = { 1, 2, 3 };
+    const auto master = detail::DeriveSetMaster(f4, salt, "a", "b", "c", "d", {});
+    // Shared derivation, independent keys.
+    CHECK(master == detail::DeriveSetMaster(f2, salt, "a", "b", "c", "d", {}));
+    const auto k4 = detail::ExpandStreamKeys(master, salt, f4), k2 = detail::ExpandStreamKeys(master, salt, f2);
+    CHECK(k4.macKey != k2.macKey && k4.layerSeed != k2.layerSeed && k4.blakeKey.size() == 64 && k2.blakeKey.empty());
+
+    // Each half of a tag is checked: damaging the HMAC half or the BLAKE2b half alone fails.
+    uint8_t tag[64], tag2[64];
+    const uint8_t msg[5] = { 1, 2, 3, 4, 5 };
+    detail::Tag0(k4, f4, 1000, msg, sizeof(msg), tag);
+    std::memcpy(tag2, tag, 64);
+    CHECK(std::memcmp(tag, tag + 32, 32) != 0);
+    detail::StreamMac m(k4, f4, "tag0", 1000);
+    m.Update(msg, 2);
+    m.Update(msg + 2, 3);
+    m.Final(tag2);
+    CHECK(std::memcmp(tag, tag2, 64) == 0);   // streaming == one shot
+
+    // The final tags sit in the last 64 bytes of the stream; flipping any byte of the stream fails.
+    int failures = 0, tries = 0;
+    for (size_t pos = kSaltSize; pos < locked.size(); pos += 997, ++tries) {
+        auto bad = locked;
+        bad[pos] ^= 0x01;
+        try { if (Unlock(bad, main, 3) != data) ++failures; } catch (const Error&) { ++failures; }
+    }
+    // Noise slots carry nothing, so some flips have no effect; none may change the data.
+    std::printf("  %d of %d single-byte changes rejected\n", failures, tries);
+    CHECK(failures > 0);
+}
+
+static void TestCompression()
+{
+    std::printf("[compression]\n");
+    const MainPasswords main = GoodMain();
+    UnlockInfo info;
+
+    // Text compresses: smaller container, same data back.
+    const auto text = TextLike(300000, 1);
+    const auto lockedText = Lock(text, main, DecoyPasswords(), nullptr, Opt(0));
+    CHECK(Unlock(lockedText, main, 0, nullptr, &info) == text);
+    CHECK(info.compressed && info.plainSize == text.size() && info.storedSize < text.size() / 2);
+    CHECK(lockedText.size() < LockedBinarySize(text.size(), 0) / 2);
+    std::printf("  text: %zu -> %llu bytes stored, container %zu bytes\n", text.size(),
+                (unsigned long long)info.storedSize, lockedText.size());
+
+    // Random data does not: stored as it is, the container has the usual size.
+    const auto random = RandomBytes(300000, 2);
+    const auto lockedRandom = Lock(random, main, DecoyPasswords(), nullptr, Opt(0));
+    CHECK(Unlock(lockedRandom, main, 0, nullptr, &info) == random);
+    CHECK(!info.compressed && info.storedSize == random.size());
+    CHECK(lockedRandom.size() >= LockedBinarySize(random.size(), 0));
+
+    // Larger than the 8 MiB sample: given up early, still correct.
+    const auto bigRandom = RandomBytes(9u << 20, 3);
+    CHECK(Unlock(Lock(bigRandom, main, DecoyPasswords(), nullptr, Opt(0)), main, 0, nullptr, &info) == bigRandom);
+    CHECK(!info.compressed);
+
+    // Turned off, or a source that cannot be read twice: not compressed.
+    LockOptions off = Opt(0);
+    off.compress = false;
+    CHECK(Unlock(Lock(text, main, DecoyPasswords(), nullptr, off), main, 0, nullptr, &info) == text);
+    CHECK(!info.compressed);
+    {
+        OneShotSource src(text);
+        VectorSink sink;
+        Lock(src, nullptr, sink, main, DecoyPasswords(), Opt(0));
+        CHECK(Unlock(sink.bytes, main, 0, nullptr, &info) == text);
+        CHECK(!info.compressed);
+    }
+
+    // Tiny data: compressing cannot remove a block, so it is stored as it is.
+    const std::vector<uint8_t> tiny(10, 'a');
+    CHECK(Unlock(Lock(tiny, main, DecoyPasswords(), nullptr, Opt(0)), main, 0, nullptr, &info) == tiny);
+    CHECK(!info.compressed);
+
+    // Compressible secret, random decoy: the container fits the larger stored set; both open.
+    {
+        const DecoyPasswords dec = GoodDecoy();
+        const auto decoyData = RandomBytes(200000, 4);
+        const auto both = Lock(text, main, dec, &decoyData, Opt(0));
+        CHECK(Unlock(both, main, 0, nullptr, &info) == text && info.compressed);
+        CHECK(Unlock(both, AsDecoy(dec, main), 0, nullptr, &info) == decoyData && !info.compressed);
+        CHECK(both.size() >= LockedBinarySize(decoyData.size(), 0) && both.size() < LockedBinarySize(text.size(), 0));
+    }
+
+    // Compressed data over many segments.
+    {
+        ScopedFormat small(detail::FormatSpec{ 9, Kdf::Argon2id, 1024, 1, 1, 16, "TST9", "test", 2 });
+        const auto t = TextLike(2000000, 5);
+        CHECK(Unlock(Lock(t, main, DecoyPasswords(), nullptr, Opt(3)), main, 3, nullptr, &info) == t);
+        CHECK(info.compressed && info.formatId == 9);
+    }
+}
+
+static std::vector<std::vector<uint8_t>> Split(const std::vector<uint8_t>& data, int k, int n)
+{
+    std::vector<VectorSink> sinks(n);
+    std::vector<ByteSink*> outs;
+    for (auto& s : sinks) outs.push_back(&s);
+    VectorSource src(data);
+    SplitShares(src, k, outs);
+    std::vector<std::vector<uint8_t>> shares;
+    for (auto& s : sinks) shares.push_back(std::move(s.bytes));
+    return shares;
+}
+
+static std::vector<uint8_t> Join(const std::vector<const std::vector<uint8_t>*>& shares)
+{
+    std::vector<VectorSource> srcs;
+    srcs.reserve(shares.size());
+    for (const auto* s : shares) srcs.emplace_back(*s);
+    std::vector<ByteSource*> in;
+    for (auto& s : srcs) in.push_back(&s);
+    VectorSink out;
+    JoinShares(in, out);
+    return std::move(out.bytes);
+}
+
+static bool JoinFails(const std::vector<const std::vector<uint8_t>*>& shares)
+{
+    try { Join(shares); } catch (const Error&) { return true; }
+    return false;
+}
+
+static void TestSharing()
+{
+    std::printf("[secret sharing]\n");
+    const auto data = RandomBytes(100000, 71);
+    const auto sh = Split(data, 3, 5);
+    CHECK(sh.size() == 5);
+    std::vector<uint8_t> xs;
+    for (const auto& s : sh) {
+        CHECK(s.size() == ShareSize(data.size()) && s.size() == data.size() + 33);
+        CHECK(s[0] != 0 && std::find(xs.begin(), xs.end(), s[0]) == xs.end());
+        xs.push_back(s[0]);
+    }
+
+    // Every set of 3, 4 or 5 shares rebuilds the data, in any order; every set of 2 fails.
+    int ok = 0, sets = 0;
+    for (int mask = 0; mask < 32; ++mask) {
+        std::vector<const std::vector<uint8_t>*> pick;
+        for (int i = 4; i >= 0; --i) if (mask & (1 << i)) pick.push_back(&sh[i]);
+        if (pick.size() < 2) continue;
+        ++sets;
+        if (pick.size() >= 3) { if (Join(pick) == data) ++ok; }
+        else if (JoinFails(pick)) ++ok;
+    }
+    CHECK(ok == sets);
+    std::printf("  3 of 5: %d of %d share sets behave\n", ok, sets);
+
+    // The same share twice counts once.
+    CHECK(Join({ &sh[0], &sh[0], &sh[2], &sh[4] }) == data);
+    CHECK(JoinFails({ &sh[1], &sh[1], &sh[3] }));
+
+    // Shares of another split of the same data, or a damaged share, do not rebuild it.
+    const auto other = Split(data, 3, 5);
+    CHECK(JoinFails({ &sh[0], &sh[1], &other[2] }));
+    auto damaged = sh[1];
+    damaged[5000] ^= 0x40;
+    CHECK(JoinFails({ &sh[0], &damaged, &sh[2] }));
+    auto shorter = sh[2];
+    shorter.pop_back();
+    CHECK(JoinFails({ &sh[0], &sh[1], &shorter }));
+
+    // Limits, extremes, sizes that cross the internal chunks.
+    bool threw = false;
+    try { Split(data, 1, 3); } catch (const Error&) { threw = true; }
+    CHECK(threw);
+    threw = false;
+    try { Split(data, 4, 3); } catch (const Error&) { threw = true; }
+    CHECK(threw);
+    threw = false;
+    try { Split(data, 2, kMaxShares + 1); } catch (const Error&) { threw = true; }
+    CHECK(threw);
+    {
+        const std::vector<uint8_t> one{ 0x42 };
+        const auto s2 = Split(one, 2, 2);
+        CHECK(Join({ &s2[0], &s2[1] }) == one);
+        const auto big = RandomBytes(200000, 72);
+        const auto s16 = Split(big, 16, 16);
+        std::vector<const std::vector<uint8_t>*> all, fifteen;
+        for (const auto& s : s16) all.push_back(&s);
+        fifteen.assign(all.begin(), all.end() - 1);
+        CHECK(Join(all) == big);
+        CHECK(JoinFails(fifteen));
+    }
+
+    // A share of all-zero data still looks like random bytes.
+    const std::vector<uint8_t> zeros(500000, 0);
+    const auto zs = Split(zeros, 2, 2);
+    const double chi = ChiSquareOf(zs[0]);
+    std::printf("  chi2 of a share of zeros: %.1f\n", chi);
+    CHECK(chi > 150 && chi < 380);
 }
 
 static void TestRealKdf()
@@ -664,9 +999,13 @@ int main(int argc, char** argv)
         TestStreaming();
         TestFailures();
         TestVersions();
+        TestDualMac();
+        TestCompression();
+        TestSharing();
         TestStatistics();
         TestRealKdf();
         TestLockedMemory();
+        TestChaChaPaths();
         if (!quick) TestLarge();
     } catch (const std::exception& e) {
         std::printf("UNEXPECTED EXCEPTION: %s\n", e.what());

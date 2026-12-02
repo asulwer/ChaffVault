@@ -3,6 +3,30 @@
 Versions are named after their build date (`yyyy.MM.dd`). Every version opens files locked by all
 older versions; see [Versions and compatibility](https://asulwer.github.io/ChaffVault/versions.html).
 
+## Unreleased
+
+### Fixed
+- **XChaCha20 keystream on computers without AVX2.** Crypto++ is updated from the 8.9.0 release to its
+  current `master` (commit `5873a73`), which fixes a wrong 4-byte keystream word in its SSE2 ChaCha code
+  ([Crypto++ #1362](https://github.com/weidai11/cryptopp/issues/1362)). On a computer without AVX2, about
+  0.6% of files per GiB that use XChaCha20 (the default third layer) were affected; see
+  [Versions and compatibility](https://asulwer.github.io/ChaffVault/versions.html) for files locked that way.
+  The update also brings an upstream fix for a buffer overrun in Crypto++'s DEFLATE decoder.
+
+### Added
+- **Container formats 4, 5 and 6** (Argon2id, scrypt, Argon2id 1 GiB), the new default for locking. Every
+  file is authenticated by two unrelated MACs, HMAC-SHA512 and keyed BLAKE2b-512: a forgery has to break
+  both. Each format shares the key derivation of the older format with the same KDF, so a wrong passphrase
+  costs no more than before. All older files open unchanged.
+- **Compression**: data is compressed with DEFLATE before locking when that makes the locked file smaller
+  (text, documents, databases); already compressed data is detected and stored as it is. On by default
+  (*Compress before locking* in Advanced options).
+- **Split and join**: split any file (a keyfile, a locked file) into 2 to 16 shares, any chosen number of
+  which rebuild it; fewer reveal nothing (Shamir's secret sharing). Shares look like random data.
+- Self test that the AVX2, SSE2 and plain ChaCha code paths give the same keystream (upstream vectors and an
+  XChaCha20 case).
+- The weekly dependency check also reports upstream Crypto++ and Argon2 commits that look like fixes.
+
 ## 2026.12.02
 
 Hardening release: stronger protection of the running program, safer output files, an optional

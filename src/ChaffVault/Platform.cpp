@@ -202,6 +202,12 @@ void FileSource::Read(uint8_t* out, size_t len)
     }
 }
 
+bool FileSource::Rewind()
+{
+    LARGE_INTEGER zero{};
+    return ::SetFilePointerEx(m_h, zero, nullptr, FILE_BEGIN) != 0;
+}
+
 FileSink::FileSink(const std::string& pathUtf8) : m_final(Utf8ToWide(pathUtf8)), m_pathUtf8(pathUtf8)
 {
     // Hidden temporary file in the same folder, so that the final rename never copies data.

@@ -12,6 +12,7 @@
 #include "aes.h"
 #include "hmac.h"
 #include "sha.h"
+#include "blake2.h"
 
 namespace chaff::detail {
 
@@ -95,6 +96,12 @@ extern const char* const kWordlist[kWordlistSize];
 // ---------------------------------------------------------------------------------------------
 // A released format must never change (otherwise its files no longer open): add a new entry
 // instead.
+//
+// Layout 1 (formats 1-3): one MAC (HMAC-SHA512, 32-byte tags), inner header = magic, length, random.
+// Layout 2 (formats 4+):  two MACs over the same bytes (HMAC-SHA512 and keyed BLAKE2b-512, 32 bytes
+//                         each: a forgery must break both hash families), inner header = magic,
+//                         stored length, flags (bit 0: DEFLATE-compressed), original length, random.
+// Both keep the same total overhead (kHeaderSize), so the size arithmetic is shared.
 struct FormatSpec {
     uint8_t  id;
     Kdf      kdf;
@@ -104,6 +111,21 @@ struct FormatSpec {
     uint64_t segmentBlocks;  // blocks per processing segment (>= 16)
     const char* label;       // domain-separation prefix for every derived key, tag and magic
     const char* introducedIn;
+    uint8_t  layout = 1;
+    // The memory-hard derivation may be shared with an older format (its label and id are used in
+    // the KDF salt instead of this format's): both formats then cost a single derivation to try.
+    // Every key, tag and magic is still expanded with this format's own label and id.
+    const char* kdfLabel = nullptr;
+    uint8_t  kdfId = 0;
+
+    const char* KdfLabel() const { return kdfLabel ? kdfLabel : label; }
+    uint8_t     KdfId() const { return kdfLabel ? kdfId : id; }
+    uint64_t    TagSize() const { return layout >= 2 ? 64 : 32; }   // tag0 and final tag, each
+    bool        SameKdf(const FormatSpec& o) const
+    {
+        return kdf == o.kdf && cost == o.cost && rounds == o.rounds && lanes == o.lanes &&
+               KdfId() == o.KdfId() && std::string(KdfLabel()) == o.KdfLabel();
+    }
 };
 
 std::vector<FormatSpec>& Formats();
@@ -136,6 +158,7 @@ struct StreamKeys {
     SecByteBlock layerSeed;                 // per-layer cipher keys are derived from it
     SecByteBlock descriptorMask;            // masks the stored cipher selection
     SecByteBlock macKey;                    // HMAC-SHA512
+    SecByteBlock blakeKey;                  // keyed BLAKE2b-512 (layout 2 only)
     SecByteBlock scrambleKey, scrambleIv;
 };
 
@@ -164,9 +187,20 @@ private:
 };
 
 // MACs: tag0 authenticates segment 0 (fast aspect / password check), the final tag the whole
-// stream (descriptor + every ciphertext byte, bound to the total length).
-void Tag0(const StreamKeys& keys, const FormatSpec& f, uint64_t totalLen, const byte* p, size_t n, byte out[32]);
-std::unique_ptr<CryptoPP::HMAC<CryptoPP::SHA512>> NewFinalMac(const StreamKeys& keys, const FormatSpec& f, uint64_t totalLen);
+// stream (descriptor + every ciphertext byte, bound to the total length). Tags are f.TagSize()
+// bytes: HMAC-SHA512 truncated to 32 bytes, then (layout 2) keyed BLAKE2b-512 truncated to 32.
+class StreamMac {
+public:
+    StreamMac(const StreamKeys& keys, const FormatSpec& f, const char* what, uint64_t totalLen);
+    void Update(const byte* p, size_t n);
+    void Final(byte* out);   // f.TagSize() bytes
+private:
+    CryptoPP::HMAC<CryptoPP::SHA512> m_hmac;
+    std::unique_ptr<CryptoPP::BLAKE2b> m_blake;
+};
+
+void Tag0(const StreamKeys& keys, const FormatSpec& f, uint64_t totalLen, const byte* p, size_t n, byte* out);
+std::unique_ptr<StreamMac> NewFinalMac(const StreamKeys& keys, const FormatSpec& f, uint64_t totalLen);
 
 // 8-byte magic of the inner header: label[0..4] + fixed suffix 03 01 A5 3C.
 void FormatMagic(const FormatSpec& f, byte out[8]);

@@ -49,6 +49,7 @@ public:
     ~FileSource() override;
     uint64_t Size() const override { return m_size; }
     void Read(uint8_t* out, size_t len) override;
+    bool Rewind() override;   // the file is opened without write sharing: it cannot change in between
 private:
     HANDLE m_h = INVALID_HANDLE_VALUE;
     uint64_t m_size = 0;

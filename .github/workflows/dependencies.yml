@@ -1,5 +1,9 @@
-# Weekly check of the third-party submodules against their latest upstream release tags.
-# Opens (or updates) one issue per outdated library; nothing is changed automatically.
+# Weekly check of the third-party submodules against upstream:
+#  - a newer release tag than the pinned commit: one issue "Update <path> to <tag>";
+#  - for the cryptographic libraries, commits on the upstream default branch after the pinned
+#    commit whose message looks like a fix (Crypto++ fixes land long before a release): one issue "Upstream fixes for <path>",
+#    kept up to date with the list.
+# Nothing is changed automatically.
 name: Dependencies
 
 on:
@@ -22,30 +26,58 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Compare submodule tags with upstream releases
+      - name: Compare submodules with upstream
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          # path  upstream-repo  tag-pattern
-          while read -r path repo pattern; do
+          fixes='fix|secur|cve|vulnerab|overflow|underflow|overrun|out.of.bounds|side.channel|timing|carry|leak|crash|reject|incorrect|corrupt'
+          noise='typo|spelling|comment|readme|doc|warning|compil|build|cross|mingw|msys|clang|gcc|cmake|makefile|android|ios|apple'
+
+          open_or_update() {   # title body
+            local n
+            n=$(gh issue list --state open --search "\"$1\" in:title" --json number --jq '.[0].number')
+            if [ -n "$n" ]; then
+              gh issue edit "$n" --body "$2"
+            else
+              gh issue create --title "$1" --label dependencies --body "$2" || gh issue create --title "$1" --body "$2"
+            fi
+          }
+
+          # path  upstream-repo  tag-pattern  watch-fixes
+          while read -r path repo pattern watch; do
             pinned=$(git ls-tree HEAD "$path" | awk '{print $3}')
+            short=${pinned:0:7}
             current=$(git ls-remote --tags "https://github.com/$repo" | awk -v s="$pinned" '$1==s {sub("refs/tags/","",$2); sub(/\^\{\}$/,"",$2); print $2; exit}')
             latest=$(gh api "repos/$repo/releases/latest" --jq .tag_name 2>/dev/null || true)
             if [ -z "$latest" ]; then
               latest=$(git ls-remote --tags --refs --sort=-v:refname "https://github.com/$repo" | awk '{sub("refs/tags/","",$2); print $2}' | grep -E "$pattern" | head -1)
             fi
-            echo "$path: pinned ${current:-$pinned}, latest $latest"
+            echo "$path: pinned ${current:-$short}, latest release $latest"
+
+            # 1. Newer release. A pinned commit already ahead of the latest release needs nothing.
             if [ -n "$latest" ] && [ "$latest" != "$current" ]; then
-              title="Update $path to $latest"
-              if [ -z "$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number')" ]; then
-                gh issue create --title "$title" --label dependencies --body "\`$path\` is pinned to \`${current:-$pinned}\`; upstream [$repo](https://github.com/$repo) has released \`$latest\`. Review the upstream changes, update the submodule, rebuild and run the core tests (the golden-file tests must still pass)." \
-                  || gh issue create --title "$title" --body "\`$path\` is pinned to \`${current:-$pinned}\`; upstream $repo has released \`$latest\`."
+              status=$(gh api "repos/$repo/compare/$latest...$pinned" --jq .status 2>/dev/null || echo unknown)
+              if [ "$status" != "ahead" ] && [ "$status" != "identical" ]; then
+                open_or_update "Update $path to $latest" \
+                  "\`$path\` is pinned to \`${current:-$short}\`; upstream [$repo](https://github.com/$repo) has released \`$latest\`. Review the upstream changes, update the submodule, rebuild and run the core tests (the golden-file tests must still pass)."
               fi
             fi
+
+            # 2. Fixes on the default branch after the pinned commit (cryptographic code only).
+            [ "$watch" = yes ] || continue
+            branch=$(gh api "repos/$repo" --jq .default_branch)
+            list=$(gh api "repos/$repo/compare/$pinned...$branch" \
+                     --jq '.commits[] | "- [`\(.sha[0:7])`](\(.html_url)) \(.commit.committer.date[0:10]) \(.commit.message | split("\n")[0])"' \
+                   | grep -iE "$fixes" | grep -viE "$noise" || true)
+            if [ -n "$list" ]; then
+              echo "$list"
+              open_or_update "Upstream fixes for $path" \
+                "$(printf 'Commits on the upstream `%s` branch of [%s](https://github.com/%s) after the pinned commit `%s` whose message looks like a fix:\n\n%s\n\nReview them; if one matters, move the submodule to a commit that includes it, rebuild and run the core tests (the golden-file tests must still pass).' "$branch" "$repo" "$repo" "$short" "$list")"
+            fi
           done <<'EOF'
-          external/cryptopp weidai11/cryptopp ^CRYPTOPP_[0-9_]+$
-          external/imgui ocornut/imgui ^v[0-9.]+$
-          external/argon2 P-H-C/phc-winner-argon2 ^[0-9]{8}$
+          external/cryptopp weidai11/cryptopp ^CRYPTOPP_[0-9_]+$ yes
+          external/imgui ocornut/imgui ^v[0-9.]+$ no
+          external/argon2 P-H-C/phc-winner-argon2 ^[0-9]{8}$ yes
           EOF
