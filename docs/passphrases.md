@@ -1,0 +1,80 @@
+---
+title: Passphrases and keyfiles
+nav_order: 5
+---
+
+# Passphrases and keyfiles
+{: .no_toc }
+
+1. TOC
+{:toc}
+
+## How strong is strong enough?
+
+Someone who steals a locked file can only try passphrases one after another. ChaffVault makes every
+guess expensive (each one costs hundreds of megabytes of memory and a fraction of a second), but a
+passphrase that appears in a list of common passwords will still be found. What protects you is the
+number of possibilities, measured in **bits**:
+
+| Passphrase | About | Verdict |
+|---|---|---|
+| `Summer2024!`, `password1234` | under 30 bits | found in minutes: refused |
+| 8 random lowercase letters | 37 bits | weak: refused |
+| 4 random words | 52 bits | fair: refused alone |
+| **6 random words** (the **Words** button) | **77 bits** | **strong** |
+| 20 random letters and digits (the **Random** button) | 119 bits | very strong |
+
+ChaffVault estimates the strength as you type (*Very weak* to *Very strong*, hover to see the bits) and
+requires **60 bits** for the whole set of passwords before it will lock. It looks for common words,
+years, repeats, sequences (`abcd`, `4321`) and keyboard walks (`qwerty`).
+
+{: .tip }
+**Random** words are what matter. Six words *you* pick ("I love my dog Max") are much weaker than six
+words chosen by the **Words** button.
+
+The estimate is only a guide: it cannot know that a "random-looking" phrase is your pet's name and
+birthday. Prefer generated passphrases.
+
+## Rules
+
+* 8 to 256 characters. Spaces and any characters are allowed.
+* Unlocking never applies strength rules: an old file locked under older rules always opens.
+
+## Extra passwords B, C and D (Advanced options)
+
+With **Advanced options** on, the passphrase becomes **password A** and you can add up to three more.
+
+| Password | Role |
+|---|---|
+| A | The passphrase. Always used. |
+| B, C | Extra secrets. Each one must also be guessed, so the strengths add up. |
+| D | Also protects the noise layer, and is **shared with the decoy** (see [Decoys]({% link decoy.md %})). |
+
+* Turn a password on with its **Use** box. A password that is not used is replaced by password A.
+* A, B and C must be clearly different from each other (at least 25% of their bits differ); the
+  **Whole set** bar shows the combined strength.
+* All of them are hashed **together**, so an attacker must guess the complete set at once.
+
+To unlock, the same passwords must be entered with the same **Use** boxes.
+
+## Keyfile (Advanced options)
+
+A keyfile is any file whose exact content becomes part of the key, like a physical key next to the
+passphrase: a photo, a document, a file of random bytes.
+
+* Choose it with **Browse…** next to *Keyfile*. Any file up to 64 MB.
+* It adds 128 bits to the strength: a weak passphrase plus a keyfile is accepted.
+* To unlock, the **same file, byte for byte**, is required.
+
+{: .warning }
+Keep a backup of the keyfile and **never modify it**. Opening and re-saving a document, editing a photo,
+or sending it through a service that re-compresses it produces a different file, and the locked file can
+no longer be opened.
+
+Good keyfiles: a file of random data you created for this purpose (for example a fake container),
+kept on a USB stick and backed up.
+
+## Clipboard
+
+Text copied from ChaffVault is wiped from the Windows clipboard after 30 seconds (unless you copied
+something else in the meantime). Password fields cannot be copied while hidden.

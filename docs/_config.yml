@@ -1,0 +1,33 @@
+title: ChaffVault
+description: Layered file encryption hidden in noise, with deniable decoys.
+remote_theme: just-the-docs/just-the-docs@v0.12.0
+plugins:
+  - jekyll-remote-theme
+
+search_enabled: true
+heading_anchors: true
+back_to_top: true
+back_to_top_text: "Back to top"
+
+aux_links:
+  "Download":
+    - "https://github.com/asulwer/ChaffVault/releases/latest"
+  "Source on GitHub":
+    - "https://github.com/asulwer/ChaffVault"
+aux_links_new_tab: false
+
+callouts:
+  note:
+    title: Note
+    color: blue
+  tip:
+    title: Tip
+    color: green
+  warning:
+    title: Important
+    color: red
+
+footer_content: >-
+  ChaffVault is released under the
+  <a href="https://github.com/asulwer/ChaffVault/blob/main/LICENSE">MIT License</a>.
+  Passphrase words: EFF Large Wordlist (CC BY 3.0 US).

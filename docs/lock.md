@@ -1,0 +1,73 @@
+---
+title: Lock a file
+nav_order: 3
+---
+
+# Lock a file
+{: .no_toc }
+
+1. TOC
+{:toc}
+
+Locking creates a **new, encrypted copy** of a file. The original file is never modified or deleted.
+
+![Lock a file]({{ '/images/lock.jpg' | relative_url }})
+
+## Step 1: choose the file
+
+Click **Browse…** or drop the file on the window. Any file type and any size works.
+
+{: .tip }
+To lock several files or a folder, put them in a `.zip` archive first and lock the archive.
+
+## Step 2: choose a passphrase
+
+Type a passphrase, or press:
+
+* **Words**: six random words, for example `conceal grimy alumni phantom lullaby retiree`.
+  About 77 bits of strength: easy to remember and to type, and far beyond guessing.
+* **Random**: 20 random letters and digits (about 119 bits).
+
+Turn on **Show** to see what you type. The message under the field tells you whether the passphrase is
+strong enough. ChaffVault refuses to lock with a passphrase that is easy to guess (it requires an
+estimated 60 bits). See [Passphrases and keyfiles]({% link passphrases.md %}).
+
+{: .warning }
+**Write the passphrase down** and keep it somewhere safe. There is no recovery: a lost passphrase means
+the file can never be opened, by anyone.
+
+## Step 3: choose where to save
+
+ChaffVault suggests the same folder and name with `.locked` added (for example `report.pdf.locked`).
+You can type another name or click **Change…**.
+
+* The name is **not stored** inside the locked file: you can rename locked files freely.
+* If the file already exists, ChaffVault asks before replacing it.
+* The expected size and the free space on the drive are shown. With the default settings the locked file
+  is about **4 times** the original size (it contains a lot of noise; see
+  [noise level]({% link advanced.md %}#noise-level)).
+
+## Press Lock
+
+A progress window shows what is happening and the remaining time. You can cancel at any moment; a
+cancelled or failed operation never leaves a partial file behind.
+
+When it is done, the summary shows the size, the encryption used and the noise level. **Open folder**
+shows the new file in File Explorer.
+
+## Good practice
+
+* Keep the original only if you need it. ChaffVault does not delete it; deleting a file on an SSD may not
+  erase it physically, so for sensitive files consider creating them inside an encrypted drive in the
+  first place.
+* Test once: unlock the locked file to a temporary place and check it before deleting the original.
+* Keep a backup of important locked files. They are ordinary files: copy them anywhere, any name.
+* Consider [fake containers]({% link fake-containers.md %}) and a [decoy]({% link decoy.md %}) if you
+  may be forced to unlock.
+
+## With Advanced options
+
+Advanced mode adds extra passwords, a keyfile, a decoy file, the cipher choice, the key derivation and the
+noise level to this same page. See [Advanced options]({% link advanced.md %}).
+
+![Lock with Advanced options]({{ '/images/lock-advanced.jpg' | relative_url }})

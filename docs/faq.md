@@ -1,0 +1,70 @@
+---
+title: FAQ
+nav_order: 12
+---
+
+# Frequently asked questions
+{: .no_toc }
+
+1. TOC
+{:toc}
+
+## I forgot my passphrase. Can it be recovered?
+
+No. There is no back door, no reset and no recovery key: without the passphrase (and keyfile, if one was
+used) the file cannot be opened by anyone. Keep passphrases in a safe place, for example a password
+manager or on paper.
+
+## Why is the locked file so much bigger than the original?
+
+The encrypted data is hidden among random noise. With the default noise level (300%), a locked file is
+about 4 times the original size. A lower size is not available, but higher noise levels make it bigger.
+See [noise level]({% link advanced.md %}#noise-level).
+
+## Is the original file deleted or changed?
+
+No. Locking and unlocking always create a new file. The original and the locked file are never modified.
+
+## Can I rename locked files?
+
+Yes. The name is not stored inside the file and has no effect on unlocking.
+
+## Do I need to remember the cipher or noise level I used?
+
+No. Only the passwords (and the keyfile, if any). Everything else is detected when unlocking.
+
+## Unlocking says "wrong passwords or keyfile". What can I check?
+
+See [If unlocking fails]({% link unlock.md %}#if-unlocking-fails).
+
+## Why does Windows say "Windows protected your PC"?
+
+The executable is not code-signed. Click **More info**, then **Run anyway**, or
+[build it yourself]({% link building.md %}).
+
+## Does ChaffVault send anything over the Internet?
+
+No. It does not connect to the network.
+
+## Does it install anything or leave traces?
+
+It writes no registry keys and no settings files. Windows itself may remember recently opened files in
+its file dialogs.
+
+## How large can a file be?
+
+There is no limit other than disk space. Files are processed piece by piece with constant memory.
+
+## Can I lock a folder?
+
+Put the folder in a `.zip` archive and lock the archive.
+
+## Does it work on macOS or Linux?
+
+The application is for Windows. It may run under Wine, but this is not tested.
+
+## Is it safe?
+
+It uses standard, well-reviewed algorithms with strong default settings, but it has not been audited by
+an independent firm. Read [Security]({% link security.md %}) for what it protects against and what it
+does not.

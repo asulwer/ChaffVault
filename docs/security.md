@@ -1,0 +1,71 @@
+---
+title: Security
+nav_order: 9
+---
+
+# Security
+{: .no_toc }
+
+1. TOC
+{:toc}
+
+## How a file is locked
+
+1. **Keys.** All passwords (A, B, C, D) and the keyfile are hashed together by Argon2id or scrypt, with a
+   random 48-byte salt that is different for every locked file. Password D is also hashed alone, for the
+   noise layer it shares with the decoy. HKDF-SHA512 then derives a separate key for every purpose and
+   every cipher layer.
+2. **Encryption.** The file is encrypted by a cascade of 1 to 3 ciphers with independent keys (default
+   AES-256, Serpent-256 and XChaCha20), then authenticated with HMAC-SHA512 (encrypt-then-MAC). The
+   cipher choice is stored masked and authenticated.
+3. **Scrambling.** The encrypted stream is shuffled by a keyed random permutation, piece by piece.
+4. **Noise.** The scrambled data is scattered into 960-byte blocks full of random noise, each block
+   permuted by a key derived from password D. One slot per block corrects the byte statistics so that the
+   whole file passes randomness tests like real noise. A random tail of 0 to 959 bytes hides the block
+   structure in the file size.
+5. **Optional decoy.** A second file, with its own keys, takes the place of some of the noise.
+
+The result has no header, no file name, no version number and no recognizable structure.
+
+## What protects you
+
+* **Your passphrase.** The ciphers and the 256-bit keys cannot be broken by trying keys. The realistic
+  attack is guessing the passphrase, and each guess costs a full memory-hard derivation (hundreds of MB).
+  A [generated passphrase]({% link passphrases.md %}) of six words is far beyond any guessing effort.
+* **Several independent ciphers.** Breaking one cipher of the cascade is not enough.
+* **Authentication.** Any change to a locked file, or any wrong password, is detected. ChaffVault never
+  outputs garbage or a partially verified file.
+* **No metadata.** Nothing in the file reveals the original name, the size of the content (beyond a
+  range), the cipher choice or the version.
+
+## What it does not protect against
+
+* **A weak or reused passphrase**, or one that is written somewhere an attacker can find.
+* **A compromised computer.** Malware or a keylogger can capture passphrases and unlocked files.
+  ChaffVault cannot protect a system that is already under someone else's control.
+* **Unencrypted copies.** The original file, the unlocked output, temporary copies made by other programs,
+  backups and cloud sync folders are outside ChaffVault's control. Deleting a file on an SSD may not erase it.
+* **Proof that ChaffVault is used.** The program on your computer, files of typical sizes or with a
+  `.locked` name can suggest that you use encryption. Decoys and fake containers make it impossible to
+  prove what is inside, not that encryption is used.
+* **Coercion beyond the decoy.** A decoy helps against someone who cannot prove more is hidden; it is not a
+  guarantee against someone who keeps pressuring you.
+* **The size range.** The locked size reveals the approximate size of the content (for a given noise level).
+
+## Randomness
+
+Salts, noise and generated passwords come from the Windows cryptographic random generator mixed with the
+processor's hardware generator (RDSEED/RDRAND) when available.
+
+## Memory hygiene
+
+Passwords and keys are wiped from memory when no longer needed, and text copied from ChaffVault is wiped
+from the clipboard after 30 seconds. Windows may still swap memory to disk while the program runs.
+
+## Libraries
+
+ChaffVault uses well-known, reviewed implementations: [Crypto++](https://www.cryptopp.com/) 8.9 for the
+ciphers, HMAC, HKDF and scrypt, and the [Argon2 reference implementation](https://github.com/P-H-C/phc-winner-argon2).
+The source code is public: [github.com/asulwer/ChaffVault](https://github.com/asulwer/ChaffVault).
+
+ChaffVault has not been audited by an independent security firm.

@@ -1,0 +1,88 @@
+---
+title: Advanced options
+nav_order: 8
+---
+
+# Advanced options
+{: .no_toc }
+
+1. TOC
+{:toc}
+
+Tick **Advanced options** (top right of every page) to show the settings below. When it is off,
+ChaffVault uses the defaults shown here and ignores anything changed in Advanced mode.
+
+| Setting | Default |
+|---|---|
+| Passwords | Password A only |
+| Keyfile | None |
+| Decoy | None |
+| Encryption | AES-256 + Serpent-256 + XChaCha20 |
+| Key derivation | Argon2id |
+| Noise | 300% |
+
+Unlocking detects the encryption, key derivation and noise level automatically. Only the passwords and
+the keyfile must be provided.
+
+## Extra passwords and keyfile
+
+See [Passphrases and keyfiles]({% link passphrases.md %}).
+
+## Decoy
+
+See [Decoys]({% link decoy.md %}).
+
+## Encryption (cipher layers)
+
+The file is encrypted by a **cascade** of 1 to 3 ciphers, one per layer, each with its own independent
+key. With several layers, the data stays safe unless **every** chosen cipher is broken.
+
+| Cipher | Design |
+|---|---|
+| AES-256 | SPN, counter mode (the worldwide standard) |
+| Serpent-256 | SPN, counter mode (very conservative AES finalist) |
+| Twofish-256 | Feistel, counter mode (AES finalist) |
+| Camellia-256 | Feistel, counter mode (ISO/NESSIE/CRYPTREC standard) |
+| ARIA-256 | SPN, counter mode (Korean standard) |
+| CAST-256 | Feistel, counter mode (AES candidate) |
+| XChaCha20 | ARX stream cipher (modern, fast) |
+| XSalsa20 | ARX stream cipher |
+
+* Layer 1 is required; layers 2 and 3 can be set to **(none)**.
+* A cipher can be used only once (ciphers already used in another layer are greyed out).
+* Mixing different designs (for example an SPN, a Feistel and an ARX cipher) gives the most independence.
+* The choice does not need to be remembered: it is stored inside the locked file, hidden and authenticated.
+
+Whatever the choice, every locked file is also authenticated with HMAC-SHA512: any modification is detected.
+
+## Key derivation
+
+The passwords and keyfile are turned into keys by a deliberately slow, memory-hungry function, which makes
+every guess expensive for an attacker.
+
+| Option | Cost per derivation | Notes |
+|---|---|---|
+| **Argon2id** (recommended) | 256 MiB of memory, 4 passes | Winner of the Password Hashing Competition, RFC 9106 |
+| scrypt | 128 MiB of memory | Older, widely used |
+
+## Noise level
+
+The encrypted data is scattered among random noise inside fixed blocks of 960 bytes. More noise means
+more possible hiding places in each block (and room for a decoy), but a larger locked file.
+
+| Noise | Data bytes per block | Locked file size | Hiding places per block |
+|---|---|---|---|
+| **300%** (default) | 240 | about 4× | 3 |
+| 400% | 192 | about 5× | 4 |
+| 500% | 160 | about 6× | 5 |
+| 900% | 96 | about 10× | 9 |
+| 1100% | 80 | about 12× | 11 |
+| 1400% | 64 | about 15× | 14 |
+| 1900% | 48 | about 20× | 19 |
+| 2900% | 32 | about 30× | 29 |
+| 5900% | 16 | about 60× | 59 |
+
+The noise level does not change the strength of the encryption. It changes how much the data is
+"diluted" and how much room there is for a decoy. Unlocking finds the level automatically.
+
+Example: a 10 MB file becomes about 40 MB at 300% and about 100 MB at 900%.
