@@ -68,4 +68,6 @@ ChaffVault uses well-known, reviewed implementations: [Crypto++](https://www.cry
 ciphers, HMAC, HKDF and scrypt, and the [Argon2 reference implementation](https://github.com/P-H-C/phc-winner-argon2).
 The source code is public: [github.com/asulwer/ChaffVault](https://github.com/asulwer/ChaffVault).
 
-ChaffVault has not been audited by an independent security firm.
+ChaffVault has not been audited by an independent security firm. The full construction is described in
+[Design and threat model]({% link design.md %}). To report a vulnerability privately, see the
+[security policy](https://github.com/asulwer/ChaffVault/blob/main/SECURITY.md).

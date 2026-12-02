@@ -1,0 +1,61 @@
+---
+title: Comparison with other tools
+nav_order: 11
+---
+
+# Comparison with other tools
+{: .no_toc }
+
+ChaffVault is not the right tool for every job. This page compares it, as fairly as possible, with
+popular alternatives. Corrections are welcome through
+[GitHub issues](https://github.com/asulwer/ChaffVault/issues).
+
+1. TOC
+{:toc}
+
+## At a glance
+
+| | ChaffVault | VeraCrypt | 7-Zip (AES-256) | age | Cryptomator |
+|---|---|---|---|---|---|
+| **What it protects** | Individual files | Volumes (container file or disk, mounted as a drive) | Archives | Individual files | Folders synced to the cloud |
+| **Locked data recognizable?** | No: no header, random-looking, any size | No signature, but a fixed-size container | Yes (7z signature; file names visible unless "encrypt file names") | Yes (text header) | Yes (vault structure) |
+| **Deniable hidden data** | Yes (decoy file) | Yes (hidden volumes) | No | No | No |
+| **Key derivation** | Argon2id (default) or scrypt | PBKDF2 (default), Argon2id optional in recent versions | Iterated SHA-256 | scrypt (passphrases) | scrypt |
+| **Authenticated encryption** | Yes (HMAC-SHA512) | Integrity not authenticated (disk-style encryption) | No (CRC only) | Yes | Yes |
+| **Multiple ciphers** | 1–3 cascade, user choice | Cascades available | AES only | ChaCha20-Poly1305 | AES |
+| **Public keys / sharing** | No (passwords, keyfile) | No (passwords, keyfiles) | No | Yes (X25519, SSH keys) | No |
+| **Independent audit** | **No** | Yes | No | — | Yes |
+| **Platforms** | Windows | Windows, macOS, Linux | Windows (+ console versions elsewhere) | All (command line) | All, including mobile |
+| **Size overhead** | ~4× and more (noise) | Container preallocated | Usually smaller (compression) | Tiny | Small |
+| **Installation** | None (portable exe) | Installer + driver (admin rights to mount) | Installer | Single binary | Installer / app |
+
+## When to choose ChaffVault
+
+* You want **one locked file** that does not look like an encrypted file, with no header and no
+  recognizable size.
+* You may be **forced to reveal a password** and want a believable decoy inside the same file.
+* You want **strong defaults without choices**: memory-hard Argon2id, three ciphers, authentication.
+* You need **no installation and no admin rights**: a single portable executable.
+
+## When to choose something else
+
+* **You need to work on files in place** (open, edit, save): use an encrypted volume such as
+  **VeraCrypt**, or **Cryptomator** for cloud folders. ChaffVault always produces copies.
+* **You need cross-platform or mobile access**: ChaffVault is Windows-only today.
+* **You need to send files to other people with public keys**: use **age** (or OpenPGP).
+* **Size matters**: ChaffVault's noise makes locked files at least ~4× larger. **7-Zip** compresses;
+  **age** adds almost nothing.
+* **You need an audited tool**: VeraCrypt and Cryptomator have had independent security audits;
+  ChaffVault has not.
+
+## Notes
+
+* **Recognizability matters for deniability.** A file that is obviously encrypted invites the question
+  "what is the password?". ChaffVault containers and [fake containers]({% link fake-containers.md %}) look
+  like random data; VeraCrypt containers also have no signature.
+* **Compression before encryption.** ChaffVault does not compress. Lock a `.zip` archive if you want
+  both: compress first, then lock.
+* **Combining tools** is possible: for example, keep ChaffVault-locked files inside a VeraCrypt volume or
+  a Cryptomator vault.
+
+See also: [Security]({% link security.md %}) · [Design and threat model]({% link design.md %})
