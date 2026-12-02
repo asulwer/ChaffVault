@@ -21,6 +21,8 @@ ChaffVault uses the defaults shown here and ignores anything changed in Advanced
 | Key derivation | Argon2id |
 | Noise | 300% |
 | Compression | On (only when it makes the locked file smaller) |
+| Shares | Off (one locked file) |
+| Fake containers | None |
 
 Unlocking detects the encryption, key derivation and noise level automatically. Only the passwords and
 the keyfile must be provided.
@@ -110,3 +112,9 @@ detects compression by itself. A decoy is compressed the same way, separately.
 
 Compression needs container format 4 or later. Files locked by earlier versions are never compressed.
 
+## Shares and fake containers
+
+* **Write the locked file as shares**, with the number of **Shares** (2 to 16) and how many are **Needed**:
+  see [Shares]({% link shares.md %}).
+* **Fake containers** (0 to 10): noise files sized like the locked file, saved next to it: see
+  [Fake containers]({% link fake-containers.md %}).

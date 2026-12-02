@@ -36,7 +36,7 @@ for confidentiality.
 | Encryption | Cascade of 1–3 keystreams: AES-256, Serpent-256, Twofish-256, Camellia-256, ARIA-256, CAST-256 in CTR mode; XChaCha20, XSalsa20 |
 | Authentication | HMAC-SHA512 and keyed BLAKE2b-512, each truncated to 256 bits (formats 4–6); HMAC-SHA512 alone (formats 1–3) |
 | Compression | DEFLATE (formats 4–6), only when it removes blocks |
-| Secret sharing | Shamir over GF(2^8), byte-wise, with a SHA-512 check |
+| Shares (optional) | Shamir over GF(2^8), byte-wise over the container, with a SHA-512 check |
 | Keyed permutations / PRF | AES-256-CTR keystream |
 | Randomness | Windows system RNG mixed with RDSEED/RDRAND through SHA-512, expanded with AES-256-CTR |
 
@@ -144,6 +144,19 @@ decrypt, write. The final tag is checked at the end; on mismatch the output file
 
 There is nothing to remember besides the credentials: format, noise level and cipher selection are found
 by this search (at most 153 tag checks on one segment per format after the key derivation).
+
+## Shares and fake containers
+
+Both are optional and work on the finished container, outside the format:
+
+* **Shares**: Lock streams the container into Shamir's scheme (K of N, 2 ≤ K ≤ N ≤ 16) over GF(2^8), byte by
+  byte: share `i` = `x_i || p(x_i)` for every byte of `container || check`, with `x_i` a random distinct
+  nonzero byte, `p` a fresh random polynomial of degree K−1 per byte and `check` = SHA-512(label ||
+  container)[0..32]. Unlock interpolates at 0 while reading, so the container never exists on disk. Fewer
+  than K shares are independent of the container (information-theoretic). The check distinguishes wrong
+  shares from wrong credentials; it is verified after Unlock, which reads the whole container.
+* **Fake containers**: `WhiteNoise` with the block count of the real container and an independent random
+  tail.
 
 ## Formats
 

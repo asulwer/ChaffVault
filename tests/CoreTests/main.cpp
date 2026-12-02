@@ -898,6 +898,45 @@ static void TestSharing()
         CHECK(JoinFails(fifteen));
     }
 
+    // Lock straight into shares, unlock straight from them: no whole locked file anywhere.
+    {
+        const MainPasswords main = GoodMain();
+        const auto secret = TextLike(150000, 9);
+        std::vector<VectorSink> sinks(3);
+        std::vector<ByteSink*> outs;
+        for (auto& x : sinks) outs.push_back(&x);
+        ShareWriter writer(2, outs);
+        VectorSource src(secret);
+        Lock(src, nullptr, writer, main, DecoyPasswords(), Opt(0));
+        writer.Finish();
+        // Shares equal a split of the locked file: same size rule.
+        CHECK(sinks[0].bytes.size() == sinks[2].bytes.size() && sinks[0].bytes.size() > kShareOverhead);
+
+        auto unlockFrom = [&](std::vector<const std::vector<uint8_t>*> pick, bool& verified) {
+            std::vector<VectorSource> srcs;
+            srcs.reserve(pick.size());
+            for (const auto* x : pick) srcs.emplace_back(*x);
+            std::vector<ByteSource*> in;
+            for (auto& x : srcs) in.push_back(&x);
+            JoinSource join(in);
+            VectorSink out;
+            bool ok = true;
+            try { Unlock(join, out, main, 0); } catch (const Error&) { ok = false; }
+            verified = join.Verify();
+            return ok ? out.bytes : std::vector<uint8_t>();
+        };
+        bool verified = false;
+        CHECK(unlockFrom({ &sinks[2].bytes, &sinks[0].bytes }, verified) == secret && verified);
+        CHECK(unlockFrom({ &sinks[1].bytes, &sinks[2].bytes }, verified) == secret && verified);
+        // A share of another split: Unlock fails, and the shares say why.
+        std::vector<VectorSink> others(2);
+        std::vector<ByteSink*> otherOuts = { &others[0], &others[1] };
+        ShareWriter w2(2, otherOuts);
+        w2.Write(sinks[0].bytes.data(), sinks[0].bytes.size() - kShareOverhead);
+        w2.Finish();
+        CHECK(unlockFrom({ &sinks[0].bytes, &others[1].bytes }, verified).empty() && !verified);
+    }
+
     // A share of all-zero data still looks like random bytes.
     const std::vector<uint8_t> zeros(500000, 0);
     const auto zs = Split(zeros, 2, 2);

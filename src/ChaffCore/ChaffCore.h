@@ -19,6 +19,7 @@
 #include <array>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -264,19 +265,49 @@ std::vector<uint8_t> Unlock(const std::vector<uint8_t>& locked, const MainPasswo
 std::vector<uint8_t> WhiteNoise(uint64_t plainSize, int noiseIndex);
 
 // ---------------------------------------------------------------------------------------------
-// Secret sharing (Shamir, byte-wise over GF(2^8)): a file is split into N shares, any K of which
-// rebuild it; fewer than K reveal nothing about it. Each share is the file size + 33 bytes and looks
-// like random data: [x: 1 random nonzero byte][y: (data || check) evaluated at x], the check being 32
-// bytes of SHA-512 over the data, which tells on joining whether the shares rebuild the file.
+// Secret sharing (Shamir, byte-wise over GF(2^8)): a locked file can be written as N shares, any K
+// of which rebuild it; fewer reveal nothing about it. Each share is the data size + 33 bytes and
+// looks like random data: [x: 1 random nonzero byte][y: (data || check) evaluated at x], the check
+// being 32 bytes of SHA-512 over the data, which tells on joining whether the shares rebuild it.
 // ---------------------------------------------------------------------------------------------
 constexpr int kMaxShares = 16;
 constexpr uint64_t kShareOverhead = 33;
 
 uint64_t ShareSize(uint64_t dataSize);
-// `shares.size()` shares (2..kMaxShares), any `threshold` (2..shares.size()) of which rebuild `data`.
+
+// Splits whatever is written to it into `shares.size()` shares (2..kMaxShares), any `threshold`
+// (2..shares.size()) of which rebuild it. Call Finish() after the last Write().
+class ShareWriter : public ByteSink {
+public:
+    ShareWriter(int threshold, const std::vector<ByteSink*>& shares);
+    ~ShareWriter() override;
+    void Write(const uint8_t* data, size_t len) override;
+    void Finish();
+private:
+    struct Impl;
+    std::unique_ptr<Impl> m;
+};
+
+// Rebuilds the data from shares of one split, as it is read. Throws an Error if the shares cannot
+// belong together (sizes, coordinates). Whether they really rebuilt the data is only known at the
+// end: Verify() reads what is left and checks.
+class JoinSource : public ByteSource {
+public:
+    explicit JoinSource(const std::vector<ByteSource*>& shares);
+    ~JoinSource() override;
+    uint64_t Size() const override;
+    void Read(uint8_t* out, size_t len) override;
+    bool Verify();
+private:
+    struct Impl;
+    std::unique_ptr<Impl> m;
+};
+
+extern const char* const kSharesDoNotMatch;
+
+// Whole-stream conveniences. JoinShares throws kSharesDoNotMatch if the shares do not rebuild the
+// data (the caller must then discard what was written).
 void SplitShares(ByteSource& data, int threshold, const std::vector<ByteSink*>& shares, Progress* progress = nullptr);
-// Rebuilds the file from shares of one split. Throws an Error if they do not rebuild it (too few,
-// from different splits, or damaged); the caller must then discard what was written.
 void JoinShares(const std::vector<ByteSource*>& shares, ByteSink& out, Progress* progress = nullptr);
 
 // Parameters of the KDF used for new containers with `k`.

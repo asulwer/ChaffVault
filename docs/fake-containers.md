@@ -9,8 +9,6 @@ A fake container is a file of pure random noise, sized exactly like a real locke
 no content and no password, yet nobody can tell it apart from a locked file, not even with special tools:
 real locked files also look like random noise, with the same statistics and the same size patterns.
 
-![Create a fake container]({{ '/images/fake-container.jpg' | relative_url }})
-
 ## Why use them?
 
 * **Plausible deniability**: if you keep several files that might be locked containers, nobody can tell
@@ -20,12 +18,18 @@ real locked files also look like random noise, with the same statistics and the 
 
 ## Create one
 
-1. On the home screen choose **Fake container**.
-2. **Make it as big as a locked copy of:** choose any file. The fake gets the size a locked copy of that
-   file would have.
-3. Choose the **Noise** level (it changes the size the same way it does for real locked files).
-4. Check the name under **Save as** (a `.locked` name is suggested, like a real locked file) and press
-   **Create**.
+Fake containers are created when you lock a file, next to the locked file:
+
+1. On the **Lock a file** page, turn on **Advanced options** (top right).
+2. Under **Shares and fake containers**, choose how many **Fake containers** to create (0 to 10).
+3. Press **Lock**. The fakes are saved next to the locked file as `name (2).locked`, `name (3).locked`, …
+   (rename them as you like). Each one has as many blocks as the locked file and its own random tail, so
+   the sizes are close but never identical.
+
+![Shares and fake containers on the Lock page]({{ '/images/lock-shares.jpg' | relative_url }})
+
+The locked file and its fakes are kept only together: if locking fails or is cancelled, none of them is
+left behind.
 
 ## What happens if someone tries to unlock it?
 

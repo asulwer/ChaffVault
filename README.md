@@ -11,7 +11,7 @@ Layered file encryption hidden in noise, with deniable decoys. Windows, any file
 2. **Lock a file**: choose a file, type a passphrase (or press *Words*), press *Lock*.
 3. **Unlock a file**: choose the locked file, type the passphrase, press *Unlock*.
 
-Decoys, fake containers, keyfiles, splitting a file into shares and advanced settings are described in the
+Decoys, fake containers, keyfiles, locking a file as shares and advanced settings are described in the
 [documentation](https://asulwer.github.io/ChaffVault/).
 
 ## Build
