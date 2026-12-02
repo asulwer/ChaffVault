@@ -4,6 +4,12 @@ Versions are named after their build date (`yyyy.MM.dd`, with `.N` for a further
 day). Every version opens files locked by all older versions; see
 [Versions and compatibility](https://asulwer.github.io/ChaffVault/versions.html).
 
+## Unreleased
+
+### Changed
+- ChaffVault is no longer submitted to winget. Download it from the GitHub releases (Windows) or install
+  it with APT (Linux).
+
 ## 2026.12.02.1
 
 New container formats with two MACs and compression, shares and fake containers while locking, the

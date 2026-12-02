@@ -1,6 +1,6 @@
 # Pushing a tag vyyyy.MM.dd (or vyyyy.MM.dd.N for a further release on the same day) builds that commit for Windows and Linux, runs the tests, packages the
 # release reproducibly, signs build provenance attestations and creates a DRAFT GitHub release. Review
-# the draft and publish it; publishing starts the winget workflow and updates the APT repository.
+# the draft and publish it; publishing updates the APT repository.
 #
 #   git tag -s v2026.12.15 -m "ChaffVault 2026.12.15"
 #   git push origin v2026.12.15
