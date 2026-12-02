@@ -103,7 +103,12 @@ Get-FileHash .\bin\x64\Release\ChaffVault.exe   # compare with SHA256SUMS.txt of
 ```
 
 `python packaging/make_release.py 2026.12.15` packages the zip the same way the release does (fixed
-timestamps and order), so the zip checksum matches too.
+order and timestamps, no compression), so the zip checksum matches too.
+
+{: .note }
+In 2026.12.02 the exe is reproducible, but the zip was still compressed, and compressed bytes depend on
+the zlib version of the Python that made it. Its contents are identical to a local build; compare the
+files inside, or the exe, rather than the zip checksum. Later zips are stored uncompressed.
 
 {: .note }
 Version 2026.12.01 was built on a personal computer before deterministic builds and attestations were

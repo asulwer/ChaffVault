@@ -8,7 +8,9 @@ Writes into the output folder:
     SHA256SUMS.txt                     checksums of both
 
 The zip is reproducible: entries are sorted, every timestamp is the release date, text files use CRLF
-line endings and permissions are fixed. The same exe always gives the same zip, byte for byte.
+line endings, permissions are fixed and nothing is compressed (deflate output differs between zlib
+versions, so a compressed zip would depend on the Python build). The same exe always gives the same zip,
+byte for byte, with any Python 3.
 """
 
 import argparse
@@ -38,10 +40,10 @@ def crlf(data: bytes) -> bytes:
 
 def add(zf: zipfile.ZipFile, name: str, data: bytes, date_time) -> None:
     info = zipfile.ZipInfo(name, date_time=date_time)
-    info.compress_type = zipfile.ZIP_DEFLATED
+    info.compress_type = zipfile.ZIP_STORED
     info.create_system = 0          # MS-DOS: no Unix permission bits
     info.external_attr = 0x20       # FILE_ATTRIBUTE_ARCHIVE
-    zf.writestr(info, data, compresslevel=9)
+    zf.writestr(info, data)
 
 
 def sha256(path: Path) -> str:
