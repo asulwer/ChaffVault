@@ -1,13 +1,15 @@
 # ChaffVault
 
-Layered file encryption hidden in noise, with deniable decoys. Windows, any file, any size.
+Layered file encryption hidden in noise, with deniable decoys. Windows and Linux (Debian, Ubuntu,
+Kubuntu), any file, any size.
 
 **[Download](https://github.com/asulwer/ChaffVault/releases/latest)** ·
 **[Documentation](https://asulwer.github.io/ChaffVault/)**
 
 ## Use
 
-1. Run `ChaffVault.exe` (portable, nothing to install).
+1. Windows: run `ChaffVault.exe` (portable, nothing to install). Linux: install the `.deb` or use the
+   [APT repository](https://asulwer.github.io/ChaffVault/linux.html), then start *ChaffVault* from the menu.
 2. **Lock a file**: choose a file, type a passphrase (or press *Words*), press *Lock*.
 3. **Unlock a file**: choose the locked file, type the passphrase, press *Unlock*.
 
@@ -16,13 +18,14 @@ Decoys, fake containers, keyfiles, locking a file as shares and advanced setting
 
 ## Build
 
-Requires Visual Studio 2026 with the *Desktop development with C++* workload.
+Windows: Visual Studio 2026 with the *Desktop development with C++* workload. Linux: GCC 11+ and CMake.
 
 ```
 git clone --recurse-submodules https://github.com/asulwer/ChaffVault.git
 ```
 
-Open `ChaffVault.slnx`, choose `Release | x64`, build. Details:
+Open `ChaffVault.slnx`, choose `Release | x64`, build. On Linux: `sudo apt install build-essential cmake
+libsdl2-dev`, then `cmake -B build && cmake --build build -j`. Details:
 [Building from source](https://asulwer.github.io/ChaffVault/building.html).
 
 ## License

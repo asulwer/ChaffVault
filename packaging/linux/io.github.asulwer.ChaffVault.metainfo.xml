@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.asulwer.ChaffVault</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>ChaffVault</name>
+  <summary>Layered file encryption hidden in noise, with deniable decoys</summary>
+  <description>
+    <p>
+      ChaffVault locks a copy of any file with a passphrase. The locked file has no header, no name and no
+      visible structure: it looks like random bytes. A second, harmless decoy file can be hidden in the same
+      locked file, the locked file can be written as shares (any chosen number of which unlock it), and fake
+      containers that nobody can tell apart from real ones can be created next to it.
+    </p>
+  </description>
+  <launchable type="desktop-id">chaffvault.desktop</launchable>
+  <url type="homepage">https://asulwer.github.io/ChaffVault/</url>
+  <url type="bugtracker">https://github.com/asulwer/ChaffVault/issues</url>
+  <developer id="io.github.asulwer"><name>asulwer</name></developer>
+  <content_rating type="oars-1.1"/>
+  <categories><category>Utility</category><category>Security</category></categories>
+</component>

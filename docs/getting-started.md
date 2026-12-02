@@ -11,8 +11,9 @@ nav_order: 2
 
 ## Requirements
 
-* Windows 10 or 11, 64-bit.
-* Direct3D 11 (any graphics card of the last decade; a software fallback is used otherwise).
+* Windows 10 or 11, 64-bit, with Direct3D 11 (any graphics card of the last decade; a software fallback
+  is used otherwise), **or** Debian 12+, Ubuntu 22.04+ or Kubuntu, 64-bit, with OpenGL 3: see
+  [Install on Linux]({% link linux.md %}).
 * Memory: about 200 MB while processing a file of any size, plus up to 512 MB (768 MB with a decoy)
   for a fraction of a second while the passphrase is hashed (this is deliberately memory-hungry). The
   optional *Argon2id 1 GiB* setting needs 1 GiB instead.
@@ -20,7 +21,7 @@ nav_order: 2
 
 ## Download
 
-Go to the [latest release](https://github.com/asulwer/ChaffVault/releases/latest) and download either:
+On Linux, see [Install on Linux]({% link linux.md %}). On Windows, go to the [latest release](https://github.com/asulwer/ChaffVault/releases/latest) and download either:
 
 * **ChaffVault-…-win-x64.zip**: the app with its license files (recommended), or
 * **ChaffVault.exe**: the app alone.

@@ -174,8 +174,6 @@ void PumpWhileDialogOpen()
 int main(int argc, char** argv)
 {
     hardening::HardenProcess();
-    (void)argc;
-    (void)argv;   // --allow-capture is accepted and ignored: Linux has no capture protection
 
     // Window class / app id matching chaffvault.desktop, so the desktop shows the right icon and name.
     ::setenv("SDL_VIDEO_X11_WMCLASS", "chaffvault", 0);
@@ -243,6 +241,10 @@ int main(int argc, char** argv)
         App app(g_window);
         hardening::LockInRam(&app, sizeof(app));   // the password fields live in App
         app.SetFonts(ui, mono);
+        // A file given on the command line ("Open with ChaffVault") opens like a dropped file.
+        // Options (--allow-capture: Linux has no capture protection) are ignored.
+        for (int i = 1; i < argc; ++i)
+            if (argv[i][0] != '-') app.OnFileDropped(argv[i]);
 
         bool done = false;
         while (!done) {

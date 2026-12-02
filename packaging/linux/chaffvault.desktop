@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=ChaffVault
+GenericName=File Encryption
+Comment=Lock files with layered encryption hidden in noise, with decoys
+Exec=chaffvault %f
+Icon=chaffvault
+Terminal=false
+Categories=Utility;Security;
+Keywords=encrypt;encryption;lock;unlock;password;passphrase;decoy;shares;
+StartupWMClass=chaffvault

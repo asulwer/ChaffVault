@@ -52,7 +52,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential cmake libsdl2-dev             xvfb xauth imagemagick libgl1-mesa-dri fonts-noto-core fontconfig
+          sudo apt-get install -y --no-install-recommends build-essential cmake libsdl2-dev dpkg-dev lintian             desktop-file-utils appstream xvfb xauth imagemagick libgl1-mesa-dri fonts-noto-core fontconfig
 
       - name: Build (Release)
         run: |
@@ -65,10 +65,20 @@ jobs:
       - name: Platform tests
         run: build/PlatformTests
 
+      - name: Package (.deb)
+        run: |
+          packaging/linux/make_deb.sh "$(date -u +%Y.%m.%d)" build dist
+          desktop-file-validate packaging/linux/chaffvault.desktop
+          appstreamcli validate --no-net packaging/linux/io.github.asulwer.ChaffVault.metainfo.xml || true
+          lintian --info --display-info dist/*.deb || true
+          sudo apt-get install -y ./dist/chaffvault_*.deb
+          test -x /usr/bin/chaffvault
+          dpkg -s chaffvault | sed -n 's/^Depends: //p'
+
       - name: Start the app on a virtual display
         run: |
           xvfb-run -a -s "-screen 0 1280x900x24" sh -c '
-            build/chaffvault & pid=$!
+            chaffvault & pid=$!
             sleep 6
             kill -0 $pid
             import -window root linux-home.png
@@ -80,6 +90,6 @@ jobs:
         with:
           name: ChaffVault-linux-${{ github.sha }}
           path: |
-            build/chaffvault
+            dist/*.deb
             linux-home.png
           retention-days: 14

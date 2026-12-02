@@ -11,9 +11,10 @@ nav_order: 13
 
 ## Requirements
 
-* Windows 10/11, 64-bit.
-* **Visual Studio 2026** with the **Desktop development with C++** workload (MSVC toolset v145 and a
-  Windows 10/11 SDK).
+* **Windows**: Windows 10/11, 64-bit, and **Visual Studio 2026** with the **Desktop development with
+  C++** workload (MSVC toolset v145 and a Windows 10/11 SDK).
+* **Linux**: Debian 12+ or Ubuntu 22.04+ (GCC 11 or later), CMake 3.16+ and SDL 2
+  (`sudo apt install build-essential cmake libsdl2-dev git`).
 * Git.
 
 ## Get the code
@@ -49,6 +50,28 @@ Outputs go to `bin\x64\Release\`:
 | `external/cryptopp/cryptlib.vcxproj` | `cryptlib.lib` | Crypto++ |
 
 The executable is statically linked (`/MT`): it needs no Visual C++ runtime on the target computer.
+
+## Build on Linux
+
+```sh
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j"$(nproc)"
+build/chaffvault
+```
+
+`CMakeLists.txt` builds Crypto++ with its own makefile (from a copy, so the submodule stays clean),
+Argon2, the engine, Dear ImGui with its SDL2 and OpenGL 3 backends, and:
+
+| Output | What |
+|---|---|
+| `build/chaffvault` | The application (SDL2 + OpenGL 3 + Dear ImGui) |
+| `build/CoreTests` | Engine self tests (run from the repository root, for the golden files) |
+| `build/PlatformTests` | Tests of the Linux platform layer (output files, paths) |
+
+Everything is built with the usual hardening flags (stack protector, `_FORTIFY_SOURCE`, PIE, full RELRO,
+CET) and without build paths in the binaries. `-DCHAFFVAULT_VERSION=yyyy.MM.dd` pins the version (the
+default is today's date). `packaging/linux/make_deb.sh <version> build dist` packages the `.deb`; it needs
+`dpkg-dev`.
 
 ## Run the tests
 
@@ -130,7 +153,8 @@ This confirms that the file was built by this repository's release workflow, and
 ## Continuous integration
 
 Every push and pull request is built and tested (`ci.yml`), and the code is scanned by CodeQL
-(`codeql.yml`). `fuzz.yml` fuzzes the engine on every engine change and weekly. Dependabot keeps the workflow actions current, and `dependencies.yml` opens an issue when
+(`codeql.yml`). The Linux job builds on Ubuntu 22.04, runs both test programs, builds the `.deb`,
+checks it with `lintian`, installs it and starts the app on a virtual display. `fuzz.yml` fuzzes the engine on every engine change and weekly. Dependabot keeps the workflow actions current, and `dependencies.yml` opens an issue when
 Crypto++, Dear ImGui or Argon2 publish a new release, and when a commit after the pinned one in Crypto++ or
 Argon2 looks like a fix.
 
