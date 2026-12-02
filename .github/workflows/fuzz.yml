@@ -51,7 +51,8 @@ jobs:
           $env:PATH = "$vs\VC\Tools\MSVC\$tools\bin\Hostx64\x64;$env:PATH"   # AddressSanitizer runtime
           New-Item -ItemType Directory -Force corpus, artifacts | Out-Null
           $seconds = [int]$env:MINUTES * 60
-          bin\x64\Release\Fuzz.exe -max_total_time=$seconds -timeout=60 -rss_limit_mb=4096 `
+          # Quoted: PowerShell leaves $seconds unexpanded in a bare argument that starts with '-'.
+          bin\x64\Release\Fuzz.exe "-max_total_time=$seconds" -timeout=60 -rss_limit_mb=4096 `
             -print_final_stats=1 -artifact_prefix=artifacts\ corpus
           if ($LASTEXITCODE -ne 0) { throw "the fuzzer found a problem (exit code $LASTEXITCODE)" }
 
