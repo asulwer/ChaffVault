@@ -32,8 +32,10 @@ install -D -m 0644 "$HERE/chaffvault.svg" "$PKG/usr/share/icons/hicolor/scalable
 install -D -m 0644 "$HERE/io.github.asulwer.ChaffVault.metainfo.xml" \
   "$PKG/usr/share/metainfo/io.github.asulwer.ChaffVault.metainfo.xml"
 
-# copyright (machine-readable format) with the full license texts of everything in the binary.
+# copyright (machine-readable format). Licenses that Debian ships in /usr/share/common-licenses are
+# referenced; the others are included in full.
 mkdir -p "$DOC"
+indent() { sed -e 's/[[:space:]]*$//' -e 's/^$/./' -e 's/^/ /' "$1"; }
 {
   cat <<EOF
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
@@ -60,21 +62,26 @@ Files: src/ChaffCore/Wordlist.cpp
 Copyright: Electronic Frontier Foundation
 License: CC-BY-3.0-US
 
+License: MIT
 EOF
-  for f in "LICENSE:ChaffVault (MIT)" "external/cryptopp/License.txt:Crypto++ (BSL-1.0)" \
-           "external/imgui/LICENSE.txt:Dear ImGui (MIT)" "external/argon2/LICENSE:Argon2 (CC0-1.0 or Apache-2.0)" \
-           "packaging/EFF-Wordlist-NOTICE.txt:EFF Large Wordlist (CC-BY-3.0-US)"; do
-    path=${f%%:*}; name=${f#*:}
-    printf 'License text: %s\n' "$name"
-    sed -e 's/^$/./' -e 's/^/ /' "$ROOT_DIR/$path"
-    printf '\n'
-  done
+  indent "$ROOT_DIR/LICENSE"
+  printf '\nLicense: BSL-1.0\n'
+  indent "$ROOT_DIR/external/cryptopp/License.txt"
+  printf '\nLicense: CC0-1.0\n On Debian systems, the complete text of the CC0 1.0 Universal license can be\n found in "/usr/share/common-licenses/CC0-1.0".\n'
+  printf '\nLicense: Apache-2.0\n On Debian systems, the complete text of the Apache License 2.0 can be found\n in "/usr/share/common-licenses/Apache-2.0".\n'
+  printf '\nLicense: CC-BY-3.0-US\n'
+  indent "$ROOT_DIR/packaging/EFF-Wordlist-NOTICE.txt"
 } > "$DOC/copyright"
 chmod 0644 "$DOC/copyright"
 
+# Manual page.
+mkdir -p "$PKG/usr/share/man/man1"
+gzip -9n < "$HERE/chaffvault.1" > "$PKG/usr/share/man/man1/chaffvault.1.gz"
+chmod 0644 "$PKG/usr/share/man/man1/chaffvault.1.gz"
+
 # Debian changelog (required): one entry for this version.
 DATE=$(date -u -d "@$SOURCE_DATE_EPOCH" -R)
-printf 'chaffvault (%s) stable; urgency=medium\n\n  * ChaffVault %s, see https://github.com/asulwer/ChaffVault/blob/main/CHANGELOG.md\n\n -- asulwer <asulwer@users.noreply.github.com>  %s\n' \
+printf 'chaffvault (%s) stable; urgency=medium\n\n  * ChaffVault %s. Changes:\n    https://github.com/asulwer/ChaffVault/blob/main/CHANGELOG.md\n\n -- asulwer <asulwer@users.noreply.github.com>  %s\n' \
   "$VERSION" "$VERSION" "$DATE" | gzip -9n > "$DOC/changelog.gz"
 chmod 0644 "$DOC/changelog.gz"
 
@@ -111,6 +118,8 @@ Description: layered file encryption hidden in noise, with deniable decoys
  with independent keys, authenticated with HMAC-SHA512 and BLAKE2b.
 EOF
 chmod 0644 "$PKG/DEBIAN/control"
+(cd "$PKG" && find usr -type f | LC_ALL=C sort | xargs md5sum) > "$PKG/DEBIAN/md5sums"
+chmod 0644 "$PKG/DEBIAN/md5sums"
 
 # Normalize for reproducibility, then build.
 find "$PKG" -type d -exec chmod 0755 {} +
