@@ -5,6 +5,10 @@
 #
 # The repository is signed with the OpenPGP key in the APT_SIGNING_KEY secret (ASCII-armored private
 # key, no passphrase). Without the secret, only the documentation is deployed.
+#
+# The site is always deployed from main: a release event (which runs on the release tag) only starts a
+# run of this workflow on main. A deployment from a tag is reported as successful but does not replace
+# the live site.
 name: Pages
 
 on:
@@ -18,12 +22,25 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: pages
-  cancel-in-progress: false
-
 jobs:
+  # Release published, edited or deleted: rebuild the site (and the APT repository) from main.
+  from-release:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write       # start a workflow_dispatch run (allowed with the workflow token)
+    steps:
+      - name: Start a Pages run on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref main
+
   build:
+    if: github.event_name != 'release'
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -95,6 +112,7 @@ jobs:
 
   deploy:
     needs: build
+    if: github.event_name != 'release'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
