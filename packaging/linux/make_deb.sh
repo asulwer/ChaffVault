@@ -80,7 +80,7 @@ chmod 0644 "$DOC/changelog.gz"
 
 # Library dependencies of the binary, as Debian names them.
 mkdir -p "$STAGE/debian"
-printf 'Source: chaffvault\n\nPackage: chaffvault\n' > "$STAGE/debian/control"
+printf 'Source: chaffvault\n\nPackage: chaffvault\nArchitecture: amd64\n' > "$STAGE/debian/control"
 DEPENDS=$(cd "$STAGE" && dpkg-shlibdeps -O -e"pkg/usr/bin/chaffvault" | sed -n 's/^shlibs:Depends=//p')
 [ -n "$DEPENDS" ] || { echo "dpkg-shlibdeps found no dependencies" >&2; exit 1; }
 

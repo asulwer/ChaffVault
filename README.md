@@ -16,6 +16,12 @@ Kubuntu), any file, any size.
 Decoys, fake containers, keyfiles, locking a file as shares and advanced settings are described in the
 [documentation](https://asulwer.github.io/ChaffVault/).
 
+## Install on Linux
+
+Debian 12+, Ubuntu 22.04+, Kubuntu (amd64): see
+[Install on Linux](https://asulwer.github.io/ChaffVault/linux.html). The APT repository is signed with the
+key *ChaffVault APT repository*, fingerprint `8FF5 B249 9486 36D8 44D4  4576 3478 B495 D288 CE19`.
+
 ## Build
 
 Windows: Visual Studio 2026 with the *Desktop development with C++* workload. Linux: GCC 11+ and CMake.

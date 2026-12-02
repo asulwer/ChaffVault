@@ -27,7 +27,16 @@ sudo apt install chaffvault
 ```
 
 The first two lines install the key that signs the repository; APT then refuses any package that was
-not signed with it. The `signed-by` option limits that key to this repository only.
+not signed with it. The `signed-by` option limits that key to this repository only. To check the key,
+`gpg --show-keys /etc/apt/keyrings/chaffvault.gpg` must show the fingerprint
+
+```
+8FF5 B249 9486 36D8 44D4  4576 3478 B495 D288 CE19
+```
+
+(*ChaffVault APT repository*). The same fingerprint is in the project's
+[README](https://github.com/asulwer/ChaffVault#install-on-linux), so a single compromised site cannot
+substitute another key unnoticed.
 
 ## Install a single .deb
 
