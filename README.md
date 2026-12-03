@@ -1,3 +1,5 @@
+<img src="docs/images/icon.png" alt="" width="96" align="right">
+
 # ChaffVault
 
 Layered file encryption hidden in noise, with deniable decoys. Windows and Linux (Debian, Ubuntu,

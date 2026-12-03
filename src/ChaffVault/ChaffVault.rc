@@ -1,6 +1,11 @@
-// ChaffVault version resource (shown in the .exe Properties > Details tab).
+// ChaffVault resources: the app icon and the version information (shown in the .exe Properties >
+// Details tab).
 #include <winver.h>
 #include "BuildInfo.h"
+
+// ID 1 is the icon the window class loads (main.cpp) and the one Explorer shows for the .exe.
+// Made by packaging/icon/make_icon.py.
+1 ICON "ChaffVault.ico"
 
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION     CHAFFVAULT_VERSION_NUM

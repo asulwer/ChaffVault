@@ -29,6 +29,9 @@ install -D -m 0755 "$BUILD/chaffvault" "$PKG/usr/bin/chaffvault"
 strip --strip-unneeded --remove-section=.comment --remove-section=.note "$PKG/usr/bin/chaffvault"
 install -D -m 0644 "$HERE/chaffvault.desktop" "$PKG/usr/share/applications/chaffvault.desktop"
 install -D -m 0644 "$HERE/chaffvault.svg" "$PKG/usr/share/icons/hicolor/scalable/apps/chaffvault.svg"
+for size in 48 128 256; do   # fixed sizes for docks and menus that do not draw SVG icons
+  install -D -m 0644 "$HERE/chaffvault-$size.png" "$PKG/usr/share/icons/hicolor/${size}x${size}/apps/chaffvault.png"
+done
 install -D -m 0644 "$HERE/io.github.asulwer.ChaffVault.metainfo.xml" \
   "$PKG/usr/share/metainfo/io.github.asulwer.ChaffVault.metainfo.xml"
 
