@@ -6,6 +6,10 @@ day). Every version opens files locked by all older versions; see
 
 ## Unreleased
 
+### Added
+- An app icon: a padlock hidden in noise. Windows shows it on the .exe, the window and the taskbar; on
+  Linux it replaces the old icon in menus and docks, with fixed sizes for desktops that do not draw SVG.
+
 ### Changed
 - ChaffVault is no longer submitted to winget. Download it from the GitHub releases (Windows) or install
   it with APT (Linux).
