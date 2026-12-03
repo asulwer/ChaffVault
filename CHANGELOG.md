@@ -4,7 +4,12 @@ Versions are named after their build date (`yyyy.MM.dd`, with `.N` for a further
 day). Every version opens files locked by all older versions; see
 [Versions and compatibility](https://asulwer.github.io/ChaffVault/versions.html).
 
-## Unreleased
+## 2026.12.03
+
+An app icon, a padlock hidden in noise, on Windows and Linux, and ChaffVault is no longer submitted to
+winget: download it from the GitHub releases (Windows) or install it with APT (Linux). File compatibility
+is unchanged: files locked by earlier versions open unchanged, and files locked by this version open in
+2026.12.02.1 and later.
 
 ### Added
 - An app icon: a padlock hidden in noise. Windows shows it on the .exe, the window and the taskbar; on
