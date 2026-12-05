@@ -69,6 +69,8 @@ struct UnlockPage {
     std::vector<FilePick> parts;   // shares of a locked file
     std::string out;
     bool outEdited = false;
+    std::string syncCheckedFolder; // folder of `out` last checked for cloud sync
+    std::string syncedBy;          // its sync client, or empty
     SetupState setup;
 };
 

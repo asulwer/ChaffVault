@@ -4,6 +4,19 @@ Versions are named after their build date (`yyyy.MM.dd`, with `.N` for a further
 day). Every version opens files locked by all older versions; see
 [Versions and compatibility](https://asulwer.github.io/ChaffVault/versions.html).
 
+## Unreleased
+
+### Added
+- **Warning for synced folders.** The Unlock page warns when the unlocked file would be saved in a folder
+  synced by a cloud service (OneDrive, iCloud, Dropbox, Google Drive, Nextcloud and others), because the
+  unlocked copy would be uploaded as soon as it is written. On Windows it asks the system which folders
+  sync clients have registered; on both platforms it also recognises the default folders of common clients.
+
+### Documentation
+- [Getting started](https://asulwer.github.io/ChaffVault/getting-started.html) shows how to check with
+  `gh attestation verify` that a download was built by this project's release workflow, not only that its
+  checksum matches.
+
 ## 2026.12.05
 
 Stronger passphrases and keyfiles: the *Words* button makes 7 words, locking needs an estimated 75 bits,
