@@ -231,6 +231,22 @@ static void TestPasswordRules()
     const std::string phrase = GeneratePassphrase(6);
     CHECK(std::count(phrase.begin(), phrase.end(), ' ') == 5 && phrase != GeneratePassphrase(6));
     CHECK(PassphraseBits(6) > 77 && PassphraseBits(6) < 78);
+    CHECK(PassphraseBits(kDefaultPassphraseWords) > 90 && PassphraseBits(kDefaultPassphraseWords) < 91);
+    {
+        const std::string def = GeneratePassphrase();     // default: 7 words
+        CHECK(std::count(def.begin(), def.end(), ' ') == kDefaultPassphraseWords - 1);
+        // The minimum accepts 6 generated words and refuses 5.
+        CHECK(PassphraseBits(6) >= kMinMainSetBits && PassphraseBits(5) < kMinMainSetBits);
+    }
+    {
+        // The fuzzer's fixed passwords (tests/Fuzz/fuzz.cpp) must stay accepted for locking.
+        MainPasswords fz; fz.a = "fuzzing-password-A1"; fz.d = "fuzzing-password-D4"; fz.enableD = true;
+        DecoyPasswords fd; fd.enabled = true; fd.a = "fuzzing-decoy-password-A2";
+        const CheckResult fr = CheckMainPasswords(fz);
+        std::printf("  fuzz passwords: %.1f bits\n", fr.setBits);
+        CHECK(fr.ok);
+        CHECK(CheckDecoyPasswords(fd, fz).ok);
+    }
     MainPasswords pp; pp.a = phrase;
     CHECK(CheckMainPasswords(pp).ok);
     std::printf("  sample passphrase: \"%s\"\n", phrase.c_str());

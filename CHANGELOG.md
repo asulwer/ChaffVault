@@ -17,6 +17,16 @@ day). Every version opens files locked by all older versions; see
 - A keyfile adds up to 128 bits to the strength, 8 bits per byte: a keyfile of 16 bytes or more still
   gets the full 128 bits, but a smaller one adds less (a 3-byte keyfile adds 24 bits), so it no longer
   makes a weak passphrase acceptable on its own. Unlocking is unchanged.
+- **Seven words by default**: the *Words* button makes 7 random words (about 90 bits) instead of 6
+  (77 bits).
+- **Stronger minimum to lock**: the passwords must reach an estimated 75 bits instead of 60. Six random
+  words (77 bits) are still accepted; five (65 bits) are not. The strength labels follow: *Strong* starts
+  at 75 bits and *Very strong* at 90. Unlocking is unchanged.
+
+### Documentation
+- [Security](https://asulwer.github.io/ChaffVault/security.html) has a new *Weak points* section: the
+  passphrase and keyfile, the computer, the unlocked file and the original, traces outside the locked
+  file, the program you run, people, and losing your own access.
 
 ## 2026.12.04
 

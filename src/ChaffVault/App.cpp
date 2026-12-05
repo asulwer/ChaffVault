@@ -123,8 +123,8 @@ void PasswordRow(const char* label, const char* id, PasswordBuf& buf, bool edita
     ImGui::InputTextWithHint("##pw", "type a passphrase", buf.s, sizeof(buf.s), show ? 0 : ImGuiInputTextFlags_Password);
     if (generators) {
         ImGui::SameLine();
-        if (ImGui::Button("Words")) { SetBuf(buf, chaff::GeneratePassphrase(6)); show = true; }
-        ImGui::SetItemTooltip("Generate 6 random words (about 77 bits). Easy to remember and type.\nWrite it down: a lost passphrase cannot be recovered.");
+        if (ImGui::Button("Words")) { SetBuf(buf, chaff::GeneratePassphrase(chaff::kDefaultPassphraseWords)); show = true; }
+        ImGui::SetItemTooltip("Generate 7 random words (about 90 bits). Easy to remember and type.\nWrite it down: a lost passphrase cannot be recovered.");
         ImGui::SameLine();
         if (ImGui::Button("Random")) { SetBuf(buf, chaff::GeneratePassword(20)); show = true; }
         ImGui::SetItemTooltip("Generate 20 random letters and digits (about 119 bits).");
@@ -259,7 +259,7 @@ std::string Friendly(std::string m, bool simple)
     if (m.find("too weak") != std::string::npos && simple) {
         const size_t open = m.find('(');
         const std::string bits = open != std::string::npos ? m.substr(open, m.find(')') - open + 1) : "";
-        return "Passphrase too weak " + bits + ": use 6 random words, or press Words.";
+        return "Passphrase too weak " + bits + ": use 7 random words, or press Words.";
     }
     struct { const char* from; const char* to; } map[] = {
         { "Main_A", simple ? "the passphrase" : "password A" }, { "Main_B", "password B" },
@@ -605,7 +605,7 @@ void App::DrawPassphrase(SetupState& s, bool forLock)
         ImGui::SetCursorPosX(LabelWidth());
         ImGui::BeginGroup();
         if (!s.a.s[0])
-            ImGui::TextDisabled("Use at least 6 random words, or press Words to generate them.");
+            ImGui::TextDisabled("Use 7 random words (at least 6), or press Words to generate them.");
         else if (!mc.ok)
             ColoredText(kRed, Friendly(mc.message, !m_advanced));
         else
@@ -766,7 +766,7 @@ void App::DrawLock()
     FileRow("##file", p.file, m_hwnd, "Select the file to lock");
 
     Section("2. Passphrase", "The only thing needed to unlock (unless Advanced options add more). "
-                             "Six random words are strong and easy to remember.");
+                             "Seven random words are very strong and easy to remember.");
     DrawPassphrase(s, true);
 
     if (m_advanced) {
