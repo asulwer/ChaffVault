@@ -135,6 +135,12 @@ void RevealInExplorer(const std::string& pathUtf8)
     ::ShellExecuteW(nullptr, L"open", L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
 }
 
+bool OpenUrl(const std::string& url)
+{
+    if (url.rfind("https://", 0) != 0) return false;
+    return (INT_PTR)::ShellExecuteW(nullptr, L"open", Utf8ToWide(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL) > 32;
+}
+
 std::string ReplaceFileName(const std::string& pathUtf8, const std::string& newNameUtf8)
 {
     fs::path p(Utf8ToWide(pathUtf8));

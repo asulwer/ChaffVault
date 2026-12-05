@@ -216,6 +216,21 @@ void RevealInExplorer(const std::string& pathUtf8)
     if (rc != 0) Run({ "xdg-open", abs.parent_path().string() }, nullptr);
 }
 
+bool OpenUrl(const std::string& url)
+{
+    if (url.rfind("https://", 0) != 0) return false;
+    // The desktop portal asks the session to open the address, so the browser starts outside this
+    // process. A browser started as a child would inherit PR_SET_NO_NEW_PRIVS (Hardening_linux.cpp),
+    // which breaks browsers that need it to start, such as the Firefox snap on Ubuntu.
+    if (InPath("gdbus") &&
+        Run({ "gdbus", "call", "--session", "--dest", "org.freedesktop.portal.Desktop",
+              "--object-path", "/org/freedesktop/portal/desktop",
+              "--method", "org.freedesktop.portal.OpenURI.OpenURI", "", url, "{}" }, nullptr) == 0)
+        return true;
+    // No portal: xdg-open, in the background so that a browser that keeps running does not hold the app.
+    return Run({ "sh", "-c", "xdg-open \"$1\" >/dev/null 2>&1 &", "sh", url }, nullptr) == 0;
+}
+
 std::string ReplaceFileName(const std::string& pathUtf8, const std::string& newNameUtf8)
 {
     fs::path p = ToPath(pathUtf8);

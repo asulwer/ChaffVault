@@ -4,6 +4,12 @@ Versions are named after their build date (`yyyy.MM.dd`, with `.N` for a further
 day). Every version opens files locked by all older versions; see
 [Versions and compatibility](https://asulwer.github.io/ChaffVault/versions.html).
 
+## Unreleased
+
+### Added
+- A link to the project on GitHub (source code, documentation and releases) on the About page. It opens
+  in your web browser; ChaffVault itself still never connects to the internet.
+
 ## 2026.12.04
 
 A shorter About page: it keeps the version, the screen-capture setting (Windows) and the credits, and the
