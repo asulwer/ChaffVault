@@ -374,6 +374,7 @@ chaff::MainPasswords SetupState::Main(bool advanced) const
         m.b = b.Str(); m.c = c.Str(); m.d = d.Str();
         m.enableB = enB; m.enableC = enC; m.enableD = enD;
         m.keyfile = keyfileDigest;
+        m.keyfileSize = keyfileDigest.empty() ? 0 : (uint64_t)keyfileSize;
     }
     return m;
 }

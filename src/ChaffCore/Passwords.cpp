@@ -217,7 +217,7 @@ CheckResult CheckMainPasswords(const MainPasswords& m)
     if (m.enableB) distinct.push_back(&m.b);
     if (m.enableC) distinct.push_back(&m.c);
     if (m.enableD) distinct.push_back(&m.d);
-    r.setBits = SetBits(distinct) + (m.keyfile.empty() ? 0.0 : kKeyfileBits);
+    r.setBits = SetBits(distinct) + (m.keyfile.empty() ? 0.0 : KeyfileBits(m.keyfileSize));
 
     if (!CheckTriple("Main", m.a, m.b, m.c, m.enableB, m.enableC, r)) return r;
     if (m.enableD && !LengthOk(m.d)) { r.message = "Main: Main_D length must be 8..256"; return r; }
@@ -318,6 +318,14 @@ std::string GeneratePassphrase(int words)
 double PassphraseBits(int words)
 {
     return words * std::log2((double)detail::kWordlistSize);
+}
+
+double KeyfileBits(uint64_t size)
+{
+    // A file cannot hold more unpredictability than its bits; most hold far less, which the warning
+    // in the app (and the documentation) points out.
+    if (size == 0 || size >= (uint64_t)(kKeyfileBits / 8)) return kKeyfileBits;
+    return 8.0 * (double)size;
 }
 
 std::vector<uint8_t> GenerateKeyfile()

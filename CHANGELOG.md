@@ -9,8 +9,12 @@ day). Every version opens files locked by all older versions; see
 ### Added
 - **Create keyfile**: *Create…* next to *Keyfile* (Lock page, Advanced options) saves a new keyfile of 64
   random bytes and selects it. It never replaces an existing file.
-- A warning when the chosen keyfile is smaller than 64 bytes: a keyfile is credited with 128 bits, which a
-  very small file may not hold.
+- A warning when the chosen keyfile is smaller than 64 bytes: a file that small may be easy to guess.
+
+### Changed
+- A keyfile adds up to 128 bits to the strength, 8 bits per byte: a keyfile of 16 bytes or more still
+  gets the full 128 bits, but a smaller one adds less (a 3-byte keyfile adds 24 bits), so it no longer
+  makes a weak passphrase acceptable on its own. Unlocking is unchanged.
 
 ## 2026.12.04
 

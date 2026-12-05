@@ -240,7 +240,22 @@ static void TestPasswordRules()
     CHECK(!r.ok && r.message.find("too weak") != std::string::npos);
     CHECK(CheckUnlockPasswords(m).ok);
     m.keyfile = KeyfileDigest({ 1, 2, 3 });
-    CHECK(CheckMainPasswords(m).ok);
+    CHECK(CheckMainPasswords(m).ok);                      // size not given: full credit
+
+    // Keyfile credit by size: 8 bits per byte, full credit from 16 bytes.
+    CHECK(KeyfileBits(0) == kKeyfileBits && KeyfileBits(16) == kKeyfileBits && KeyfileBits(1 << 20) == kKeyfileBits);
+    CHECK(KeyfileBits(3) == 24.0 && KeyfileBits(15) == 120.0);
+    {
+        const double base = CheckMainPasswords(MainPasswords{ m.a }).setBits;
+        m.keyfileSize = 3;                                // a 3-byte keyfile no longer rescues a weak password
+        r = CheckMainPasswords(m);
+        CHECK(r.setBits == base + 24.0);
+        CHECK(!r.ok && r.message.find("too weak") != std::string::npos);
+        m.keyfileSize = 16;
+        r = CheckMainPasswords(m);
+        CHECK(r.ok && r.setBits == base + kKeyfileBits);
+        m.keyfileSize = 0;
+    }
 
     // Created keyfiles: kKeyfileSize random bytes, different every time.
     const std::vector<uint8_t> k1 = GenerateKeyfile(), k2 = GenerateKeyfile();

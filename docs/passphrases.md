@@ -65,12 +65,14 @@ passphrase: a photo, a document, a file of random bytes.
 * **Create…** next to *Keyfile* makes a new keyfile of 64 random bytes, saves it where you choose and
   selects it. It never replaces an existing file.
 * Or choose an existing file with **Browse…**: any file up to 64 MB.
-* It adds 128 bits to the strength: a weak passphrase plus a keyfile is accepted.
+* It adds up to 128 bits to the strength: 8 bits per byte, so any keyfile of 16 bytes or more gets the
+  full 128 bits, and a weak passphrase plus such a keyfile is accepted. A smaller keyfile adds less
+  (a 3-byte file adds 24 bits).
 
 A keyfile's strength comes from being **hard to guess**, not from its size. Every keyfile is reduced to
 the same 64-byte fingerprint (SHA-512), so a larger file is not stronger. To deserve its 128 bits, a
 keyfile needs at least 16 bytes of truly random data; Create uses 64, as many bits as the fingerprint
-holds. A file that exists elsewhere (a download, a song, a system file, a photo you shared) is weak at any
+holds. The strength bar can only count bytes, not judge how random they are. A file that exists elsewhere (a download, a song, a system file, a photo you shared) is weak at any
 size, because an attacker can try it. ChaffVault warns when the chosen keyfile is smaller than 64 bytes.
 * To unlock, the **same file, byte for byte**, is required.
 
