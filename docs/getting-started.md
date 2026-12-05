@@ -51,7 +51,7 @@ The executable is not code-signed, so Windows SmartScreen may block the first st
 |---|---|
 | **Lock a file** | Encrypts a copy of a file. See [Lock a file]({% link lock.md %}). |
 | **Unlock a file** | Restores the original from a locked file. See [Unlock a file]({% link unlock.md %}). |
-| **About** | How ChaffVault protects your files, versions and credits. |
+| **About** | Version, credits and (on Windows) the screen-capture setting. |
 
 {: .tip }
 Drop a file on the window to go straight to the right page: a `.locked` file opens **Unlock**, any other
