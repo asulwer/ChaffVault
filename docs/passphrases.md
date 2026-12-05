@@ -62,8 +62,16 @@ To unlock, the same passwords must be entered with the same **Use** boxes.
 A keyfile is any file whose exact content becomes part of the key, like a physical key next to the
 passphrase: a photo, a document, a file of random bytes.
 
-* Choose it with **Browse…** next to *Keyfile*. Any file up to 64 MB.
+* **Create…** next to *Keyfile* makes a new keyfile of 64 random bytes, saves it where you choose and
+  selects it. It never replaces an existing file.
+* Or choose an existing file with **Browse…**: any file up to 64 MB.
 * It adds 128 bits to the strength: a weak passphrase plus a keyfile is accepted.
+
+A keyfile's strength comes from being **hard to guess**, not from its size. Every keyfile is reduced to
+the same 64-byte fingerprint (SHA-512), so a larger file is not stronger. To deserve its 128 bits, a
+keyfile needs at least 16 bytes of truly random data; Create uses 64, as many bits as the fingerprint
+holds. A file that exists elsewhere (a download, a song, a system file, a photo you shared) is weak at any
+size, because an attacker can try it. ChaffVault warns when the chosen keyfile is smaller than 64 bytes.
 * To unlock, the **same file, byte for byte**, is required.
 
 {: .warning }
@@ -71,8 +79,8 @@ Keep a backup of the keyfile and **never modify it**. Opening and re-saving a do
 or sending it through a service that re-compresses it produces a different file, and the locked file can
 no longer be opened.
 
-Good keyfiles: a file of random data you created for this purpose (for example a fake container),
-kept on a USB stick and backed up.
+Good keyfiles: one made with **Create…** (or another file of random data made for this purpose), kept
+on a USB stick and backed up.
 
 ## Clipboard
 

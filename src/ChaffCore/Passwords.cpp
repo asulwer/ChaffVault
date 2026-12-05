@@ -320,6 +320,14 @@ double PassphraseBits(int words)
     return words * std::log2((double)detail::kWordlistSize);
 }
 
+std::vector<uint8_t> GenerateKeyfile()
+{
+    auto rng = detail::NewNoiseStream();
+    std::vector<uint8_t> out(kKeyfileSize);
+    for (uint8_t& b : out) b = rng->NextByte();
+    return out;
+}
+
 std::vector<uint8_t> KeyfileDigest(const std::vector<uint8_t>& content)
 {
     std::vector<uint8_t> d(CryptoPP::SHA512::DIGESTSIZE);

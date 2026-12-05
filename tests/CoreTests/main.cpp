@@ -242,6 +242,12 @@ static void TestPasswordRules()
     m.keyfile = KeyfileDigest({ 1, 2, 3 });
     CHECK(CheckMainPasswords(m).ok);
 
+    // Created keyfiles: kKeyfileSize random bytes, different every time.
+    const std::vector<uint8_t> k1 = GenerateKeyfile(), k2 = GenerateKeyfile();
+    CHECK(k1.size() == kKeyfileSize && k2.size() == kKeyfileSize);
+    CHECK(k1 != k2);
+    CHECK(KeyfileDigest(k1) != KeyfileDigest(k2));
+
     m = MainPasswords(); m.a = std::string("correct horse battery staple and a much longer tail ") + std::string(150, 'x');
     CHECK(CheckMainPasswords(m).ok);
     m.a += std::string(100, 'y');

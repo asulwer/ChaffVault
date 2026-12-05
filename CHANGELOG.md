@@ -4,6 +4,14 @@ Versions are named after their build date (`yyyy.MM.dd`, with `.N` for a further
 day). Every version opens files locked by all older versions; see
 [Versions and compatibility](https://asulwer.github.io/ChaffVault/versions.html).
 
+## Unreleased
+
+### Added
+- **Create keyfile**: *Create…* next to *Keyfile* (Lock page, Advanced options) saves a new keyfile of 64
+  random bytes and selects it. It never replaces an existing file.
+- A warning when the chosen keyfile is smaller than 64 bytes: a keyfile is credited with 128 bits, which a
+  very small file may not hold.
+
 ## 2026.12.04
 
 A shorter About page: it keeps the version, the screen-capture setting (Windows) and the credits, and the

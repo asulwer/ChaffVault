@@ -40,6 +40,7 @@ constexpr size_t   kMaxPasswordLen    = 256;
 constexpr double   kMinHammingPct     = 25.0;
 constexpr double   kMinMainSetBits    = 60.0;                 // required estimated strength of the main set
 constexpr double   kKeyfileBits       = 128.0;                // strength credited to a keyfile
+constexpr size_t   kKeyfileSize       = 64;                   // bytes written by GenerateKeyfile (512 random bits)
 constexpr int      kNoiseLevelCount   = 9;
 constexpr int      kDefaultNoiseLevel = 0;                    // 300% (locked file ~4x the original)
 
@@ -156,6 +157,8 @@ std::string GeneratePassphrase(int words = 6);
 // Estimated bits of a passphrase made by GeneratePassphrase with `words` words.
 double PassphraseBits(int words);
 std::vector<uint8_t> KeyfileDigest(const std::vector<uint8_t>& content);
+// Contents for a new keyfile: kKeyfileSize random bytes (as many bits as the keyfile digest holds).
+std::vector<uint8_t> GenerateKeyfile();
 
 // ---------------------------------------------------------------------------------------------
 // Progress / errors
