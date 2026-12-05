@@ -278,6 +278,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR cmdLine, int)
 
     ApplyStyle(scale);
     ImGui_ImplWin32_Init(hwnd);
+    ImGui::GetPlatformIO().Platform_OpenInShellFn = [](ImGuiContext*, const char* url) { return platform::OpenUrl(url); };
     ImGui_ImplDX11_Init(g_device, g_context);
 
     ImGuiPlatformIO& pio = ImGui::GetPlatformIO();

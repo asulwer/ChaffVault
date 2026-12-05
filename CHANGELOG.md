@@ -7,6 +7,8 @@ day). Every version opens files locked by all older versions; see
 ## Unreleased
 
 ### Added
+- A link to the project on GitHub (source code, documentation and releases) on the About page. It opens
+  in your web browser; ChaffVault itself still never connects to the internet.
 - **Create keyfile**: *Create…* next to *Keyfile* (Lock page, Advanced options) saves a new keyfile of 64
   random bytes and selects it. It never replaces an existing file.
 - A warning when the chosen keyfile is smaller than 64 bytes: a file that small may be easy to guess.
