@@ -4,7 +4,14 @@ Versions are named after their build date (`yyyy.MM.dd`, with `.N` for a further
 day). Every version opens files locked by all older versions; see
 [Versions and compatibility](https://asulwer.github.io/ChaffVault/versions.html).
 
-## Unreleased
+## 2026.12.05
+
+Stronger passphrases and keyfiles: the *Words* button makes 7 words, locking needs an estimated 75 bits,
+keyfiles can be created in the app, must have at least 16 bytes and have no size limit. A link to the
+project on the About page, file dialogs that leave no record on Windows, and a new *Weak points* section
+in the documentation. File compatibility is unchanged: files locked by earlier versions open unchanged,
+and files locked by this version open in 2026.12.02.1 and later. The stricter rules apply only when
+locking.
 
 ### Added
 - A link to the project on GitHub (source code, documentation and releases) on the About page. It opens
