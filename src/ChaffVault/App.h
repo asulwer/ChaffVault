@@ -124,6 +124,7 @@ private:
     float m_neededHeight = 0.0f;
     bool m_advanced = false;
     bool m_captureProtected = true;   // window hidden from screen capture (Hardening.h)
+    chaff::SelfTestResult m_selfTest; // run at startup; locking and unlocking are refused if it failed
     LockPage m_lock;
     UnlockPage m_unlock;
 

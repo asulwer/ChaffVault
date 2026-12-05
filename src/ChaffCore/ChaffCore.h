@@ -173,6 +173,22 @@ double KeyfileBits(uint64_t size);
 std::vector<uint8_t> GenerateKeyfile();
 
 // ---------------------------------------------------------------------------------------------
+// Self test (SelfTest.cpp)
+// ---------------------------------------------------------------------------------------------
+// Known-answer tests of every algorithm the engine uses (the eight ciphers, SHA-512, HMAC, HKDF,
+// BLAKE2b, Argon2id, scrypt, DEFLATE) and checks that the fast code paths this processor selects
+// (AES-NI, SSE2, AVX2...) give the same output as the plain ones, which the known answers cover.
+// The expected values come from the algorithms' published test vectors. Takes well under a second;
+// the app runs it at startup and refuses to lock or unlock if anything fails.
+struct SelfTestResult {
+    std::string failed;   // name of the first check that failed; empty if all passed
+    int checks = 0;
+    double milliseconds = 0;
+    bool Passed() const { return failed.empty(); }
+};
+SelfTestResult RunSelfTest();
+
+// ---------------------------------------------------------------------------------------------
 // Progress / errors
 // ---------------------------------------------------------------------------------------------
 class Progress {
