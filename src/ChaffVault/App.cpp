@@ -374,6 +374,7 @@ chaff::MainPasswords SetupState::Main(bool advanced) const
         m.b = b.Str(); m.c = c.Str(); m.d = d.Str();
         m.enableB = enB; m.enableC = enC; m.enableD = enD;
         m.keyfile = keyfileDigest;
+        m.keyfileSize = keyfileDigest.empty() ? 0 : (uint64_t)keyfileSize;
     }
     return m;
 }
@@ -393,6 +394,7 @@ void SetupState::Wipe()
     for (PasswordBuf* p : { &a, &b, &c, &d, &da, &db, &dc }) platform::SecureWipe(p->s, sizeof(p->s));
     if (!keyfileDigest.empty()) platform::SecureWipe(keyfileDigest.data(), keyfileDigest.size());
     keyfileDigest.clear();
+    keyfileSize = 0;
 }
 
 void FilePick::Set(const std::string& p)
@@ -628,27 +630,66 @@ void App::DrawPassphrase(SetupState& s, bool forLock)
         SetStrengthBar(mc.setBits, chaff::kMinMainSetBits);
     }
     ImGui::Spacing();
-    DrawKeyfile(s);
+    DrawKeyfile(s, forLock);
 }
 
-void App::DrawKeyfile(SetupState& s)
+void App::DrawKeyfile(SetupState& s, bool forLock)
 {
+    // A keyfile smaller than the ones Create makes may hold far less than the 128 bits it is credited with.
+    constexpr int64_t kSmallKeyfile = (int64_t)chaff::kKeyfileSize;
+
+    auto use = [&](const std::string& path, const std::vector<uint8_t>& content) {
+        if (!s.keyfileDigest.empty()) platform::SecureWipe(s.keyfileDigest.data(), s.keyfileDigest.size());
+        s.keyfileDigest = chaff::KeyfileDigest(content);
+        s.keyfilePath = path;
+        s.keyfileSize = (int64_t)content.size();
+    };
+
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Keyfile");
     ImGui::SameLine(LabelWidth());
-    const float buttons = ImGui::GetFontSize() * 9.5f;
+    const float buttons = ImGui::GetFontSize() * (forLock ? 14.0f : 9.5f);
     std::string shown = s.keyfilePath;
     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - buttons);
     ImGui::InputTextWithHint("##keyfile", "(none) - optional second factor", &shown, ImGuiInputTextFlags_ReadOnly);
+    if (forLock) {
+        ImGui::SameLine();
+        if (ImGui::Button("Create...##kf")) {
+            std::string picked;
+            if (platform::SaveFileDialog(m_hwnd, "Save the new keyfile", "ChaffVault.key", picked)) {
+                std::vector<uint8_t> content;
+                try {
+                    // Never replace a file: it may be the keyfile of files locked earlier.
+                    if (platform::FileExists(picked))
+                        throw std::runtime_error("A file with this name already exists. Choose a new name: if it is "
+                                                 "a keyfile, replacing it would make the files locked with it "
+                                                 "impossible to open.");
+                    content = chaff::GenerateKeyfile();
+                    platform::WriteFileBytes(picked, content);
+                    if (platform::ReadFileBytes(picked, chaff::kKeyfileSize) != content)
+                        throw std::runtime_error("The keyfile could not be written correctly:\n" + picked);
+                    use(picked, content);
+                    platform::SecureWipe(content.data(), content.size());
+                    ShowMessage("Keyfile", "Keyfile created and selected:\n" + picked + "\n\nIt holds " +
+                                std::to_string(chaff::kKeyfileSize) + " random bytes. Keep a copy somewhere else, "
+                                "for example on a USB drive, and never change it: without this exact file, files "
+                                "locked with it cannot be opened.");
+                } catch (const std::exception& e) {
+                    if (!content.empty()) platform::SecureWipe(content.data(), content.size());
+                    ShowMessage("Keyfile", e.what());
+                }
+            }
+        }
+    }
     ImGui::SameLine();
     if (ImGui::Button("Browse...##kf")) {
         std::string picked;
         if (platform::OpenFileDialog(m_hwnd, "Select a keyfile (any file that never changes)", picked)) {
             try {
-                const std::vector<uint8_t> content = platform::ReadFileBytes(picked, 64ull * 1024 * 1024);
+                std::vector<uint8_t> content = platform::ReadFileBytes(picked, 64ull * 1024 * 1024);
                 if (content.empty()) throw std::runtime_error("The keyfile is empty.");
-                s.keyfileDigest = chaff::KeyfileDigest(content);
-                s.keyfilePath = picked;
+                use(picked, content);
+                platform::SecureWipe(content.data(), content.size());
             } catch (const std::exception& e) {
                 ShowMessage("Keyfile", e.what());
             }
@@ -660,11 +701,25 @@ void App::DrawKeyfile(SetupState& s)
         platform::SecureWipe(s.keyfileDigest.data(), s.keyfileDigest.size());
         s.keyfileDigest.clear();
         s.keyfilePath.clear();
+        s.keyfileSize = 0;
     }
     ImGui::EndDisabled();
     ImGui::SameLine();
-    HelpMarker("Any file (up to 64 Mb) that is needed, together with the passwords, to unlock. Keep a copy "
-               "and never modify it: without the exact same file the locked file cannot be opened.");
+    HelpMarker(forLock
+        ? "Any file (up to 64 MB) that is needed, together with the passwords, to unlock. Keep a copy and never "
+          "modify it: without the exact same file the locked file cannot be opened.\n\n"
+          "Its strength comes from being hard to guess, not from its size: Create makes a file of 64 random "
+          "bytes. A file that exists elsewhere (a download, a song, a system file, a photo you shared) is weak "
+          "at any size."
+        : "The keyfile used when the file was locked: the exact same file is needed.");
+
+    if (forLock && !s.keyfilePath.empty() && s.keyfileSize < kSmallKeyfile) {
+        ImGui::SetCursorPosX(LabelWidth());
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextColored(kAmber, "This keyfile is only %lld bytes, so it may be easy to guess. "
+                           "Use Create... for a random keyfile.", (long long)s.keyfileSize);
+        ImGui::PopTextWrapPos();
+    }
 }
 
 void App::DrawOutput(const char* id, std::string& out, bool& edited, const std::string& suggestion,

@@ -35,6 +35,7 @@ struct SetupState {
 
     std::string keyfilePath;
     std::vector<uint8_t> keyfileDigest;
+    int64_t keyfileSize = 0;        // bytes, for the small-keyfile warning
 
     int  noise = chaff::kDefaultNoiseLevel;
     bool show = false;
@@ -99,7 +100,7 @@ private:
 
     // Shared sections
     void DrawPassphrase(SetupState& s, bool forLock);
-    void DrawKeyfile(SetupState& s);
+    void DrawKeyfile(SetupState& s, bool forLock);
     // `existsNote` false: the caller tells itself whether the files it will create exist.
     void DrawOutput(const char* id, std::string& out, bool& edited, const std::string& suggestion,
                     const char* dialogTitle, bool existsNote = true);
