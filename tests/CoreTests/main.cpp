@@ -263,14 +263,28 @@ static void TestPasswordRules()
     CHECK(KeyfileBits(3) == 24.0 && KeyfileBits(15) == 120.0);
     {
         const double base = CheckMainPasswords(MainPasswords{ m.a }).setBits;
-        m.keyfileSize = 3;                                // a 3-byte keyfile no longer rescues a weak password
+        m.keyfileSize = 3;                                // under 16 bytes: refused to lock, whatever the passwords
         r = CheckMainPasswords(m);
         CHECK(r.setBits == base + 24.0);
-        CHECK(!r.ok && r.message.find("too weak") != std::string::npos);
+        CHECK(!r.ok && r.message.find("keyfile too small") != std::string::npos);
+        MainPasswords strong; strong.a = GeneratePassphrase(8);
+        strong.keyfile = m.keyfile; strong.keyfileSize = 15;
+        CHECK(!CheckMainPasswords(strong).ok);
+        CHECK(CheckUnlockPasswords(strong).ok);           // unlocking accepts any keyfile
+        strong.keyfileSize = kMinKeyfileSize;
+        CHECK(CheckMainPasswords(strong).ok);
         m.keyfileSize = 16;
         r = CheckMainPasswords(m);
         CHECK(r.ok && r.setBits == base + kKeyfileBits);
         m.keyfileSize = 0;
+    }
+
+    // Keyfiles read in pieces give the same digest as read at once, for any size.
+    for (size_t n : { (size_t)1, (size_t)16, (size_t)1048576, (size_t)3 * 1048576 + 7 }) {
+        std::vector<uint8_t> content(n);
+        for (size_t i = 0; i < n; ++i) content[i] = (uint8_t)(i * 131 + 7);
+        VectorSource src(content);
+        CHECK(KeyfileDigest(src) == KeyfileDigest(content));
     }
 
     // Created keyfiles: kKeyfileSize random bytes, different every time.
