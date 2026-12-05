@@ -38,7 +38,8 @@ constexpr uint64_t kMaxTail           = kBlockSize - 1;       // random tail hid
 constexpr size_t   kMinPasswordLen    = 8;
 constexpr size_t   kMaxPasswordLen    = 256;
 constexpr double   kMinHammingPct     = 25.0;
-constexpr double   kMinMainSetBits    = 60.0;                 // required estimated strength of the main set
+constexpr double   kMinMainSetBits    = 75.0;                 // required estimated strength of the main set (6 generated words: 77.5)
+constexpr int      kDefaultPassphraseWords = 7;            // Words button: 7 x 12.9 = 90 bits
 constexpr double   kKeyfileBits       = 128.0;                // most strength credited to a keyfile (16 bytes or more)
 constexpr size_t   kKeyfileSize       = 64;                   // bytes written by GenerateKeyfile (512 random bits)
 constexpr uint64_t kMinKeyfileSize    = 16;                   // smallest keyfile accepted to lock (128 bits); any size unlocks
@@ -158,7 +159,7 @@ CheckResult CheckUnlockPasswords(const MainPasswords& m);
 
 std::string GeneratePassword(size_t length = 20);
 // Memorable passphrase of random words from the EFF list (12.9 bits per word; 6 words = 77 bits).
-std::string GeneratePassphrase(int words = 6);
+std::string GeneratePassphrase(int words = kDefaultPassphraseWords);
 // Estimated bits of a passphrase made by GeneratePassphrase with `words` words.
 double PassphraseBits(int words);
 std::vector<uint8_t> KeyfileDigest(const std::vector<uint8_t>& content);

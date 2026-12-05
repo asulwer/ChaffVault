@@ -18,6 +18,16 @@ day). Every version opens files locked by all older versions; see
   Smaller files are refused when you choose them on the Lock page. Unlocking accepts a keyfile of any size.
 - **No keyfile size limit**: the 64 MB limit is gone. Keyfiles are read in pieces; one over 64 MB is read
   in the background with a progress bar and can be cancelled. Keyfiles give the same key as before.
+- **Seven words by default**: the *Words* button makes 7 random words (about 90 bits) instead of 6
+  (77 bits).
+- **Stronger minimum to lock**: the passwords must reach an estimated 75 bits instead of 60. Six random
+  words (77 bits) are still accepted; five (65 bits) are not. The strength labels follow: *Strong* starts
+  at 75 bits and *Very strong* at 90. Unlocking is unchanged.
+
+### Documentation
+- [Security](https://asulwer.github.io/ChaffVault/security.html) has a new *Weak points* section: the
+  passphrase and keyfile, the computer, the unlocked file and the original, traces outside the locked
+  file, the program you run, people, and losing your own access.
 
 ## 2026.12.04
 

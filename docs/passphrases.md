@@ -21,16 +21,18 @@ number of possibilities, measured in **bits**:
 | `Summer2024!`, `password1234` | under 30 bits | found in minutes: refused |
 | 8 random lowercase letters | 37 bits | weak: refused |
 | 4 random words | 52 bits | fair: refused alone |
-| **6 random words** (the **Words** button) | **77 bits** | **strong** |
+| 5 random words | 65 bits | fair: refused alone |
+| 6 random words | 77 bits | strong: the minimum |
+| **7 random words** (the **Words** button) | **90 bits** | **very strong** |
 | 20 random letters and digits (the **Random** button) | 119 bits | very strong |
 
 ChaffVault estimates the strength as you type (*Very weak* to *Very strong*, hover to see the bits) and
-requires **60 bits** for the whole set of passwords before it will lock. It looks for common words,
+requires **75 bits** for the whole set of passwords before it will lock. It looks for common words,
 years, repeats, sequences (`abcd`, `4321`) and keyboard walks (`qwerty`).
 
 {: .tip }
-**Random** words are what matter. Six words *you* pick ("I love my dog Max") are much weaker than six
-words chosen by the **Words** button.
+**Random** words are what matter. Seven words *you* pick ("I love my dog Max so much") are much weaker
+than seven words chosen by the **Words** button.
 
 The estimate is only a guide: it cannot know that a "random-looking" phrase is your pet's name and
 birthday. Prefer generated passphrases.

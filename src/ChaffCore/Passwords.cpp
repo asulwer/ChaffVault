@@ -75,11 +75,12 @@ Strength StrengthFromBits(double bits)
 {
     Strength s;
     s.bits = bits;
-    if (bits < 28)      { s.level = 0; s.label = "Very weak"; }
-    else if (bits < 36) { s.level = 1; s.label = "Weak"; }
-    else if (bits < 60) { s.level = 2; s.label = "Fair"; }
-    else if (bits < 80) { s.level = 3; s.label = "Strong"; }
-    else                { s.level = 4; s.label = "Very strong"; }
+    // "Strong" starts at the minimum required to lock (kMinMainSetBits).
+    if (bits < 28)                   { s.level = 0; s.label = "Very weak"; }
+    else if (bits < 50)              { s.level = 1; s.label = "Weak"; }
+    else if (bits < kMinMainSetBits) { s.level = 2; s.label = "Fair"; }
+    else if (bits < 90)              { s.level = 3; s.label = "Strong"; }
+    else                             { s.level = 4; s.label = "Very strong"; }
     return s;
 }
 

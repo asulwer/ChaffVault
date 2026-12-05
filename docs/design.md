@@ -183,9 +183,9 @@ and says so.
 ### Attacker with the locked file (offline)
 
 * **Goal: recover the plaintext.** Requires the credentials: each candidate set of passwords costs one
-  full memory-hard derivation (plus the white-key derivation). With the generated six-word passphrase
-  (≈ 77 bits) exhaustive search is infeasible. Weak passphrases are refused at lock time (estimated
-  ≥ 60 bits for the set; the estimator is heuristic).
+  full memory-hard derivation (plus the white-key derivation). With the generated seven-word passphrase
+  (≈ 90 bits) exhaustive search is infeasible. Weak passphrases are refused at lock time (estimated
+  ≥ 75 bits for the set, which six generated words reach; the estimator is heuristic).
 * **Goal: modify it undetectably.** Prevented by `tag0` and the final HMAC; the noise slots are not
   authenticated, but changing them does not change the payload.
 
