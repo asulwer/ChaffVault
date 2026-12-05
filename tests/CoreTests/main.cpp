@@ -713,6 +713,36 @@ static void TestChaChaPaths()
     g_hasSSE2 = hadSse2;
 }
 
+// The startup self test passes on this processor's code paths, and on the paths of older processors
+// that CI machines would not run: no AVX2, baseline x86-64 (SSE2 only, no AES-NI) and plain C.
+// The feature flags are switched together, as a real processor has them: Crypto++ sets AES keys up
+// for AES-NI when AES-NI and SSE4.1 are present but uses AES-NI only when SSE2 is too.
+static void TestSelfTest()
+{
+    std::printf("[startup self test]\n");
+    using namespace CryptoPP;
+    HasSSE2();   // run the CPU detection before overriding its results
+    bool* const flags[] = { &g_hasSSE2, &g_hasSSSE3, &g_hasSSE41, &g_hasSSE42, &g_hasAESNI,
+                            &g_hasCLMUL, &g_hasAVX, &g_hasAVX2, &g_hasSHA };
+    bool saved[std::size(flags)];
+    for (size_t i = 0; i < std::size(flags); ++i) saved[i] = *flags[i];
+
+    const SelfTestResult r = RunSelfTest();
+    if (!r.Passed()) std::printf("  failed: %s\n", r.failed.c_str());
+    std::printf("  %d checks in %.0f ms\n", r.checks, r.milliseconds);
+    CHECK(r.Passed());
+    CHECK(r.checks >= 25);
+
+    struct Profile { const char* name; size_t keep; };   // keep the first `keep` flags of `flags`
+    for (const Profile& p : { Profile{ "without AVX", 6 }, Profile{ "SSE2 only", 1 }, Profile{ "plain C", 0 } }) {
+        for (size_t i = 0; i < std::size(flags); ++i) *flags[i] = saved[i] && i < p.keep;
+        const SelfTestResult q = RunSelfTest();
+        if (!q.Passed()) std::printf("  failed (%s): %s\n", p.name, q.failed.c_str());
+        CHECK(q.Passed());
+    }
+    for (size_t i = 0; i < std::size(flags); ++i) *flags[i] = saved[i];
+}
+
 static void TestLockedMemory()
 {
     std::printf("[locked key memory]\n");
@@ -1102,6 +1132,7 @@ int main(int argc, char** argv)
         TestRealKdf();
         TestLockedMemory();
         TestChaChaPaths();
+        TestSelfTest();
         if (!quick) TestLarge();
     } catch (const std::exception& e) {
         std::printf("UNEXPECTED EXCEPTION: %s\n", e.what());

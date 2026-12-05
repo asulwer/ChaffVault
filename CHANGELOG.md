@@ -4,6 +4,16 @@ Versions are named after their build date (`yyyy.MM.dd`, with `.N` for a further
 day). Every version opens files locked by all older versions; see
 [Versions and compatibility](https://asulwer.github.io/ChaffVault/versions.html).
 
+## Unreleased
+
+### Added
+- **Self test at startup.** Every time it starts, ChaffVault checks every algorithm it uses (the eight
+  ciphers, SHA-512, HMAC, HKDF, BLAKE2b, Argon2id, scrypt, DEFLATE) against published test vectors, on
+  this processor's own fast code paths (AES-NI, SSE2, AVX2), in about 50 ms. A fault that appears only on
+  some processors, like the ChaCha fault fixed in 2026.12.02.1, is caught before a file is locked: if
+  anything fails, locking and unlocking are turned off and the Home screen says which check failed. The
+  About page shows the result.
+
 ## 2026.12.05
 
 Stronger passphrases and keyfiles: the *Words* button makes 7 words, locking needs an estimated 75 bits,

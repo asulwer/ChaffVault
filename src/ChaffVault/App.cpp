@@ -411,7 +411,7 @@ void FilePick::Refresh()
 // =============================================================================================
 // App
 // =============================================================================================
-App::App(platform::WindowHandle window) : m_hwnd(window) {}
+App::App(platform::WindowHandle window) : m_hwnd(window), m_selfTest(chaff::RunSelfTest()) {}
 
 App::~App()
 {
@@ -543,7 +543,11 @@ void App::DrawHome()
     ImGui::Spacing();
     ImGui::Separator();
     ImGui::Spacing();
-    CenteredText("Tip: drop a file on this window to lock it (or a .locked file to unlock it).");
+    if (!m_selfTest.Passed())
+        ColoredText(kRed, "Self test failed: " + m_selfTest.failed + " gives wrong results on this computer, so "
+                    "locking and unlocking are turned off. Please report it (About, Project).");
+    else
+        CenteredText("Tip: drop a file on this window to lock it (or a .locked file to unlock it).");
     ImGui::Spacing();
     if (left > 0) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + left);
     ImGui::Checkbox("Advanced options", &m_advanced);
@@ -576,6 +580,17 @@ void App::DrawAbout()
     ImGui::SameLine();
     ImGui::TextLinkOpenURL("github.com/asulwer/ChaffVault", "https://github.com/asulwer/ChaffVault");
     ImGui::SetItemTooltip("Opens in your web browser. ChaffVault itself never connects to the internet.");
+
+    Section("Self test");
+    if (m_selfTest.Passed())
+        ImGui::Text("Passed at startup: %d checks of every algorithm, on this processor, in %.0f ms.",
+                    m_selfTest.checks, m_selfTest.milliseconds);
+    else
+        ColoredText(kRed, "Failed at startup: " + m_selfTest.failed + ". Locking and unlocking are turned off.");
+    ImGui::SameLine();
+    HelpMarker("Every time it starts, ChaffVault checks each cipher, hash and key derivation against published "
+               "test vectors, using the fast code this processor selects (AES-NI, SSE2, AVX2). A fault that "
+               "shows up only on some processors is caught before a file is locked.");
 
     Section("Credits");
     ImGui::TextWrapped("Built with Dear ImGui, Crypto++ and the Argon2 reference implementation. "
@@ -937,6 +952,7 @@ std::string App::LockBlocker() const
 {
     const LockPage& p = m_lock;
     const SetupState& s = p.setup;
+    if (!m_selfTest.Passed()) return "The startup self test failed (" + m_selfTest.failed + ").";
     if (p.file.path.empty()) return "Choose the file to lock.";
     if (p.file.size < 0) return "The file cannot be opened.";
     if (p.file.size == 0) return "The file is empty.";
@@ -970,6 +986,7 @@ std::string App::LockBlocker() const
 
 void App::StartLock()
 {
+    if (!m_selfTest.Passed()) return;   // the button is disabled too
     const LockPage& p = m_lock;
     const SetupState& s = p.setup;
     const bool adv = m_advanced;
@@ -1117,6 +1134,7 @@ void App::DrawUnlock()
 std::string App::UnlockBlocker() const
 {
     const UnlockPage& p = m_unlock;
+    if (!m_selfTest.Passed()) return "The startup self test failed (" + m_selfTest.failed + ").";
     if (!p.fromShares) {
         if (p.file.path.empty()) return "Choose the locked file.";
         if (p.file.size < 0) return "The file cannot be opened.";
@@ -1141,6 +1159,7 @@ std::string App::UnlockBlocker() const
 
 void App::StartUnlock()
 {
+    if (!m_selfTest.Passed()) return;   // the button is disabled too
     const UnlockPage& p = m_unlock;
     const uint64_t lockedSize = p.fromShares ? (uint64_t)p.parts[0].size - chaff::kShareOverhead : (uint64_t)p.file.size;
     const uint64_t needed = chaff::EstimatedUnlockedSize(lockedSize, 0);
