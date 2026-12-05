@@ -4,6 +4,13 @@ Versions are named after their build date (`yyyy.MM.dd`, with `.N` for a further
 day). Every version opens files locked by all older versions; see
 [Versions and compatibility](https://asulwer.github.io/ChaffVault/versions.html).
 
+## Unreleased
+
+### Changed
+- The About page is shorter: it keeps the version, the screen-capture setting (Windows) and the credits.
+  The summary of how a file is protected, the list of container formats and the algorithm details are
+  in the [documentation](https://asulwer.github.io/ChaffVault/design.html) instead.
+
 ## 2026.12.03
 
 An app icon, a padlock hidden in noise, on Windows and Linux, and ChaffVault is no longer submitted to

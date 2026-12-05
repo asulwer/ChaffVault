@@ -532,7 +532,8 @@ void App::DrawHome()
         m_screen = Screen::Lock;
     if (entry("Unlock a file", "Get the original back with your passphrase.", "Encryption and noise level are detected."))
         m_screen = Screen::Unlock;
-    if (entry("About", "How ChaffVault protects your files.", "Algorithms, formats and credits."))
+    if (entry("About", "Version and credits.",
+              hardening::CaptureProtectionAvailable() ? "Hide this window from screen capture." : "The version is the build date."))
         m_screen = Screen::About;
 
     ImGui::Spacing();
@@ -564,45 +565,6 @@ void App::DrawAbout()
         HelpMarker("On by default. Programs that capture the screen (including malware and remote-viewing tools) "
                    "see a blank window instead of your passphrases. Turn it off to take a screenshot of ChaffVault; "
                    "it is on again the next time ChaffVault starts (unless it is started with --allow-capture).");
-    }
-
-    Section("How your file is protected");
-    ImGui::TextWrapped(
-        "1. Your passphrase (plus any extra passwords and keyfile) goes through Argon2id or scrypt, which are "
-        "deliberately slow and memory-hungry, so guessing passphrases is very expensive.\n\n"
-        "2. The file is compressed when that makes it smaller, then encrypted by a cascade of 1 to 3 ciphers, "
-        "each with its own key (default AES-256, Serpent-256 and XChaCha20), and authenticated twice, with "
-        "HMAC-SHA512 and BLAKE2b: any change or wrong passphrase is detected.\n\n"
-        "3. The encrypted data is shuffled and scattered among random noise. The locked file has no header and "
-        "looks like random bytes, exactly like a fake container.\n\n"
-        "4. Optionally, a decoy file is hidden in the same container with other passwords. Under pressure you can "
-        "reveal the decoy; nothing shows that another file exists.\n\n"
-        "5. Optionally, the locked file is written as shares (any chosen number of them rebuild it, fewer reveal "
-        "nothing), and fake containers of pure noise are created next to it.");
-
-    Section("Versions and old files");
-    ImGui::TextWrapped(
-        "Locked files store no version. Unlocking tries every container format this build knows, so files made "
-        "by any older build always open. A file made by a newer build may use a format this one does not know.");
-    for (int id : { 6, 5, 4, 3, 2, 1 }) ImGui::BulletText("%s", chaff::FormatName(id).c_str());
-
-    Section("Algorithms");
-    {
-        std::string ciphers = "Ciphers: ";
-        bool first = true;
-        for (const chaff::CipherInfo& c : chaff::AvailableCiphers()) {
-            ciphers += (first ? "" : ", ") + std::string(c.name);
-            first = false;
-        }
-        ImGui::TextWrapped("%s (block ciphers in CTR mode, the last two are ARX stream ciphers).", ciphers.c_str());
-        ImGui::TextWrapped("Key derivation: %s (default); %s (stronger); %s.",
-                           chaff::KdfDescription(chaff::Kdf::Argon2id).c_str(),
-                           chaff::KdfDescription(chaff::Kdf::Argon2idStrong).c_str(),
-                           chaff::KdfDescription(chaff::Kdf::Scrypt).c_str());
-        ImGui::TextWrapped("Authentication: HMAC-SHA512 and keyed BLAKE2b-512 (formats 4 to 6; HMAC-SHA512 alone before). "
-                           "Compression: DEFLATE, only when it makes the locked file smaller. Shares: Shamir's secret "
-                           "sharing over GF(2^8), with a SHA-512 check. Randomness: OS generator mixed with CPU "
-                           "RDSEED/RDRAND.");
     }
 
     Section("Credits");
