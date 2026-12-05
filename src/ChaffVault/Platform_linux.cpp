@@ -284,6 +284,35 @@ uint64_t FreeDiskSpace(const std::string& pathUtf8)
     return (uint64_t)sv.f_bavail * (uint64_t)sv.f_frsize;
 }
 
+static std::string SyncClientInPath(const fs::path& p)
+{
+    // GNOME Online Accounts mounts Google Drive and OneDrive through GVfs.
+    const std::string s = p.string();
+    if (s.find("/gvfs/google-drive:") != std::string::npos) return "Google Drive";
+    if (s.find("/gvfs/onedrive:") != std::string::npos) return "OneDrive";
+    for (const fs::path& part : p) {
+        std::string client = SyncClientForFolderName(part.string());
+        if (!client.empty()) return client;
+    }
+    return {};
+}
+
+std::string SyncedFolderName(const std::string& pathUtf8)
+{
+    if (pathUtf8.empty()) return {};
+    std::error_code ec;
+    fs::path p = ToPath(pathUtf8);
+    if (!fs::is_directory(p, ec)) p = p.parent_path();
+    if (p.empty()) p = ".";
+    std::string client = SyncClientInPath(fs::absolute(p, ec));
+    if (client.empty()) {
+        // a link into a synced folder (~/Documents -> ~/Dropbox/Documents)
+        const fs::path real = fs::weakly_canonical(p, ec);
+        if (!ec) client = SyncClientInPath(real);
+    }
+    return client;
+}
+
 // =============================================================================================
 // FileSource
 // =============================================================================================

@@ -1101,7 +1101,16 @@ void App::DrawUnlock()
     Section("3. Save the unlocked file as", "A new file is created. The locked file is never modified.");
     const std::string source = p.fromShares ? (p.parts.empty() ? std::string() : StripShareNumber(p.parts[0].path)) : p.file.path;
     DrawOutput("##out", p.out, p.outEdited, UnlockSuggestion(source), "Save the unlocked file as");
-    ImGui::TextDisabled("The unlocked copy is not encrypted. Deleting it later may not erase it from SSDs or backups.");
+    const std::string folder = platform::FromPath(platform::ToPath(p.out).parent_path());
+    if (folder != p.syncCheckedFolder) {   // checked when the folder changes, not every frame
+        p.syncCheckedFolder = folder;
+        p.syncedBy = platform::SyncedFolderName(p.out);
+    }
+    if (!p.syncedBy.empty())
+        ColoredText(kAmber, "This folder is synced by " + p.syncedBy + ": the unlocked copy would be uploaded to the "
+                    "cloud. Choose a folder that is not synced.");
+    else
+        ImGui::TextDisabled("The unlocked copy is not encrypted. Deleting it later may not erase it from SSDs or backups.");
     EndPage();
 
     ImGui::Separator();
