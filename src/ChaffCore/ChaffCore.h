@@ -41,6 +41,7 @@ constexpr double   kMinHammingPct     = 25.0;
 constexpr double   kMinMainSetBits    = 60.0;                 // required estimated strength of the main set
 constexpr double   kKeyfileBits       = 128.0;                // most strength credited to a keyfile (16 bytes or more)
 constexpr size_t   kKeyfileSize       = 64;                   // bytes written by GenerateKeyfile (512 random bits)
+constexpr uint64_t kMinKeyfileSize    = 16;                   // smallest keyfile accepted to lock (128 bits); any size unlocks
 constexpr int      kNoiseLevelCount   = 9;
 constexpr int      kDefaultNoiseLevel = 0;                    // 300% (locked file ~4x the original)
 
@@ -110,8 +111,8 @@ struct MainPasswords {
     std::string a, b, c, d;
     bool enableB = false, enableC = false, enableD = false;
     std::vector<uint8_t> keyfile;   // KeyfileDigest() of the keyfile, empty if none
-    // Size of the keyfile in bytes, for the strength credit: 8 bits per byte, at most kKeyfileBits
-    // (so 16 bytes or more get the full credit). 0 means not known and gives the full credit.
+    // Size of the keyfile in bytes. CheckMainPasswords refuses 1 to kMinKeyfileSize - 1 bytes and credits
+    // 8 bits per byte, at most kKeyfileBits. 0 means not known and gives the full credit.
     // It is not part of the key: only CheckMainPasswords reads it.
     uint64_t keyfileSize = 0;
 
@@ -161,6 +162,10 @@ std::string GeneratePassphrase(int words = 6);
 // Estimated bits of a passphrase made by GeneratePassphrase with `words` words.
 double PassphraseBits(int words);
 std::vector<uint8_t> KeyfileDigest(const std::vector<uint8_t>& content);
+class ByteSource;
+class Progress;
+// Same digest, reading the keyfile in pieces: any size. Reports progress and can be cancelled.
+std::vector<uint8_t> KeyfileDigest(ByteSource& content, Progress* progress = nullptr);
 // Strength credited to a keyfile of `size` bytes: min(8 * size, kKeyfileBits); kKeyfileBits if size is 0 (not known).
 double KeyfileBits(uint64_t size);
 // Contents for a new keyfile: kKeyfileSize random bytes (as many bits as the keyfile digest holds).

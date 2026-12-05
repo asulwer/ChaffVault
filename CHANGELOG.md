@@ -14,9 +14,10 @@ day). Every version opens files locked by all older versions; see
 - A warning when the chosen keyfile is smaller than 64 bytes: a file that small may be easy to guess.
 
 ### Changed
-- A keyfile adds up to 128 bits to the strength, 8 bits per byte: a keyfile of 16 bytes or more still
-  gets the full 128 bits, but a smaller one adds less (a 3-byte keyfile adds 24 bits), so it no longer
-  makes a weak passphrase acceptable on its own. Unlocking is unchanged.
+- **Keyfiles must have at least 16 bytes to lock** (128 bits, the strength a keyfile is credited with).
+  Smaller files are refused when you choose them on the Lock page. Unlocking accepts a keyfile of any size.
+- **No keyfile size limit**: the 64 MB limit is gone. Keyfiles are read in pieces; one over 64 MB is read
+  in the background with a progress bar and can be cancelled. Keyfiles give the same key as before.
 
 ## 2026.12.04
 

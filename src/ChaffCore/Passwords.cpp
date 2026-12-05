@@ -220,6 +220,11 @@ CheckResult CheckMainPasswords(const MainPasswords& m)
     r.setBits = SetBits(distinct) + (m.keyfile.empty() ? 0.0 : KeyfileBits(m.keyfileSize));
 
     if (!CheckTriple("Main", m.a, m.b, m.c, m.enableB, m.enableC, r)) return r;
+    if (!m.keyfile.empty() && m.keyfileSize > 0 && m.keyfileSize < kMinKeyfileSize) {
+        r.message = "Main: keyfile too small (" + std::to_string(m.keyfileSize) + " bytes, at least " +
+                    std::to_string(kMinKeyfileSize) + " are needed to lock)";
+        return r;
+    }
     if (m.enableD && !LengthOk(m.d)) { r.message = "Main: Main_D length must be 8..256"; return r; }
     if (r.setBits < kMinMainSetBits) {
         char buf[128];
@@ -336,16 +341,45 @@ std::vector<uint8_t> GenerateKeyfile()
     return out;
 }
 
-std::vector<uint8_t> KeyfileDigest(const std::vector<uint8_t>& content)
+namespace {
+// Frozen label bytes: changing them would make every keyfile-protected container unreadable.
+const char kKeyfileLabel[] = "MOBF3/keyfile";
+
+void StartKeyfileHash(CryptoPP::SHA512& h)
+{
+    h.Update(reinterpret_cast<const CryptoPP::byte*>(kKeyfileLabel), sizeof(kKeyfileLabel) - 1);
+}
+
+std::vector<uint8_t> FinishKeyfileHash(CryptoPP::SHA512& h)
 {
     std::vector<uint8_t> d(CryptoPP::SHA512::DIGESTSIZE);
-    CryptoPP::SHA512 h;
-    // Frozen label bytes: changing them would make every keyfile-protected container unreadable.
-    static const char kKeyfileLabel[] = "\x4D\x4F\x42\x46\x33/keyfile";
-    h.Update(reinterpret_cast<const CryptoPP::byte*>(kKeyfileLabel), sizeof(kKeyfileLabel) - 1);
-    h.Update(content.data(), content.size());
     h.Final(d.data());
     return d;
+}
+} // namespace
+
+std::vector<uint8_t> KeyfileDigest(const std::vector<uint8_t>& content)
+{
+    CryptoPP::SHA512 h;
+    StartKeyfileHash(h);
+    h.Update(content.data(), content.size());
+    return FinishKeyfileHash(h);
+}
+
+std::vector<uint8_t> KeyfileDigest(ByteSource& content, Progress* progress)
+{
+    CryptoPP::SHA512 h;
+    StartKeyfileHash(h);
+    const uint64_t total = content.Size();
+    CryptoPP::SecByteBlock buf(1 << 20);
+    for (uint64_t done = 0; done < total;) {
+        const size_t n = (size_t)std::min<uint64_t>(buf.size(), total - done);
+        content.Read(buf.data(), n);
+        h.Update(buf.data(), n);
+        done += n;
+        detail::Report(progress, "Reading the keyfile", (double)done / (double)total);
+    }
+    return FinishKeyfileHash(h);
 }
 
 } // namespace chaff
