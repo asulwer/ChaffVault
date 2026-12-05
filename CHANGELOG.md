@@ -17,6 +17,8 @@ day). Every version opens files locked by all older versions; see
 - A keyfile adds up to 128 bits to the strength, 8 bits per byte: a keyfile of 16 bytes or more still
   gets the full 128 bits, but a smaller one adds less (a 3-byte keyfile adds 24 bits), so it no longer
   makes a weak passphrase acceptable on its own. Unlocking is unchanged.
+- **No record of the files you choose (Windows).** ChaffVault's Open and Save dialogs no longer add the
+  chosen files to Recent files, Quick access or the dialogs' history, and forget the folder last used.
 
 ## 2026.12.04
 
