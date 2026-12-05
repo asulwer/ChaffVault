@@ -567,6 +567,12 @@ void App::DrawAbout()
                    "it is on again the next time ChaffVault starts (unless it is started with --allow-capture).");
     }
 
+    Section("Project");
+    ImGui::TextUnformatted("Source code, documentation and releases:");
+    ImGui::SameLine();
+    ImGui::TextLinkOpenURL("github.com/asulwer/ChaffVault", "https://github.com/asulwer/ChaffVault");
+    ImGui::SetItemTooltip("Opens in your web browser. ChaffVault itself never connects to the internet.");
+
     Section("Credits");
     ImGui::TextWrapped("Built with Dear ImGui, Crypto++ and the Argon2 reference implementation. "
                        "Passphrase words: EFF Large Wordlist (Electronic Frontier Foundation, CC BY 3.0 US).");

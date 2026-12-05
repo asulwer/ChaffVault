@@ -229,6 +229,7 @@ int main(int argc, char** argv)
     ImGui_ImplSDL2_InitForOpenGL(g_window, gl);
     ImGui_ImplOpenGL3_Init("#version 130");
     ImGui::GetPlatformIO().Platform_SetClipboardTextFn = SetClipboardHook;
+    ImGui::GetPlatformIO().Platform_OpenInShellFn = [](ImGuiContext*, const char* url) { return platform::OpenUrl(url); };
 
     ImFont* ui = LoadFont("sans-serif");
     if (!ui) ui = io.Fonts->AddFontDefault();
