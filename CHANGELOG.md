@@ -4,7 +4,11 @@ Versions are named after their build date (`yyyy.MM.dd`, with `.N` for a further
 day). Every version opens files locked by all older versions; see
 [Versions and compatibility](https://asulwer.github.io/ChaffVault/versions.html).
 
-## Unreleased
+## 2026.12.04
+
+A shorter About page: it keeps the version, the screen-capture setting (Windows) and the credits, and the
+technical details are in the documentation. File compatibility is unchanged: files locked by earlier
+versions open unchanged, and files locked by this version open in 2026.12.02.1 and later.
 
 ### Changed
 - The About page is shorter: it keeps the version, the screen-capture setting (Windows) and the credits.
