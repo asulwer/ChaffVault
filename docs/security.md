@@ -32,26 +32,106 @@ The result has no header, no file name, no version number and no recognizable st
 
 * **Your passphrase.** The ciphers and the 256-bit keys cannot be broken by trying keys. The realistic
   attack is guessing the passphrase, and each guess costs a full memory-hard derivation (hundreds of MB).
-  A [generated passphrase]({% link passphrases.md %}) of six words is far beyond any guessing effort.
+  A [generated passphrase]({% link passphrases.md %}) of seven words (about 90 bits) is far beyond any
+  guessing effort.
 * **Several independent ciphers.** Breaking one cipher of the cascade is not enough.
 * **Authentication.** Any change to a locked file, or any wrong password, is detected. ChaffVault never
   outputs garbage or a partially verified file.
 * **No metadata.** Nothing in the file reveals the original name, the size of the content (beyond a
   range), the cipher choice or the version.
 
-## What it does not protect against
+## Weak points
 
-* **A weak or reused passphrase**, or one that is written somewhere an attacker can find.
-* **A compromised computer.** Malware or a keylogger can capture passphrases and unlocked files.
-  ChaffVault cannot protect a system that is already under someone else's control.
-* **Unencrypted copies.** The original file, the unlocked output, temporary copies made by other programs,
-  backups and cloud sync folders are outside ChaffVault's control. Deleting a file on an SSD may not erase it.
-* **Proof that ChaffVault is used.** The program on your computer, files of typical sizes or with a
-  `.locked` name can suggest that you use encryption. Decoys and fake containers make it impossible to
-  prove what is inside, not that encryption is used.
-* **Coercion beyond the decoy.** A decoy helps against someone who cannot prove more is hidden; it is not a
-  guarantee against someone who keeps pressuring you.
-* **The size range.** The locked size reveals the approximate size of the content (for a given noise level).
+The encryption itself is the strongest part of ChaffVault. Everything around it is weaker: the passphrase,
+the computer, the copies of your file, and the people involved. An attacker goes for the weakest of these,
+so they are listed here.
+
+### The passphrase and keyfile
+
+* **A weak, reused or guessable passphrase.** It is the only realistic way to break a locked file. Use a
+  generated one (the **Words** button): your own choice is much weaker than it feels.
+* **A passphrase written where it can be found**, typed where someone can watch, or stored in a password
+  manager whose own security is weaker than the locked file.
+* **A keyfile kept with the locked file.** Someone who gets both has only the passphrase left to guess.
+  Keep the keyfile somewhere else.
+* **A guessable keyfile.** A file that exists elsewhere (a download, a song, a system file, a shared photo)
+  can be tried by an attacker. Use **Create…**.
+* **Time.** A locked file may be kept, or copied by an attacker, for decades. Computers get faster: a
+  passphrase that is safe today against a large attacker may not be in 30 or 50 years. Seven generated
+  words or a keyfile leave a large margin.
+
+### The computer
+
+* **Malware and keyloggers.** Anything running on your account can record what you type, read
+  ChaffVault's memory while it runs and copy the unlocked file. ChaffVault cannot protect a computer that
+  is already under someone else's control. Lock and unlock only on a computer you trust.
+* **Passwords and keys in memory.** While ChaffVault runs, your passwords and keys are in memory. They are
+  wiped when no longer needed, and keys are kept out of the page file (see below), but:
+  * **Hibernation and sleep** can save memory to disk. Shut down instead if that matters to you.
+  * **Someone with physical access to a running or just-switched-off computer** can sometimes read its
+    memory (by cold-boot attacks, or through Thunderbolt and similar ports). Turn the computer off and
+    keep it in sight.
+  * **Virtual machines and remote desktops.** The host or the remote machine can see everything.
+  * **The operating system** makes its own copies of what you type (keyboard and input-method buffers),
+    which ChaffVault cannot wipe.
+* **Screen and clipboard.** On Windows, ChaffVault hides its window from screen capture and keeps copied
+  text out of clipboard history. On Linux it cannot hide the window, and clipboard managers may keep their
+  own history.
+
+### The unlocked file and the original
+
+These are outside ChaffVault's control, and they are the most common way encrypted data leaks.
+
+* **The original file is still there** after locking: ChaffVault makes a locked copy and never changes the
+  original. Delete it yourself if it should not stay.
+* **Deleting is not erasing.** On SSDs and flash drives, a deleted file can often be recovered, and
+  overwriting it does not reliably erase it. Full-disk encryption (BitLocker on Windows, LUKS on Linux)
+  protects deleted data; ChaffVault does not.
+* **Copies made by other programs.** The program you open an unlocked file with may save automatic
+  backups, temporary files, previews, thumbnails and recent-file lists.
+* **Backups and sync.** Cloud folders (OneDrive, Google Drive, Dropbox), File History, Time Machine and
+  other backups copy the unlocked file, and the original, as soon as they appear. Unlock into a folder
+  that is not synced or backed up.
+* **Security software** with cloud scanning may upload files it considers suspicious.
+
+### Traces outside the locked file
+
+The locked file reveals nothing, but other things can:
+
+* **Its name.** By default the locked file is named after the original (`report.pdf.locked`). Rename it if
+  the name says too much.
+* **Its size** reveals the approximate size of the content (for a given noise level), and its date shows
+  when it was made.
+* **Your computer's records.** Windows and Linux remember recently used files and folders, and file
+  managers keep thumbnails. ChaffVault's own file dialogs on Windows leave no such record, but opening an
+  unlocked file in another program, or browsing to it in a file manager, does.
+* **ChaffVault itself.** The program on your computer, or files with a `.locked` name, suggest that you use
+  encryption. Decoys and fake containers make it impossible to prove what is inside, not that encryption is
+  used.
+
+### The program you run
+
+* **A tampered copy of ChaffVault** could steal your passphrase. Download it only from the
+  [GitHub releases](https://github.com/asulwer/ChaffVault/releases) or install it from the
+  [signed APT repository]({% link linux.md %}), and check the download (see
+  [Getting started]({% link getting-started.md %})).
+* **Bugs.** ChaffVault has not been audited by an independent security firm, and neither has every library
+  it uses. Its tests, fuzzing and public source reduce the risk, not remove it.
+
+### People
+
+* **Coercion.** A decoy helps against someone who cannot prove that more is hidden. It is no protection
+  against someone who keeps pressuring you, or who finds evidence (recent files, backups, the original)
+  that the real file exists.
+* **The law.** In some countries you can be legally required to reveal passwords.
+* **Shares.** Shares kept together are no safer than a single file, and losing too many of them loses the
+  file. Keep them in different places.
+
+### Losing your own access
+
+There is no recovery. A forgotten passphrase, a lost or modified keyfile, too few shares, or a damaged
+locked file means the content is gone for good: any change to a locked file makes it impossible to unlock.
+Keep backups of the locked file and the keyfile, and write the passphrase down somewhere safe.
 
 ## Randomness
 

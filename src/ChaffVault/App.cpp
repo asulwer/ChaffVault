@@ -123,8 +123,8 @@ void PasswordRow(const char* label, const char* id, PasswordBuf& buf, bool edita
     ImGui::InputTextWithHint("##pw", "type a passphrase", buf.s, sizeof(buf.s), show ? 0 : ImGuiInputTextFlags_Password);
     if (generators) {
         ImGui::SameLine();
-        if (ImGui::Button("Words")) { SetBuf(buf, chaff::GeneratePassphrase(6)); show = true; }
-        ImGui::SetItemTooltip("Generate 6 random words (about 77 bits). Easy to remember and type.\nWrite it down: a lost passphrase cannot be recovered.");
+        if (ImGui::Button("Words")) { SetBuf(buf, chaff::GeneratePassphrase(chaff::kDefaultPassphraseWords)); show = true; }
+        ImGui::SetItemTooltip("Generate 7 random words (about 90 bits). Easy to remember and type.\nWrite it down: a lost passphrase cannot be recovered.");
         ImGui::SameLine();
         if (ImGui::Button("Random")) { SetBuf(buf, chaff::GeneratePassword(20)); show = true; }
         ImGui::SetItemTooltip("Generate 20 random letters and digits (about 119 bits).");
@@ -259,7 +259,7 @@ std::string Friendly(std::string m, bool simple)
     if (m.find("too weak") != std::string::npos && simple) {
         const size_t open = m.find('(');
         const std::string bits = open != std::string::npos ? m.substr(open, m.find(')') - open + 1) : "";
-        return "Passphrase too weak " + bits + ": use 6 random words, or press Words.";
+        return "Passphrase too weak " + bits + ": use 7 random words, or press Words.";
     }
     struct { const char* from; const char* to; } map[] = {
         { "Main_A", simple ? "the passphrase" : "password A" }, { "Main_B", "password B" },
@@ -425,7 +425,9 @@ void App::Frame()
     std::string error;
     bool cancelled = false;
     if (m_job.Poll(error, cancelled)) {
-        if (cancelled) ShowMessage("Cancelled", "The operation was cancelled. No output file was kept.");
+        if (cancelled) ShowMessage("Cancelled", m_job.Title() == "Reading the keyfile"
+                                                    ? "Reading the keyfile was cancelled. No keyfile was selected."
+                                                    : "The operation was cancelled. No output file was kept.");
         else if (!error.empty()) ShowMessage("Something went wrong", error);
     }
 
@@ -605,7 +607,7 @@ void App::DrawPassphrase(SetupState& s, bool forLock)
         ImGui::SetCursorPosX(LabelWidth());
         ImGui::BeginGroup();
         if (!s.a.s[0])
-            ImGui::TextDisabled("Use at least 6 random words, or press Words to generate them.");
+            ImGui::TextDisabled("Use 7 random words (at least 6), or press Words to generate them.");
         else if (!mc.ok)
             ColoredText(kRed, Friendly(mc.message, !m_advanced));
         else
@@ -635,14 +637,17 @@ void App::DrawPassphrase(SetupState& s, bool forLock)
 
 void App::DrawKeyfile(SetupState& s, bool forLock)
 {
-    // A keyfile smaller than the ones Create makes may hold far less than the 128 bits it is credited with.
+    // Keyfiles of kMinKeyfileSize (16) bytes or more lock; below the size Create makes, a warning stays.
     constexpr int64_t kSmallKeyfile = (int64_t)chaff::kKeyfileSize;
+    // Keyfiles up to this size are read at once; larger ones on the worker thread, with progress.
+    constexpr int64_t kReadAtOnce = 64ll * 1024 * 1024;
 
-    auto use = [&](const std::string& path, const std::vector<uint8_t>& content) {
-        if (!s.keyfileDigest.empty()) platform::SecureWipe(s.keyfileDigest.data(), s.keyfileDigest.size());
-        s.keyfileDigest = chaff::KeyfileDigest(content);
-        s.keyfilePath = path;
-        s.keyfileSize = (int64_t)content.size();
+    SetupState* const st = &s;   // a member of the page: still there when a background read ends
+    auto use = [st](const std::string& path, std::vector<uint8_t> digest, int64_t size) {
+        if (!st->keyfileDigest.empty()) platform::SecureWipe(st->keyfileDigest.data(), st->keyfileDigest.size());
+        st->keyfileDigest = std::move(digest);
+        st->keyfilePath = path;
+        st->keyfileSize = size;
     };
 
     ImGui::AlignTextToFramePadding();
@@ -668,7 +673,7 @@ void App::DrawKeyfile(SetupState& s, bool forLock)
                     platform::WriteFileBytes(picked, content);
                     if (platform::ReadFileBytes(picked, chaff::kKeyfileSize) != content)
                         throw std::runtime_error("The keyfile could not be written correctly:\n" + picked);
-                    use(picked, content);
+                    use(picked, chaff::KeyfileDigest(content), (int64_t)content.size());
                     platform::SecureWipe(content.data(), content.size());
                     ShowMessage("Keyfile", "Keyfile created and selected:\n" + picked + "\n\nIt holds " +
                                 std::to_string(chaff::kKeyfileSize) + " random bytes. Keep a copy somewhere else, "
@@ -685,13 +690,30 @@ void App::DrawKeyfile(SetupState& s, bool forLock)
     if (ImGui::Button("Browse...##kf")) {
         std::string picked;
         if (platform::OpenFileDialog(m_hwnd, "Select a keyfile (any file that never changes)", picked)) {
-            try {
-                std::vector<uint8_t> content = platform::ReadFileBytes(picked, 64ull * 1024 * 1024);
-                if (content.empty()) throw std::runtime_error("The keyfile is empty.");
-                use(picked, content);
-                platform::SecureWipe(content.data(), content.size());
-            } catch (const std::exception& e) {
-                ShowMessage("Keyfile", e.what());
+            const int64_t size = platform::FileSize(picked);
+            if (size < 0) {
+                ShowMessage("Keyfile", "Cannot open the file:\n" + picked);
+            } else if (size == 0) {
+                ShowMessage("Keyfile", "The keyfile is empty.");
+            } else if (forLock && size < (int64_t)chaff::kMinKeyfileSize) {
+                ShowMessage("Keyfile", "This file is only " + std::to_string(size) + " bytes. A keyfile needs at least " +
+                            std::to_string(chaff::kMinKeyfileSize) + " bytes to lock a file: a smaller one is too easy "
+                            "to guess. Use Create... for a random keyfile.");
+            } else if (size <= kReadAtOnce) {
+                try {
+                    platform::FileSource src(picked);
+                    use(picked, chaff::KeyfileDigest(src), size);
+                } catch (const std::exception& e) {
+                    ShowMessage("Keyfile", e.what());
+                }
+            } else {
+                auto digest = std::make_shared<std::vector<uint8_t>>();
+                m_job.Start("Reading the keyfile",
+                    [picked, digest](Job& job) {
+                        platform::FileSource src(picked);
+                        *digest = chaff::KeyfileDigest(src, &job);
+                    },
+                    [use, picked, digest, size] { use(picked, std::move(*digest), size); });
             }
         }
     }
@@ -706,8 +728,8 @@ void App::DrawKeyfile(SetupState& s, bool forLock)
     ImGui::EndDisabled();
     ImGui::SameLine();
     HelpMarker(forLock
-        ? "Any file (up to 64 MB) that is needed, together with the passwords, to unlock. Keep a copy and never "
-          "modify it: without the exact same file the locked file cannot be opened.\n\n"
+        ? "Any file of at least 16 bytes, of any size, that is needed, together with the passwords, to unlock. Keep "
+          "a copy and never modify it: without the exact same file the locked file cannot be opened.\n\n"
           "Its strength comes from being hard to guess, not from its size: Create makes a file of 64 random "
           "bytes. A file that exists elsewhere (a download, a song, a system file, a photo you shared) is weak "
           "at any size."
@@ -766,7 +788,7 @@ void App::DrawLock()
     FileRow("##file", p.file, m_hwnd, "Select the file to lock");
 
     Section("2. Passphrase", "The only thing needed to unlock (unless Advanced options add more). "
-                             "Six random words are strong and easy to remember.");
+                             "Seven random words are very strong and easy to remember.");
     DrawPassphrase(s, true);
 
     if (m_advanced) {

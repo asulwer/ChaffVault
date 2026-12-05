@@ -24,13 +24,13 @@ To lock several files or a folder, put them in a `.zip` archive first and lock t
 
 Type a passphrase, or press:
 
-* **Words**: six random words, for example `conceal grimy alumni phantom lullaby retiree`.
-  About 77 bits of strength: easy to remember and to type, and far beyond guessing.
+* **Words**: seven random words, for example `conceal grimy alumni phantom lullaby retiree upstage`.
+  About 90 bits of strength: easy to remember and to type, and far beyond guessing.
 * **Random**: 20 random letters and digits (about 119 bits).
 
 Turn on **Show** to see what you type. The message under the field tells you whether the passphrase is
 strong enough. ChaffVault refuses to lock with a passphrase that is easy to guess (it requires an
-estimated 60 bits). See [Passphrases and keyfiles]({% link passphrases.md %}).
+estimated 75 bits, which six random words reach). See [Passphrases and keyfiles]({% link passphrases.md %}).
 
 {: .warning }
 **Write the passphrase down** and keep it somewhere safe. There is no recovery: a lost passphrase means
