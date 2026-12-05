@@ -102,8 +102,9 @@ The locked file reveals nothing, but other things can:
   the name says too much.
 * **Its size** reveals the approximate size of the content (for a given noise level), and its date shows
   when it was made.
-* **Your computer's records.** Windows and Linux remember recently used files and folders, including in
-  file dialogs; file managers keep thumbnails.
+* **Your computer's records.** Windows and Linux remember recently used files and folders, and file
+  managers keep thumbnails. ChaffVault's own file dialogs on Windows leave no such record, but opening an
+  unlocked file in another program, or browsing to it in a file manager, does.
 * **ChaffVault itself.** The program on your computer, or files with a `.locked` name, suggest that you use
   encryption. Decoys and fake containers make it impossible to prove what is inside, not that encryption is
   used.

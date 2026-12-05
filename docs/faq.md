@@ -48,8 +48,11 @@ No. It does not connect to the network.
 
 ## Does it install anything or leave traces?
 
-It writes no registry keys and no settings files. Windows itself may remember recently opened files in
-its file dialogs.
+It writes no registry keys and no settings files. On Windows, its file dialogs also ask Windows not to
+record the files you choose: they do not appear in Recent files, Quick access or the dialogs' history, and
+the folder you last used is forgotten. Other traces are outside its control: see
+[Weak points]({% link security.md %}#weak-points). On Linux, the desktop's file dialog (KDE or GNOME) may
+remember recent folders.
 
 ## How large can a file be?
 

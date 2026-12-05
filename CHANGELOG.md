@@ -23,6 +23,8 @@ day). Every version opens files locked by all older versions; see
 - **Stronger minimum to lock**: the passwords must reach an estimated 75 bits instead of 60. Six random
   words (77 bits) are still accepted; five (65 bits) are not. The strength labels follow: *Strong* starts
   at 75 bits and *Very strong* at 90. Unlocking is unchanged.
+- **No record of the files you choose (Windows).** ChaffVault's Open and Save dialogs no longer add the
+  chosen files to Recent files, Quick access or the dialogs' history, and forget the folder last used.
 
 ### Documentation
 - [Security](https://asulwer.github.io/ChaffVault/security.html) has a new *Weak points* section: the

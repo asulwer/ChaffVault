@@ -61,9 +61,22 @@ struct ComPtr {
     explicit operator bool() const { return p != nullptr; }
 };
 
+// The dialogs' own identity, so that the state Windows keeps for them (last folder, size) is
+// separate from other programs' and can be cleared.
+// {144E3A0B-54AA-42A0-B9CF-EB535C9F196E}
+const GUID kDialogClient = { 0x144e3a0b, 0x54aa, 0x42a0, { 0xb9, 0xcf, 0xeb, 0x53, 0x5c, 0x9f, 0x19, 0x6e } };
+
+// Leaves no record of the files chosen: they are not added to Recent files, Quick access or the
+// file dialogs' history (FOS_DONTADDTORECENT), and the folder last used is forgotten afterwards.
 bool RunDialog(IFileDialog* dlg, HWND owner, std::string& out)
 {
-    if (FAILED(dlg->Show(owner))) return false;
+    DWORD opts = 0;
+    dlg->GetOptions(&opts);
+    dlg->SetOptions(opts | FOS_DONTADDTORECENT);
+    dlg->SetClientGuid(kDialogClient);
+    const HRESULT shown = dlg->Show(owner);
+    dlg->ClearClientData();
+    if (FAILED(shown)) return false;
     ComPtr<IShellItem> item;
     if (FAILED(dlg->GetResult(&item))) return false;
     PWSTR path = nullptr;
