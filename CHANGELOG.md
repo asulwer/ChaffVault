@@ -7,6 +7,12 @@ day). Every version opens files locked by all older versions; see
 ## Unreleased
 
 ### Added
+- **Self test at startup.** Every time it starts, ChaffVault checks every algorithm it uses (the eight
+  ciphers, SHA-512, HMAC, HKDF, BLAKE2b, Argon2id, scrypt, DEFLATE) against published test vectors, on
+  this processor's own fast code paths (AES-NI, SSE2, AVX2), in about 50 ms. A fault that appears only on
+  some processors, like the ChaCha fault fixed in 2026.12.02.1, is caught before a file is locked: if
+  anything fails, locking and unlocking are turned off and the Home screen says which check failed. The
+  About page shows the result.
 - **Warning for synced folders.** The Unlock page warns when the unlocked file would be saved in a folder
   synced by a cloud service (OneDrive, iCloud, Dropbox, Google Drive, Nextcloud and others), because the
   unlocked copy would be uploaded as soon as it is written. On Windows it asks the system which folders

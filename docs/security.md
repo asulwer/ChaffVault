@@ -118,6 +118,11 @@ The locked file reveals nothing, but other things can:
   [GitHub releases](https://github.com/asulwer/ChaffVault/releases) or install it from the
   [signed APT repository]({% link linux.md %}), and check the download (see
   [Getting started]({% link getting-started.md %})).
+* **A library that computes wrong results on your processor.** Crypto++ picks faster code for each
+  processor (AES-NI, SSE2, AVX2), and a fault in one of these paths shows up only on the processors that use
+  it, as with the [ChaCha fault]({% link versions.md %}) fixed in 2026.12.02.1. Every time it starts,
+  ChaffVault runs a self test of every algorithm against published test vectors, on your processor's own
+  code paths, and refuses to lock or unlock if anything fails. The About page shows the result.
 * **Bugs.** ChaffVault has not been audited by an independent security firm, and neither has every library
   it uses. Its tests, fuzzing and public source reduce the risk, not remove it.
 
@@ -174,6 +179,12 @@ runs on your account (see above).
 ChaffVault uses well-known, reviewed implementations: [Crypto++](https://www.cryptopp.com/) (8.9.0 with later upstream fixes) for the
 ciphers, HMAC, HKDF and scrypt, and the [Argon2 reference implementation](https://github.com/P-H-C/phc-winner-argon2).
 The source code is public: [github.com/asulwer/ChaffVault](https://github.com/asulwer/ChaffVault).
+
+The libraries are used as published, at pinned commits, not as modified copies: upstream fixes can be
+taken as they appear. At every start ChaffVault checks them on your computer with known-answer tests:
+each of the eight ciphers (one block, and CTR over 4 KiB in one call and in uneven pieces), XChaCha20
+and XSalsa20 (including the counter carry of the ChaCha fault), SHA-512, HMAC-SHA512, HKDF-SHA512,
+keyed BLAKE2b, Argon2id (RFC 9106), scrypt (RFC 7914) and DEFLATE. It takes about 50 ms.
 
 ChaffVault has not been audited by an independent security firm. The full construction is described in
 [Design and threat model]({% link design.md %}). To report a vulnerability privately, see the
