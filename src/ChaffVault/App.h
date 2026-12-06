@@ -89,6 +89,7 @@ public:
     // Client height (pixels) the current page needs to show everything without scrolling. The window
     // grows to it: the app never shows scrollbars.
     float NeededHeight() const { return m_neededHeight; }
+    float NeededWidth() const { return m_neededWidth; }     // 0, or the width a long passphrase needs
 
 private:
     // Screens
@@ -124,6 +125,7 @@ private:
 
     Screen m_screen = Screen::Home;
     float m_neededHeight = 0.0f;
+    float m_neededWidth = 0.0f;
     bool m_advanced = false;
     bool m_captureProtected = true;   // window hidden from screen capture (Hardening.h)
     chaff::SelfTestResult m_selfTest; // run at startup; locking and unlocking are refused if it failed

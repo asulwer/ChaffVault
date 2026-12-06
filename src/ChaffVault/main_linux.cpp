@@ -158,7 +158,11 @@ void FitWindowToContent(float neededHeight, int minWidth)
     else if (h < need) target = need;
     lastNeed = need;
     target = std::min(target, maxH);
-    if (target != h) SDL_SetWindowSize(g_window, w, target);
+    // Wider when the page needs it (a long passphrase), within the usable width; never narrower.
+    int targetW = std::max(w, minWidth);
+    if (SDL_GetDisplayUsableBounds(SDL_GetWindowDisplayIndex(g_window), &usable) == 0)
+        targetW = std::min(targetW, std::max(w, usable.w));
+    if (target != h || targetW != w) SDL_SetWindowSize(g_window, targetW, target);
 }
 
 void PumpWhileDialogOpen()
@@ -272,7 +276,7 @@ int main(int argc, char** argv)
             ImGui::NewFrame();
             app.Frame();
             ImGui::Render();
-            FitWindowToContent(app.NeededHeight(), minW);
+            FitWindowToContent(app.NeededHeight(), std::max(minW, (int)std::ceil(app.NeededWidth())));
 
             glViewport(0, 0, (int)(io.DisplaySize.x * io.DisplayFramebufferScale.x),
                        (int)(io.DisplaySize.y * io.DisplayFramebufferScale.y));
