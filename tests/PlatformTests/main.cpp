@@ -114,6 +114,25 @@ int main()
     CHECK(platform::FromPath(platform::ToPath(target)) == target);
     CHECK(platform::FormatBytes(8995189) == "8,995,189");
 
+    std::printf("[synced folders]\n");
+    CHECK(platform::SyncClientForFolderName("OneDrive") == "OneDrive");
+    CHECK(platform::SyncClientForFolderName("OneDrive - Contoso") == "OneDrive");
+    CHECK(platform::SyncClientForFolderName("Dropbox (Personal)") == "Dropbox");
+    CHECK(platform::SyncClientForFolderName("google drive") == "Google Drive");
+    CHECK(platform::SyncClientForFolderName("Nextcloud") == "Nextcloud");
+    CHECK(platform::SyncClientForFolderName("Documents").empty());
+    CHECK(platform::SyncClientForFolderName("OneDriveBackup").empty());
+    CHECK(platform::SyncClientForFolderName("Box").empty());
+    CHECK(platform::SyncedFolderName(target).empty());
+    CHECK(platform::SyncedFolderName("").empty());
+    fs::create_directories(dir / "Dropbox" / "Work");
+    CHECK(platform::SyncedFolderName((dir / "Dropbox" / "Work" / "plan.pdf").string()) == "Dropbox");
+    CHECK(platform::SyncedFolderName((dir / "Dropbox" / "Work").string()) == "Dropbox");
+    CHECK(platform::SyncedFolderName((dir / "Nextcloud" / "not yet" / "a.txt").string()) == "Nextcloud");
+    fs::create_symlink(dir / "Dropbox" / "Work", dir / "Work link");
+    CHECK(platform::SyncedFolderName((dir / "Work link" / "plan.pdf").string()) == "Dropbox");
+    CHECK(platform::SyncedFolderName("/run/user/1000/gvfs/google-drive:host=example.com,user=x/a.txt") == "Google Drive");
+
     std::vector<uint8_t> secret(64, 0xAA);
     platform::SecureWipe(secret.data(), secret.size());
     CHECK(secret == std::vector<uint8_t>(64, 0));

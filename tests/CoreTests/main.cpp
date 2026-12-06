@@ -735,7 +735,7 @@ static void TestSelfTest()
 
     struct Profile { const char* name; size_t keep; };   // keep the first `keep` flags of `flags`
     for (const Profile& p : { Profile{ "without AVX", 6 }, Profile{ "SSE2 only", 1 }, Profile{ "plain C", 0 } }) {
-        for (size_t i = 0; i < std::size(flags); ++i) *flags[i] = saved[i] && i < p.keep;
+        for (size_t i = 0; i < std::size(flags); ++i) *flags[i] = i < p.keep && saved[i];
         const SelfTestResult q = RunSelfTest();
         if (!q.Passed()) std::printf("  failed (%s): %s\n", p.name, q.failed.c_str());
         CHECK(q.Passed());

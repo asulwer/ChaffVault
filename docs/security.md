@@ -91,7 +91,10 @@ These are outside ChaffVault's control, and they are the most common way encrypt
   backups, temporary files, previews, thumbnails and recent-file lists.
 * **Backups and sync.** Cloud folders (OneDrive, Google Drive, Dropbox), File History, Time Machine and
   other backups copy the unlocked file, and the original, as soon as they appear. Unlock into a folder
-  that is not synced or backed up.
+  that is not synced or backed up. The Unlock page warns when the chosen folder is synced by a cloud
+  service it recognises (OneDrive, iCloud, Dropbox, Google Drive and other clients that register with
+  Windows, plus the default folders of common clients on Windows and Linux). It cannot recognise every
+  sync or backup program, so no warning does not prove the folder stays on this computer.
 * **Security software** with cloud scanning may upload files it considers suspicious.
 
 ### Traces outside the locked file

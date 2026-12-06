@@ -4,6 +4,8 @@
 #include <shobjidl.h>
 #include <shlobj.h>
 #include <shellapi.h>
+#include <winternl.h>   // NTSTATUS, used by cfapi.h
+#include <cfapi.h>
 
 #include <filesystem>
 #include <fstream>
@@ -206,6 +208,48 @@ uint64_t FreeDiskSpace(const std::string& pathUtf8)
     ULARGE_INTEGER freeBytes;
     if (::GetDiskFreeSpaceExW(p.c_str(), &freeBytes, nullptr, nullptr)) return freeBytes.QuadPart;
     return UINT64_MAX;
+}
+
+std::string SyncedFolderName(const std::string& pathUtf8)
+{
+    if (pathUtf8.empty()) return {};
+    std::error_code ec;
+    fs::path p(Utf8ToWide(pathUtf8));
+    if (!fs::is_directory(p, ec)) p = p.parent_path();
+    const fs::path folder = p;
+    while (p.has_relative_path() && !fs::exists(p, ec)) p = p.parent_path();   // nearest existing folder
+    if (p.empty()) return {};
+
+    // Cloud Files API. cldapi.dll is loaded on first use, from System32 only, so the app still starts
+    // where it is missing.
+    using GetSyncRootInfo = decltype(&::CfGetSyncRootInfoByPath);
+    static const GetSyncRootInfo getInfo = []() -> GetSyncRootInfo {
+        HMODULE m = ::LoadLibraryExW(L"cldapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        return m ? reinterpret_cast<GetSyncRootInfo>(::GetProcAddress(m, "CfGetSyncRootInfoByPath")) : nullptr;
+    }();
+    if (getInfo) {
+        CF_SYNC_ROOT_PROVIDER_INFO info{};
+        DWORD length = 0;
+        if (SUCCEEDED(getInfo(p.c_str(), CF_SYNC_ROOT_INFO_PROVIDER, &info, sizeof(info), &length))) {
+            info.ProviderName[CF_MAX_PROVIDER_NAME_LENGTH] = L'\0';
+            const std::string name = WideToUtf8(info.ProviderName);
+            return name.empty() ? "a cloud service" : name;
+        }
+    }
+
+    // Google Drive for desktop shows the cloud as a virtual drive labelled "Google Drive".
+    wchar_t root[MAX_PATH + 1], label[MAX_PATH + 1];
+    if (::GetVolumePathNameW(p.c_str(), root, MAX_PATH + 1) &&
+        ::GetVolumeInformationW(root, label, MAX_PATH + 1, nullptr, nullptr, nullptr, nullptr, 0) &&
+        ::_wcsicmp(label, L"Google Drive") == 0)
+        return "Google Drive";
+
+    for (fs::path q = folder;; q = q.parent_path()) {   // including folders not created yet
+        const std::string client = SyncClientForFolderName(WideToUtf8(q.filename().wstring()));
+        if (!client.empty()) return client;
+        if (!q.has_relative_path()) break;
+    }
+    return {};
 }
 
 FileSource::FileSource(const std::string& pathUtf8) : m_path(pathUtf8)

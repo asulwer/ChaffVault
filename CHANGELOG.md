@@ -13,6 +13,15 @@ day). Every version opens files locked by all older versions; see
   some processors, like the ChaCha fault fixed in 2026.12.02.1, is caught before a file is locked: if
   anything fails, locking and unlocking are turned off and the Home screen says which check failed. The
   About page shows the result.
+- **Warning for synced folders.** The Unlock page warns when the unlocked file would be saved in a folder
+  synced by a cloud service (OneDrive, iCloud, Dropbox, Google Drive, Nextcloud and others), because the
+  unlocked copy would be uploaded as soon as it is written. On Windows it asks the system which folders
+  sync clients have registered; on both platforms it also recognises the default folders of common clients.
+
+### Documentation
+- [Getting started](https://asulwer.github.io/ChaffVault/getting-started.html) shows how to check with
+  `gh attestation verify` that a download was built by this project's release workflow, not only that its
+  checksum matches.
 
 ## 2026.12.05
 

@@ -51,6 +51,32 @@ void    RevealInExplorer(const std::string& pathUtf8);
 // Opens an https:// address in the default web browser. Returns false if it is not https:// or could
 // not be handed over. ImGui's TextLinkOpenURL() calls it (Platform_OpenInShellFn, set in main).
 bool    OpenUrl(const std::string& url);
+// The cloud service that syncs the folder holding `pathUtf8` (a file or folder, which need not exist
+// yet), such as "OneDrive" or "Dropbox"; empty if none is found. Windows asks the Cloud Files API
+// (OneDrive, iCloud, Dropbox and other clients register their folders there) and recognises Google
+// Drive's virtual drive; both platforms also recognise the default folder names of common clients.
+// Touches the disk: call it when the path changes, not every frame.
+std::string SyncedFolderName(const std::string& pathUtf8);
+
+// The sync client whose default folder has this name ("OneDrive - Contoso" -> "OneDrive"), or empty.
+// Only distinctive names count, so an ordinary folder is not mistaken for a synced one.
+inline std::string SyncClientForFolderName(const std::string& name)
+{
+    std::string n = name;
+    for (char& c : n) if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
+    auto starts = [&](const char* prefix) { return n.rfind(prefix, 0) == 0; };
+    if (n == "onedrive" || starts("onedrive - ")) return "OneDrive";
+    if (n == "dropbox" || starts("dropbox (")) return "Dropbox";
+    if (n == "google drive" || n == "googledrive" || n == "my drive") return "Google Drive";
+    if (n == "icloud drive" || n == "iclouddrive") return "iCloud Drive";
+    if (n == "nextcloud") return "Nextcloud";
+    if (n == "owncloud") return "ownCloud";
+    if (n == "pcloud drive" || n == "pclouddrive") return "pCloud";
+    if (n == "mega" || n == "megasync") return "MEGA";
+    if (n == "box sync") return "Box";
+    return {};
+}
+
 // Same folder, different name.
 std::string ReplaceFileName(const std::string& pathUtf8, const std::string& newNameUtf8);
 bool    SamePath(const std::string& a, const std::string& b); // same file on disk
