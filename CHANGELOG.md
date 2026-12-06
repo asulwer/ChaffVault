@@ -4,6 +4,12 @@ Versions are named after their build date (`yyyy.MM.dd`, with `.N` for a further
 day). Every version opens files locked by all older versions; see
 [Versions and compatibility](https://asulwer.github.io/ChaffVault/versions.html).
 
+## Unreleased
+
+### Changed
+- The decoy's passwords on the Lock page are called **Passphrase**, **Password B** and **Password C**, as
+  on the Unlock page where they are entered, instead of Decoy A, B and C.
+
 ## 2026.12.06.2
 
 Wider passphrase fields: the passphrase and password fields fill the row and show the whole text, and a

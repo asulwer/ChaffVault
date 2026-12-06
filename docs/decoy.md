@@ -29,8 +29,9 @@ Turn on **Advanced options** on the **Lock a file** page.
 2. Turn on **Use D** and give password D. A decoy needs password D, because D protects the noise layer
    that the secret and the decoy share.
 3. In **Decoy**, tick **Hide a decoy file in the same container** and choose the decoy file.
-4. Enter the decoy passwords **Decoy A** (and optionally **Decoy B**, **Decoy C**). They must be different
-   from the secret's passwords.
+4. Enter the decoy's own **Passphrase** (and optionally **Password B**, **Password C**) in the Decoy
+   section. They have the same names as on the Unlock page, and must be different from the secret's
+   passwords.
 5. Optionally choose a different encryption for the decoy (**Decoy encryption**).
 6. Press **Lock**.
 
@@ -48,7 +49,8 @@ The decoy must fit in the container: it can be at most about the size of the sec
 
 On **Unlock a file**, with **Advanced options** on:
 
-* enter the decoy passwords as passwords A (and B, C if used),
+* enter the decoy's passphrase as **Passphrase**, and its passwords B and C (if used) as **Password B**
+  and **Password C**,
 * enter the **same password D** as for the secret,
 * no keyfile (a keyfile only ever protects the secret).
 

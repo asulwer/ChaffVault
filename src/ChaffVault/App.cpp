@@ -313,7 +313,7 @@ std::string Friendly(std::string m, bool simple)
     }
     struct { const char* from; const char* to; } map[] = {
         { "Main_A", simple ? "the passphrase" : "password A" }, { "Main_B", "password B" },
-        { "Main_C", "password C" }, { "Main_D", "password D" }, { "Decoy_A", "decoy password A" },
+        { "Main_C", "password C" }, { "Main_D", "password D" }, { "Decoy_A", "the decoy passphrase" },
         { "Decoy_B", "decoy password B" }, { "Decoy_C", "decoy password C" },
         { "length must be 8..256", "must be 8 to 256 characters" },
     };
@@ -867,7 +867,8 @@ void App::DrawLock()
                 "unlock, give the decoy passwords: the decoy comes out, and nothing shows that more is hidden.");
         ImGui::Checkbox("Hide a decoy file in the same container", &s.decoyOn);
         ImGui::SameLine();
-        HelpMarker("To open the decoy later: the decoy passwords as A / B / C, plus the same password D.");
+        HelpMarker("To open the decoy later, on the Unlock page: the decoy's passphrase and passwords B, C below, "
+                   "the same password D as the secret, and no keyfile.");
         if (s.decoyOn) {
             if (!s.enD)
                 ColoredText(kRed, "A decoy needs password D (shared by the secret and the decoy): turn on \"Use D\" above.");
@@ -885,9 +886,11 @@ void App::DrawLock()
             }
             const PasswordFields decoy = MeasurePasswordFields({ &s.da, &s.db, &s.dc }, s.show, true, "Use B");
             m_neededWidth = std::max(m_neededWidth, decoy.neededWidth);
-            PasswordRow("Decoy A", "##da", decoy.fieldWidth, s.da, true, s.show, true);
-            PasswordRow("Decoy B", "##db", decoy.fieldWidth, s.db, s.denB, s.show, true, &s.denB, "Use B");
-            PasswordRow("Decoy C", "##dc", decoy.fieldWidth, s.dc, s.denC, s.show, true, &s.denC, "Use C");
+            ImGui::SetCursorPosX(LabelWidth());
+            ImGui::TextDisabled("The decoy's own passwords, entered with the same names on the Unlock page:");
+            PasswordRow("Passphrase", "##da", decoy.fieldWidth, s.da, true, s.show, true);
+            PasswordRow("Password B", "##db", decoy.fieldWidth, s.db, s.denB, s.show, true, &s.denB, "Use B");
+            PasswordRow("Password C", "##dc", decoy.fieldWidth, s.dc, s.denC, s.show, true, &s.denC, "Use C");
             const chaff::CheckResult dc = chaff::CheckDecoyPasswords(s.Decoy(true), s.Main(true));
             if (!dc.ok) ColoredText(kRed, Friendly(dc.message, false));
             SuitePicker("##decoysuite", "Decoy layers", s.decoySuite);
