@@ -38,6 +38,18 @@ Get-FileHash .\ChaffVault.exe -Algorithm SHA256
 
 The result must match the value in the release notes (`SHA256SUMS.txt`).
 
+A matching checksum shows the file arrived intact, but the checksum comes from the same page as the
+file. To check that the file was built by this project's release workflow from the tagged source,
+install the [GitHub CLI](https://cli.github.com/), sign in once (`gh auth login`), then:
+
+```powershell
+gh attestation verify .\ChaffVault.exe --repo asulwer/ChaffVault
+```
+
+It must end with `✓ Verification succeeded!` and name the release workflow and the commit it was built
+from. The zip can be checked the same way. Any other result means the file did not come from this
+project: do not run it. On Linux, see [Install on Linux]({% link linux.md %}) for the `.deb`.
+
 ## First start: "Windows protected your PC"
 
 The executable is not code-signed, so Windows SmartScreen may block the first start. Click

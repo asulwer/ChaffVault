@@ -36,6 +36,10 @@ Type the passphrase used when locking.
 ChaffVault suggests the original name: `report.pdf.locked` becomes `report.pdf`. If a file with that name
 already exists, a number is added (`report (2).pdf`). You can type another name or click **Change…**.
 
+If the folder is synced by a cloud service (OneDrive, iCloud, Dropbox, Google Drive and others), an amber
+note says so: the unlocked copy would be uploaded as soon as it is written. Choose a folder that is not
+synced, such as one outside your OneDrive or Dropbox folder.
+
 ## Press Unlock
 
 When it is done, the summary shows the size and what was detected (encryption, noise level, format).
