@@ -4,7 +4,14 @@ Versions are named after their build date (`yyyy.MM.dd`, with `.N` for a further
 day). Every version opens files locked by all older versions; see
 [Versions and compatibility](https://asulwer.github.io/ChaffVault/versions.html).
 
-## Unreleased
+## 2026.12.06
+
+A self test at startup and a warning for synced folders. Every time it starts, ChaffVault checks every
+algorithm it uses against published test vectors on this computer's processor, and turns off locking and
+unlocking if any check fails. The Unlock page warns when the unlocked file would be saved in a folder
+synced to the cloud. The documentation shows how to verify a download with `gh attestation`. File
+compatibility is unchanged: files locked by earlier versions open unchanged, and files locked by this
+version open in 2026.12.02.1 and later.
 
 ### Added
 - **Self test at startup.** Every time it starts, ChaffVault checks every algorithm it uses (the eight
