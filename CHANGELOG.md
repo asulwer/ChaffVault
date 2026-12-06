@@ -4,7 +4,12 @@ Versions are named after their build date (`yyyy.MM.dd`, with `.N` for a further
 day). Every version opens files locked by all older versions; see
 [Versions and compatibility](https://asulwer.github.io/ChaffVault/versions.html).
 
-## Unreleased
+## 2026.12.06.1
+
+Documentation only: the FAQ and the comparison page list Linux as supported, and say there is no macOS
+version. The app is unchanged from 2026.12.06 apart from its version. File compatibility is unchanged:
+files locked by earlier versions open unchanged, and files locked by this version open in 2026.12.02.1
+and later.
 
 ### Documentation
 - The [FAQ](https://asulwer.github.io/ChaffVault/faq.html) and the
