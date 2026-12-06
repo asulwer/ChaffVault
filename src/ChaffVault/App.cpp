@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <initializer_list>
 #include <memory>
 
 using platform::FormatBytes;
@@ -110,8 +111,57 @@ void SetBuf(PasswordBuf& buf, const std::string& v)
     std::memcpy(buf.s, v.data(), std::min(v.size(), sizeof(buf.s) - 1));
 }
 
+// Width of a group of password rows' fields (PasswordRow): they share one width, so they line up. The
+// fields fill the row after the label, leaving room for what follows them ([Words] [Random], [Use],
+// the strength label), and are at least wide enough to show the longest text whole. Call at the start
+// of a row. `neededWidth` gets the window width the rows need (whatever the window's width now), which
+// the window grows to (App::NeededWidth), so a long passphrase is never cut off.
+struct PasswordFields {
+    float fieldWidth = 0.0f;
+    float neededWidth = 0.0f;
+};
+
+PasswordFields MeasurePasswordFields(std::initializer_list<const PasswordBuf*> bufs, bool show, bool generators,
+                                     const char* enableLabel)
+{
+    const ImGuiStyle& st = ImGui::GetStyle();
+    float trailing = 0.0f;
+    if (generators)
+        for (const char* b : { "Words", "Random" })
+            trailing += st.ItemSpacing.x + ImGui::CalcTextSize(b).x + st.FramePadding.x * 2.0f;
+    if (enableLabel)
+        trailing += st.ItemSpacing.x + ImGui::GetFrameHeight() + st.ItemInnerSpacing.x + ImGui::CalcTextSize(enableLabel).x;
+    float strength = 0.0f;
+    for (double bits : { 0.0, 30.0, 60.0, 80.0, 100.0 })
+        strength = std::max(strength, ImGui::CalcTextSize(chaff::StrengthFromBits(bits).label).x);
+    trailing += st.ItemSpacing.x + strength;
+
+    // Text width: password fields show one '*' per character (UTF-8 code point).
+    const float star = ImGui::CalcTextSize("*").x;
+    float text = 0.0f;
+    for (const PasswordBuf* b : bufs) {
+        float w;
+        if (show) w = ImGui::CalcTextSize(b->s).x;
+        else {
+            int chars = 0;
+            for (const char* p = b->s; *p; ++p) chars += ((unsigned char)*p & 0xC0) != 0x80;
+            w = chars * star;
+        }
+        text = std::max(text, w);
+    }
+    const float fs = ImGui::GetFontSize();
+    // Past 60 font sizes (several lines of words) the field scrolls instead.
+    const float minField = std::max(fs * 17.0f, std::min(text + st.FramePadding.x * 2.0f + fs, fs * 60.0f));
+
+    const float avail = ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX() - LabelWidth();
+    PasswordFields f;
+    f.fieldWidth = std::max(minField, avail - trailing);
+    f.neededWidth = ImGui::GetIO().DisplaySize.x - avail + minField + trailing;
+    return f;
+}
+
 // Label | field | [Words] [Random] | [Use] | strength
-void PasswordRow(const char* label, const char* id, PasswordBuf& buf, bool editable, bool& show,
+void PasswordRow(const char* label, const char* id, float fieldWidth, PasswordBuf& buf, bool editable, bool& show,
                  bool generators, bool* enable = nullptr, const char* enableLabel = nullptr, bool enableEditable = true)
 {
     ImGui::PushID(id);
@@ -119,7 +169,7 @@ void PasswordRow(const char* label, const char* id, PasswordBuf& buf, bool edita
     ImGui::TextUnformatted(label);
     ImGui::SameLine(LabelWidth());
     ImGui::BeginDisabled(!editable);
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 17.0f);
+    ImGui::SetNextItemWidth(fieldWidth);
     ImGui::InputTextWithHint("##pw", "type a passphrase", buf.s, sizeof(buf.s), show ? 0 : ImGuiInputTextFlags_Password);
     if (generators) {
         ImGui::SameLine();
@@ -435,6 +485,7 @@ void App::Frame()
     ImGui::SetNextWindowPos(vp->WorkPos);
     ImGui::SetNextWindowSize(vp->WorkSize);
     m_neededHeight = 0.0f;
+    m_neededWidth = 0.0f;
     ImGui::Begin("##root", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
                  ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus);
     switch (m_screen) {
@@ -604,7 +655,11 @@ void App::DrawAbout()
 // ---------------------------------------------------------------------------------------------
 void App::DrawPassphrase(SetupState& s, bool forLock)
 {
-    PasswordRow("Passphrase", "##a", s.a, true, s.show, forLock);
+    const PasswordFields fields = m_advanced
+        ? MeasurePasswordFields({ &s.a, &s.b, &s.c, &s.d }, s.show, forLock, "Use B")
+        : MeasurePasswordFields({ &s.a }, s.show, forLock, nullptr);
+    m_neededWidth = std::max(m_neededWidth, fields.neededWidth);
+    PasswordRow("Passphrase", "##a", fields.fieldWidth, s.a, true, s.show, forLock);
     ImGui::SetCursorPosX(LabelWidth());
     ImGui::Checkbox("Show", &s.show);
     if (m_advanced) {
@@ -638,9 +693,9 @@ void App::DrawPassphrase(SetupState& s, bool forLock)
         return;
     }
 
-    PasswordRow("Password B", "##b", s.b, s.enB, s.show, forLock, &s.enB, "Use B");
-    PasswordRow("Password C", "##c", s.c, s.enC, s.show, forLock, &s.enC, "Use C");
-    PasswordRow("Password D", "##d", s.d, s.enD, s.show, forLock, &s.enD, "Use D");
+    PasswordRow("Password B", "##b", fields.fieldWidth, s.b, s.enB, s.show, forLock, &s.enB, "Use B");
+    PasswordRow("Password C", "##c", fields.fieldWidth, s.c, s.enC, s.show, forLock, &s.enC, "Use C");
+    PasswordRow("Password D", "##d", fields.fieldWidth, s.d, s.enD, s.show, forLock, &s.enD, "Use D");
     if (forLock) {
         const chaff::CheckResult mc = chaff::CheckMainPasswords(s.Main(true));
         ImGui::SetCursorPosX(LabelWidth());
@@ -828,9 +883,11 @@ void App::DrawLock()
                 else
                     ColoredText(kGreen, "Good size: the decoy explains the locked file's size.");
             }
-            PasswordRow("Decoy A", "##da", s.da, true, s.show, true);
-            PasswordRow("Decoy B", "##db", s.db, s.denB, s.show, true, &s.denB, "Use B");
-            PasswordRow("Decoy C", "##dc", s.dc, s.denC, s.show, true, &s.denC, "Use C");
+            const PasswordFields decoy = MeasurePasswordFields({ &s.da, &s.db, &s.dc }, s.show, true, "Use B");
+            m_neededWidth = std::max(m_neededWidth, decoy.neededWidth);
+            PasswordRow("Decoy A", "##da", decoy.fieldWidth, s.da, true, s.show, true);
+            PasswordRow("Decoy B", "##db", decoy.fieldWidth, s.db, s.denB, s.show, true, &s.denB, "Use B");
+            PasswordRow("Decoy C", "##dc", decoy.fieldWidth, s.dc, s.denC, s.show, true, &s.denC, "Use C");
             const chaff::CheckResult dc = chaff::CheckDecoyPasswords(s.Decoy(true), s.Main(true));
             if (!dc.ok) ColoredText(kRed, Friendly(dc.message, false));
             SuitePicker("##decoysuite", "Decoy layers", s.decoySuite);

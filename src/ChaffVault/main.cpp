@@ -161,6 +161,29 @@ void ApplyStyle(float scale)
 // more than the monitor's work area. That height is also the minimum the user can resize the window to,
 // so the content always fits and no scrollbar is ever needed.
 UINT g_minWindowH = 0;
+UINT g_minWindowW = 0;
+
+// Widens the window when the page needs more width than it has (a long passphrase: App::NeededWidth),
+// within the work area, and makes that width the minimum. It never narrows the window by itself.
+void FitWindowWidth(HWND hwnd, float neededClient)
+{
+    if (::IsIconic(hwnd)) return;
+    RECT wr, cr;
+    ::GetWindowRect(hwnd, &wr);
+    ::GetClientRect(hwnd, &cr);
+    const int clientW = cr.right - cr.left;
+    const int frameW = (wr.right - wr.left) - clientW;
+    const int need = (int)std::ceil(neededClient);
+    g_minWindowW = need > 0 ? (UINT)(need + frameW) : 0;
+    if (need <= clientW || ::IsZoomed(hwnd)) return;
+    MONITORINFO mi{ sizeof(mi) };
+    ::GetMonitorInfoW(::MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi);
+    const int width = std::min(need + frameW, (int)(mi.rcWork.right - mi.rcWork.left));
+    if (width <= wr.right - wr.left) return;
+    int left = wr.left;
+    if (left + width > mi.rcWork.right) left = std::max((int)mi.rcWork.left, (int)mi.rcWork.right - width);
+    ::SetWindowPos(hwnd, nullptr, left, wr.top, width, wr.bottom - wr.top, SWP_NOZORDER | SWP_NOACTIVATE);
+}
 
 void FitWindowToContent(HWND hwnd, float neededClient)
 {
@@ -216,6 +239,9 @@ static LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
         if (g_minWindowH && ::GetMonitorInfoW(::MonitorFromWindow(hWnd, MONITOR_DEFAULTTONEAREST), &mi))
             mmi->ptMinTrackSize.y = std::max(mmi->ptMinTrackSize.y,
                                              std::min((LONG)g_minWindowH, mi.rcWork.bottom - mi.rcWork.top));
+        if (g_minWindowW && ::GetMonitorInfoW(::MonitorFromWindow(hWnd, MONITOR_DEFAULTTONEAREST), &mi))
+            mmi->ptMinTrackSize.x = std::max(mmi->ptMinTrackSize.x,
+                                             std::min((LONG)g_minWindowW, mi.rcWork.right - mi.rcWork.left));
         return 0;
     }
     case WM_DROPFILES: {
@@ -329,6 +355,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR cmdLine, int)
             app.Frame();
             ImGui::Render();
             FitWindowToContent(hwnd, app.NeededHeight());
+            FitWindowWidth(hwnd, app.NeededWidth());
 
             const float clear[4] = { 0.94f, 0.94f, 0.93f, 1.0f };
             g_context->OMSetRenderTargets(1, &g_rtv, nullptr);
