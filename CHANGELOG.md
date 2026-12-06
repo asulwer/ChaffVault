@@ -4,7 +4,11 @@ Versions are named after their build date (`yyyy.MM.dd`, with `.N` for a further
 day). Every version opens files locked by all older versions; see
 [Versions and compatibility](https://asulwer.github.io/ChaffVault/versions.html).
 
-## Unreleased
+## 2026.12.06.2
+
+Wider passphrase fields: the passphrase and password fields fill the row and show the whole text, and a
+longer passphrase widens the window. File compatibility is unchanged: files locked by earlier versions
+open unchanged, and files locked by this version open in 2026.12.02.1 and later.
 
 ### Changed
 - **Wider passphrase fields.** The passphrase and password B, C, D fields (and the decoy's) share one
