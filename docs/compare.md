@@ -25,10 +25,10 @@ popular alternatives. Corrections are welcome through
 | **Multiple ciphers** | 1–3 cascade, user choice | Cascades available | AES only | ChaCha20-Poly1305 | AES |
 | **Public keys / sharing** | No (passwords, keyfile) | No (passwords, keyfiles) | No | Yes (X25519, SSH keys) | No |
 | **Independent audit** | **No** | Yes | No | — | Yes |
-| **Platforms** | Windows | Windows, macOS, Linux | Windows (+ console versions elsewhere) | All (command line) | All, including mobile |
+| **Platforms** | Windows, Linux | Windows, macOS, Linux | Windows (+ console versions elsewhere) | All (command line) | All, including mobile |
 | **Size overhead** | ~4× and more (noise), of the compressed size | Container preallocated | Usually smaller (compression) | Tiny | Small |
 | **Secret sharing (k of n)** | Yes (locked file as shares) | No | No | No | No |
-| **Installation** | None (portable exe) | Installer + driver (admin rights to mount) | Installer | Single binary | Installer / app |
+| **Installation** | None on Windows (portable exe); `.deb` or APT on Linux | Installer + driver (admin rights to mount) | Installer | Single binary | Installer / app |
 
 ## When to choose ChaffVault
 

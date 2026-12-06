@@ -62,9 +62,14 @@ There is no limit other than disk space. Files are processed piece by piece with
 
 Put the folder in a `.zip` archive and lock the archive.
 
-## Does it work on macOS or Linux?
+## Does it work on Linux or macOS?
 
-The application is for Windows. It may run under Wine, but this is not tested.
+**Linux: yes.** Debian 12 and later, Ubuntu 22.04 and later, and Kubuntu (64-bit) are supported, with a
+`.deb` on every release and a signed APT repository for updates: see
+[Install on Linux]({% link linux.md %}). Other distributions can [build it from source]({% link building.md %}#build-on-linux)
+with CMake. It is the same engine and file format as on Windows: a file locked on one opens on the other.
+
+**macOS: no.** There is no macOS version.
 
 ## Is it safe?
 
