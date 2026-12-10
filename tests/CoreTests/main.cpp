@@ -1099,7 +1099,7 @@ static std::vector<uint8_t> MakeBmp(int32_t w, int32_t h, int bpp, uint32_t seed
     PutLE(f, 54 + stride * rows, 4); PutLE(f, 0, 4); PutLE(f, 54, 4);
     PutLE(f, 40, 4); PutLE(f, (uint32_t)w, 4); PutLE(f, (uint32_t)h, 4); PutLE(f, 1, 2); PutLE(f, (uint32_t)bpp, 2);
     PutLE(f, 0, 4); PutLE(f, stride * rows, 4); PutLE(f, 2835, 4); PutLE(f, 2835, 4); PutLE(f, 0, 4); PutLE(f, 0, 4);
-    const auto px = RandomBytes(stride * rows, seed);
+    const auto px = RandomBytes((size_t)stride * rows, seed);
     f.insert(f.end(), px.begin(), px.end());
     return f;
 }
