@@ -40,6 +40,9 @@ struct Layout {
 void PutLE64(byte* p, uint64_t v) { for (int i = 0; i < 8; ++i) p[i] = (byte)(v >> (8 * i)); }
 uint64_t GetLE64(const byte* p) { uint64_t v = 0; for (int i = 7; i >= 0; --i) v = (v << 8) | p[i]; return v; }
 
+// Blocks of `d` stream bytes each needed for `stored` bytes of data.
+uint64_t BlocksFor(uint64_t stored, uint64_t d) { return (stored + kHeaderSize + d - 1) / d; }
+
 struct Segmentation {
     uint64_t blocks, perSegment, count;
     Segmentation(uint64_t total, uint64_t s) : blocks(total), perSegment(s), count((total + s - 1) / s) {}
@@ -54,13 +57,13 @@ struct Segmentation {
 // ---------------------------------------------------------------------------------------------
 class Payload : public ByteSource {
 public:
-    Payload(ByteSource& src, bool tryCompress, int noiseIndex, Progress* progress, double from, double to)
+    Payload(ByteSource& src, bool tryCompress, uint64_t d, Progress* progress, double from, double to)
         : m_src(src), m_original(src.Size()), m_stored(src.Size())
     {
         if (!tryCompress || m_original == 0 || !src.Rewind()) return;
         const uint64_t compressed = Measure(progress, from, to);
         if (!src.Rewind()) throw Error("The data could not be read a second time.");
-        if (compressed && BlocksForPlain(compressed, noiseIndex) < BlocksForPlain(m_original, noiseIndex)) {
+        if (compressed && BlocksFor(compressed, d) < BlocksFor(m_original, d)) {
             m_stored = compressed;
             m_deflator = std::make_unique<CryptoPP::Deflator>();
         }
@@ -272,12 +275,19 @@ void Lock(ByteSource& data, ByteSource* decoyData, ByteSink& out,
           const MainPasswords& main, const DecoyPasswords& decoy,
           const LockOptions& opt, Progress* progress)
 {
+    const bool lean = opt.lean;
+    const bool useDecoy = decoy.enabled;
+    // Geometry of a block: `slots` slots of d bytes, one of them (adjSlot) the chi-squared
+    // correction. A lean container has no noise: one slot, or two with a decoy, and no correction.
     const NoiseLevel& nl = GetNoiseLevel(opt.noiseIndex);
-    const uint64_t d = (uint64_t)nl.data;
+    const int slots = lean ? (useDecoy ? 2 : 1) : nl.slots;
+    const int aspects = lean ? slots : nl.aspects;
+    const int adjSlot = lean ? -1 : nl.slots - 1;
+    const uint64_t d = lean ? kBlockSize / (uint64_t)slots : (uint64_t)nl.data;
     const uint64_t size = data.Size();
 
     if (size == 0) throw Error("Nothing to lock: the secret data is empty.");
-    if (!PlainSizeFits(size, opt.noiseIndex))
+    if (!lean && !PlainSizeFits(size, opt.noiseIndex))
         throw Error("Secret data is too large for the selected noise level.");
 
     const CheckResult mainCheck = CheckMainPasswords(main);
@@ -285,7 +295,6 @@ void Lock(ByteSource& data, ByteSource* decoyData, ByteSink& out,
     std::string why;
     if (!IsValidSuite(opt.mainSuite, &why)) throw Error("Main encryption: " + why);
 
-    const bool useDecoy = decoy.enabled;
     if (useDecoy) {
         const CheckResult decoyCheck = CheckDecoyPasswords(decoy, main);
         if (!decoyCheck.ok) throw Error(decoyCheck.message);
@@ -293,11 +302,10 @@ void Lock(ByteSource& data, ByteSource* decoyData, ByteSink& out,
         if (!decoyData || decoyData->Size() == 0) throw Error("Decoy is enabled but the decoy data is empty.");
         // Any decoy that fits works (the rest is random padding). A decoy close to the secret's
         // size is more plausible: the UI shows that range as a hint.
-        if (BlocksForPlain(decoyData->Size(), opt.noiseIndex) > BlocksForPlain(size, opt.noiseIndex)) {
-            const Range r = DecoySizeRange(size, opt.noiseIndex);
+        if (BlocksFor(decoyData->Size(), d) > BlocksFor(size, d)) {
             char buf[160];
             std::snprintf(buf, sizeof(buf), "The decoy is too large: it must be at most %llu bytes.",
-                          (unsigned long long)r.sup);
+                          (unsigned long long)(BlocksFor(size, d) * d - kHeaderSize));
             throw Error(buf);
         }
     }
@@ -312,15 +320,15 @@ void Lock(ByteSource& data, ByteSource* decoyData, ByteSink& out,
     // What is stored: the data, or its DEFLATE stream when that makes the container smaller. The
     // container fits the larger of the two stored sets.
     const bool compress = opt.compress && spec.layout >= 2;
-    Payload mainPayload(data, compress, opt.noiseIndex, progress, 0.0, useDecoy ? 0.025 : 0.05);
+    Payload mainPayload(data, compress, d, progress, 0.0, useDecoy ? 0.025 : 0.05);
     std::unique_ptr<Payload> decoyPayload;
-    if (useDecoy) decoyPayload = std::make_unique<Payload>(*decoyData, compress, opt.noiseIndex, progress, 0.025, 0.05);
-    uint64_t blocks = BlocksForPlain(mainPayload.Size(), opt.noiseIndex);
-    if (useDecoy) blocks = std::max(blocks, BlocksForPlain(decoyPayload->Size(), opt.noiseIndex));
+    if (useDecoy) decoyPayload = std::make_unique<Payload>(*decoyData, compress, d, progress, 0.025, 0.05);
+    uint64_t blocks = BlocksFor(mainPayload.Size(), d);
+    if (useDecoy) blocks = std::max(blocks, BlocksFor(decoyPayload->Size(), d));
     const uint64_t total = blocks * d;
 
     auto noise = NewNoiseStream();
-    const size_t tail = (size_t)(noise->Next32() % (uint32_t)(kMaxTail + 1));
+    const size_t tail = lean ? 0 : (size_t)(noise->Next32() % (uint32_t)(kMaxTail + 1));
     byte salt[kSaltSize];
     noise->Generate(salt, kSaltSize);
 
@@ -345,11 +353,10 @@ void Lock(ByteSource& data, ByteSource* decoyData, ByteSink& out,
     if (useDecoy)
         decoyWriter = std::make_unique<StreamWriter>(*decoyPayload, decoyMaster, opt.decoySuite, salt, spec, total, *noise);
 
-    const int adjSlot = nl.slots - 1;
-    const int aspectMain = (int)(noise->Next32() % (uint32_t)nl.aspects);
+    const int aspectMain = (int)(noise->Next32() % (uint32_t)aspects);
     int aspectDecoy = -1;
     if (useDecoy)
-        aspectDecoy = (aspectMain + 1 + (int)(noise->Next32() % (uint32_t)(nl.aspects - 1))) % nl.aspects;
+        aspectDecoy = (aspectMain + 1 + (int)(noise->Next32() % (uint32_t)(aspects - 1))) % aspects;
 
     KeyStream white(whiteKeys.key.data(), whiteKeys.iv.data());
     const Segmentation segs(blocks, spec.segmentBlocks);
@@ -376,7 +383,7 @@ void Lock(ByteSource& data, ByteSource* decoyData, ByteSink& out,
         if (i == 0) for (byte v : salt) ++hist[v];
         for (uint64_t k = 0; k < nb; ++k) {
             byte* blk = body.data() + k * kBlockSize;
-            for (int s = 0; s < nl.slots; ++s) {
+            for (int s = 0; s < slots; ++s) {
                 if (s == adjSlot) continue;
                 byte* slot = blk + (size_t)s * d;
                 if (s == aspectMain)       std::memcpy(slot, mainSeg.data() + k * d, (size_t)d);
@@ -390,10 +397,12 @@ void Lock(ByteSource& data, ByteSource* decoyData, ByteSink& out,
             noise->Generate(tailBytes.data(), tail);   // the tail hides the "48 + 960 n" pattern
             for (byte v : tailBytes) ++hist[v];
         }
-        noise->Generate(adj.data(), (size_t)(nb * d));
-        ChiSquareAdjust(hist, adj.data(), (size_t)(nb * d), *noise);
-        for (uint64_t k = 0; k < nb; ++k)
-            std::memcpy(body.data() + k * kBlockSize + (size_t)adjSlot * d, adj.data() + k * d, (size_t)d);
+        if (adjSlot >= 0) {
+            noise->Generate(adj.data(), (size_t)(nb * d));
+            ChiSquareAdjust(hist, adj.data(), (size_t)(nb * d), *noise);
+            for (uint64_t k = 0; k < nb; ++k)
+                std::memcpy(body.data() + k * kBlockSize + (size_t)adjSlot * d, adj.data() + k * d, (size_t)d);
+        }
 
         ApplyWhitening(body.data(), nb, white, true);
         out.Write(body.data(), (size_t)(nb * kBlockSize));
@@ -408,8 +417,13 @@ void Lock(ByteSource& data, ByteSource* decoyData, ByteSink& out,
 // =============================================================================================
 // Unlock
 // =============================================================================================
-UnlockInfo Unlock(ByteSource& locked, ByteSink& out, const MainPasswords& passwords,
-                  int noiseHint, Progress* progress)
+namespace {
+
+// One way blocks may be cut: `aspects` slots of `data` bytes may hold the stream.
+struct Geometry { int level; int data; int aspects; };
+
+UnlockInfo UnlockImpl(ByteSource& locked, ByteSink& out, const MainPasswords& passwords,
+                      int noiseHint, Progress* progress, bool lean)
 {
     const uint64_t size = locked.Size();
 
@@ -427,8 +441,15 @@ UnlockInfo Unlock(ByteSource& locked, ByteSink& out, const MainPasswords& passwo
     if (std::find(levels.begin(), levels.end(), kDefaultNoiseLevel) == levels.end()) levels.push_back(kDefaultNoiseLevel);
     for (int i = 0; i < kNoiseLevelCount; ++i)
         if (std::find(levels.begin(), levels.end(), i) == levels.end()) levels.push_back(i);
+    std::vector<Geometry> geos;
+    if (lean) {
+        geos.push_back({ -1, (int)kBlockSize, 1 });
+        geos.push_back({ -1, (int)kBlockSize / 2, 2 });
+    } else {
+        for (int li : levels) geos.push_back({ li, GetNoiseLevel(li).data, GetNoiseLevel(li).aspects });
+    }
     int totalAspects = 0;
-    for (int li : levels) totalAspects += GetNoiseLevel(li).aspects;
+    for (const Geometry& g : geos) totalAspects += g.aspects;
 
     byte salt[kSaltSize];
     locked.Read(salt, kSaltSize);
@@ -488,10 +509,10 @@ UnlockInfo Unlock(ByteSource& locked, ByteSink& out, const MainPasswords& passwo
         ApplyWhitening(body.data(), nb0, white, false);
 
         std::vector<byte> seg;
-        int aspect = -1, level = -1, tried = 0;
+        int aspect = -1, tried = 0;
+        const Geometry* found = nullptr;
         CipherSuite suite;
-        for (int li : levels) {
-            const NoiseLevel& cand = GetNoiseLevel(li);
+        for (const Geometry& cand : geos) {
             const uint64_t cd = (uint64_t)cand.data;
             const uint64_t ctotal = blocks * cd;
             if (ctotal <= kHeaderSize) { tried += cand.aspects; continue; }
@@ -508,14 +529,14 @@ UnlockInfo Unlock(ByteSource& locked, ByteSink& out, const MainPasswords& passwo
                 if (!CryptoPP::VerifyBufsEqual(tag, seg.data(), (size_t)L.tag)) continue;
                 if (!DecodeDescriptor(seg.data() + L.desc, keys, suite)) continue;
                 aspect = a;
-                level = li;
+                found = &cand;
                 break;
             }
             if (aspect >= 0) break;
         }
         if (aspect < 0) continue;   // try the next (older) format
 
-        const uint64_t d = (uint64_t)GetNoiseLevel(level).data;
+        const uint64_t d = (uint64_t)found->data;
         const uint64_t total = blocks * d;
         const uint64_t ctEnd = total - L.tag;
 
@@ -613,7 +634,7 @@ UnlockInfo Unlock(ByteSource& locked, ByteSink& out, const MainPasswords& passwo
         info.compressed = inflater != nullptr;
         info.suite = suite;
         info.formatId = spec.id;
-        info.noiseIndex = level;
+        info.noiseIndex = found->level;
         return info;
     }
 
@@ -622,6 +643,19 @@ UnlockInfo Unlock(ByteSource& locked, ByteSink& out, const MainPasswords& passwo
                     "to try " + skipped + ": close other programs and try again.");
     throw Error("Unlock failed: wrong passwords or keyfile, or not a locked container. "
                 "The file may also have been locked by a newer version of ChaffVault.");
+}
+
+} // namespace
+
+UnlockInfo Unlock(ByteSource& locked, ByteSink& out, const MainPasswords& passwords,
+                  int noiseHint, Progress* progress)
+{
+    return UnlockImpl(locked, out, passwords, noiseHint, progress, false);
+}
+
+UnlockInfo UnlockLean(ByteSource& locked, ByteSink& out, const MainPasswords& passwords, Progress* progress)
+{
+    return UnlockImpl(locked, out, passwords, -1, progress, true);
 }
 
 // =============================================================================================

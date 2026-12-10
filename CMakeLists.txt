@@ -109,7 +109,7 @@ target_include_directories(imgui PUBLIC ${IMGUI} ${IMGUI}/backends)
 target_link_libraries(imgui PUBLIC SDL2::SDL2 OpenGL::GL ${CMAKE_DL_LIBS})
 
 set(APP "${CMAKE_SOURCE_DIR}/src/ChaffVault")
-add_library(chaffplatform STATIC ${APP}/Platform_linux.cpp ${APP}/Hardening_linux.cpp)
+add_library(chaffplatform STATIC ${APP}/Platform_linux.cpp ${APP}/Hardening_linux.cpp ${APP}/HiddenFolder.cpp)
 target_include_directories(chaffplatform PUBLIC ${APP})
 target_link_libraries(chaffplatform PUBLIC chaffcore)
 

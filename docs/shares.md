@@ -43,6 +43,11 @@ unlocked, by anyone.
 If the shares cannot rebuild the locked file (too few, from different locks, or one is damaged),
 ChaffVault says so and creates nothing.
 
+## Hide the shares in pictures or sounds
+
+Instead of share files, the shares can be hidden inside copies of your photos or recordings, so that
+nothing shows they exist. See [Hidden shares]({% link hidden-shares.md %}).
+
 ## How it works
 
 ChaffVault uses Shamir's secret sharing, applied to every byte of the locked file: for each byte, a random

@@ -1,9 +1,10 @@
 // ChaffVault user interface (Dear ImGui): a Home screen with two guided tasks (Lock a file,
 // Unlock a file). Locking can also write the locked file as shares and create fake containers;
-// unlocking can read from shares. "Advanced options" reveals the expert settings;
+// unlocking can read from shares. Shares can also be hidden in pictures and sounds. "Advanced options" reveals the expert settings;
 // when it is off, safe defaults are used and the hidden settings are ignored.
 #pragma once
 
+#include "HiddenFolder.h"
 #include "Job.h"
 #include "Platform.h"
 #include "ChaffCore.h"
@@ -61,10 +62,18 @@ struct LockPage {
     bool split = false;            // write the locked file as shares
     int shares = 3, needed = 2;
     int fakes = 0;                 // fake containers to create next to it
+    bool hide = false;             // hide the shares in pictures or sounds (with split)
+    std::string coverFolder;       // the pictures and sounds to hide them in
+    std::string hideOut;           // folder receiving the copies that hold the shares
+    std::vector<hidden::CoverEntry> covers;   // usable files of coverFolder, largest first
+    std::string coversListed;      // the coverFolder `covers` was listed for
+    bool Hiding(bool advanced) const { return advanced && split && hide; }
 };
 
 struct UnlockPage {
     bool fromShares = false;
+    bool fromHidden = false;       // shares hidden in pictures or sounds, found in a folder
+    std::string hiddenFolder;
     FilePick file;
     std::vector<FilePick> parts;   // shares of a locked file
     std::string out;
@@ -112,7 +121,9 @@ private:
     std::string LockBlocker() const;
     std::string UnlockBlocker() const;
     void StartLock();
+    void StartHiddenLock(const chaff::LockOptions& opt);
     void StartUnlock();
+    void StartHiddenUnlock();
     void ConfirmOverwrite(const std::string& path, std::function<void()> go);
 
     // Modals

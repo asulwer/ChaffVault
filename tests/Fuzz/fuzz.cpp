@@ -14,11 +14,15 @@
 //   3  secret sharing: the input is split into shares and joined back from a subset chosen by the
 //      input; enough shares must give back exactly the input, too few or a damaged share must fail
 //      cleanly. The input is also joined as if it were shares: that must fail cleanly or not crash.
+//   4  hidden shares: the input as a cover file (PNG, BMP, WAV parsers): Probe and Load must fail
+//      cleanly or give a cover in which looking for a piece works, and which saves and loads back
+//      with the same samples. The input is also opened as a lean container: fail cleanly.
 // Any violation calls abort(), which libFuzzer reports with the input that caused it.
 #include "ChaffCore.h"
 #include "Internal.h"
 
 #include <cstdint>
+#include <memory>
 #include <cstdlib>
 #include <cstdio>
 #include <vector>
@@ -80,6 +84,7 @@ CipherSuite SuiteFrom(uint8_t a, uint8_t b)
     return IsValidSuite(s) ? s : CipherSuite{};
 }
 
+std::unique_ptr<HiddenKey> g_hiddenKey;
 std::vector<uint8_t> g_fixedPlain;
 std::vector<uint8_t> g_fixedContainer;
 
@@ -92,13 +97,14 @@ extern "C" int LLVMFuzzerInitialize(int*, char***)
     LockOptions o;
     o.noiseIndex = 3;
     g_fixedContainer = Lock(g_fixedPlain, Main(), DecoyPasswords(), nullptr, o);
+    g_hiddenKey = std::make_unique<HiddenKey>(Main().EffD());
     return 0;
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
 {
     if (size == 0) return 0;
-    const int mode = data[0] % 4;
+    const int mode = data[0] % 5;
     ++data;
     --size;
 
@@ -143,6 +149,34 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
 
         container[(flipAt * 2654435761u) % container.size()] ^= 0x5A;
         FailOrExact(container, Main(), plain);
+        return 0;
+    }
+
+    if (mode == 4) {
+        const std::vector<uint8_t> file(data, data + size);
+        CoverKind kind;
+        uint64_t samples = 0;
+        const bool probed = Cover::Probe(file.data(), file.size(), file.size(), kind, samples);
+        std::unique_ptr<Cover> cover;
+        try { cover = Cover::Load(file); } catch (const Error&) {}
+        if (cover) {
+            Require(cover->Samples() > 0, "a cover without samples was accepted");
+            if (probed) Require(kind == cover->Kind(), "Probe and Load disagree on the kind");
+            HiddenPiece piece;
+            FindPiece(*cover, *g_hiddenKey, piece);
+            const std::vector<uint8_t> saved = cover->Save();
+            std::unique_ptr<Cover> again;
+            try { again = Cover::Load(saved); } catch (const Error&) {}
+            Require(again && again->Samples() == cover->Samples(), "a saved cover does not load back");
+            for (uint64_t i = 0; i < cover->Samples(); i += 1 + cover->Samples() / 64)
+                Require(again->m->Get(i) == cover->m->Get(i), "saving changed a sample");
+        }
+        try {
+            VectorSource src(file);
+            VectorSink out;
+            UnlockLean(src, out, Main());
+        } catch (const Error&) {
+        }
         return 0;
     }
 

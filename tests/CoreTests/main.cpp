@@ -11,6 +11,8 @@
 #include "Internal.h"
 
 #include "chacha.h"
+#include "filters.h"
+#include "zlib.h"
 #include "cpu.h"
 
 #include <algorithm>
@@ -1005,7 +1007,10 @@ static void TestSharing()
             for (const auto* x : pick) srcs.emplace_back(*x);
             std::vector<ByteSource*> in;
             for (auto& x : srcs) in.push_back(&x);
-            JoinSource join(in);
+            // Shares of different splits may share a random x (1 in 255): then they count as one.
+            std::unique_ptr<JoinSource> joined;
+            try { joined = std::make_unique<JoinSource>(in); } catch (const Error&) { verified = false; return std::vector<uint8_t>(); }
+            JoinSource& join = *joined;
             VectorSink out;
             bool ok = true;
             try { Unlock(join, out, main, 0); } catch (const Error&) { ok = false; }
@@ -1030,6 +1035,303 @@ static void TestSharing()
     const double chi = ChiSquareOf(zs[0]);
     std::printf("  chi2 of a share of zeros: %.1f\n", chi);
     CHECK(chi > 150 && chi < 380);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Hidden shares: lean containers, dispersal, covers.
+// ---------------------------------------------------------------------------------------------
+static uint32_t TestCrc(const uint8_t* p, size_t n)
+{
+    uint32_t c = 0xFFFFFFFFu;
+    for (size_t i = 0; i < n; ++i) {
+        c ^= p[i];
+        for (int k = 0; k < 8; ++k) c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+    }
+    return ~c;
+}
+
+static void PutBE(std::vector<uint8_t>& v, uint32_t x) { for (int i = 3; i >= 0; --i) v.push_back((uint8_t)(x >> (8 * i))); }
+static void PutLE(std::vector<uint8_t>& v, uint32_t x, int n) { for (int i = 0; i < n; ++i) v.push_back((uint8_t)(x >> (8 * i))); }
+
+static void PngChunk(std::vector<uint8_t>& f, const char* type, const std::vector<uint8_t>& data)
+{
+    PutBE(f, (uint32_t)data.size());
+    const size_t at = f.size();
+    f.insert(f.end(), type, type + 4);
+    f.insert(f.end(), data.begin(), data.end());
+    PutBE(f, TestCrc(&f[at], 4 + data.size()));
+}
+
+// A noisy test picture (filter 0 rows). `flat` makes it one colour.
+static std::vector<uint8_t> MakePng(uint32_t w, uint32_t h, int colorType, int depth, uint32_t seed, bool flat = false)
+{
+    const int ch = colorType == 0 ? 1 : colorType == 2 ? 3 : colorType == 4 ? 2 : colorType == 6 ? 4 : 1;
+    const size_t rb = (size_t)w * ch * (depth / 8);
+    std::mt19937 rng(seed);
+    std::vector<uint8_t> raw;
+    for (uint32_t y = 0; y < h; ++y) {
+        raw.push_back(0);
+        for (size_t x = 0; x < rb; ++x) raw.push_back(flat ? 200 : (uint8_t)rng());
+    }
+    std::string z;
+    CryptoPP::ZlibCompressor comp(new CryptoPP::StringSink(z));
+    comp.Put(raw.data(), raw.size());
+    comp.MessageEnd();
+    std::vector<uint8_t> f = { 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A };
+    std::vector<uint8_t> ihdr;
+    PutBE(ihdr, w); PutBE(ihdr, h);
+    ihdr.push_back((uint8_t)depth); ihdr.push_back((uint8_t)colorType); ihdr.push_back(0); ihdr.push_back(0); ihdr.push_back(0);
+    PngChunk(f, "IHDR", ihdr);
+    if (colorType == 3) PngChunk(f, "PLTE", std::vector<uint8_t>(768, 1));
+    PngChunk(f, "tEXt", { 'C', 'o', 'm', 'm', 'e', 'n', 't', 0, 'h', 'i' });
+    const size_t half = z.size() / 2;   // two IDAT chunks
+    PngChunk(f, "IDAT", std::vector<uint8_t>(z.begin(), z.begin() + (ptrdiff_t)half));
+    PngChunk(f, "IDAT", std::vector<uint8_t>(z.begin() + (ptrdiff_t)half, z.end()));
+    PngChunk(f, "IEND", {});
+    return f;
+}
+
+static std::vector<uint8_t> MakeBmp(int32_t w, int32_t h, int bpp, uint32_t seed)
+{
+    const uint32_t stride = ((uint32_t)w * bpp + 31) / 32 * 4;
+    const uint32_t rows = (uint32_t)(h < 0 ? -h : h);
+    std::vector<uint8_t> f = { 'B', 'M' };
+    PutLE(f, 54 + stride * rows, 4); PutLE(f, 0, 4); PutLE(f, 54, 4);
+    PutLE(f, 40, 4); PutLE(f, (uint32_t)w, 4); PutLE(f, (uint32_t)h, 4); PutLE(f, 1, 2); PutLE(f, (uint32_t)bpp, 2);
+    PutLE(f, 0, 4); PutLE(f, stride * rows, 4); PutLE(f, 2835, 4); PutLE(f, 2835, 4); PutLE(f, 0, 4); PutLE(f, 0, 4);
+    const auto px = RandomBytes((size_t)stride * rows, seed);
+    f.insert(f.end(), px.begin(), px.end());
+    return f;
+}
+
+static std::vector<uint8_t> MakeWav(uint32_t frames, int chans, int bits, uint32_t seed)
+{
+    const uint32_t dataLen = frames * chans * (bits / 8);
+    std::vector<uint8_t> f = { 'R', 'I', 'F', 'F' };
+    PutLE(f, 4 + 8 + 16 + 8 + 12 + 8 + dataLen, 4);
+    f.insert(f.end(), { 'W', 'A', 'V', 'E', 'f', 'm', 't', ' ' });
+    PutLE(f, 16, 4); PutLE(f, 1, 2); PutLE(f, (uint32_t)chans, 2); PutLE(f, 44100, 4);
+    PutLE(f, 44100u * chans * (bits / 8), 4); PutLE(f, (uint32_t)(chans * bits / 8), 2); PutLE(f, (uint32_t)bits, 2);
+    f.insert(f.end(), { 'L', 'I', 'S', 'T' });   // a chunk before the sound, as many editors write
+    PutLE(f, 4, 4);
+    f.insert(f.end(), { 'I', 'N', 'F', 'O' });
+    f.insert(f.end(), { 'd', 'a', 't', 'a' });
+    PutLE(f, dataLen, 4);
+    const auto s = RandomBytes(dataLen, seed);
+    f.insert(f.end(), s.begin(), s.end());
+    return f;
+}
+
+static bool LoadFails(const std::vector<uint8_t>& f)
+{
+    try { Cover::Load(f); return false; } catch (const Error&) { return true; }
+}
+
+static void TestHidden()
+{
+    std::printf("[hidden shares]\n");
+    const MainPasswords main = GoodMain();
+    const DecoyPasswords decoy = GoodDecoy();
+
+    // Lean containers: no noise, no tail; with or without decoy, compressed or not.
+    {
+        const auto secret = RandomBytes(3000, 41);
+        std::vector<uint8_t> text(20000, 'x');
+        LockOptions o;
+        o.lean = true;
+        const auto locked = Lock(secret, main, DecoyPasswords{}, nullptr, o);
+        CHECK(locked.size() == kSaltSize + ((secret.size() + kHeaderSize + kBlockSize - 1) / kBlockSize) * kBlockSize);
+        VectorSource src(locked);
+        VectorSink sink;
+        const UnlockInfo info = UnlockLean(src, sink, main);
+        CHECK(sink.bytes == secret && info.noiseIndex == -1);
+        CHECK(UnlockFails(locked, main, -1));   // not a noise container
+        bool wrong = false;
+        try { VectorSource s2(locked); VectorSink k2; UnlockLean(s2, k2, AsDecoy(decoy, main)); } catch (const Error&) { wrong = true; }
+        CHECK(wrong);
+
+        const auto fake = RandomBytes(1000, 42);
+        const auto both = Lock(text, main, decoy, &fake, o);
+        CHECK(both.size() == kSaltSize + 3 * kBlockSize);   // text compressed; the decoy needs 3 half-blocks
+        VectorSource s3(both), s4(both);
+        VectorSink k3, k4;
+        CHECK(UnlockLean(s3, k3, main).compressed && k3.bytes == text);
+        UnlockLean(s4, k4, AsDecoy(decoy, main));
+        CHECK(k4.bytes == fake);
+    }
+
+    // Dispersal: every subset of K pieces rebuilds, fewer do not.
+    {
+        for (size_t len : { (size_t)1, (size_t)2, (size_t)1000, (size_t)1001, (size_t)4099 }) {
+            const auto data = RandomBytes(len, (uint32_t)len);
+            const auto pieces = Disperse(data, 3, 5);
+            CHECK(pieces.size() == 5 && pieces[0].data.size() == HiddenPieceSize(len, 3));
+            int ok = 0;
+            for (int a = 0; a < 5; ++a)
+                for (int b = a + 1; b < 5; ++b)
+                    for (int c = b + 1; c < 5; ++c)
+                        ok += Gather({ pieces[c], pieces[a], pieces[b] }) == data;
+            CHECK(ok == 10);
+            bool few = false;
+            try { Gather({ pieces[0], pieces[1], pieces[1] }); } catch (const Error&) { few = true; }
+            CHECK(few);
+            auto other = Disperse(data, 3, 5);
+            bool mixed = false;
+            try { Gather({ pieces[0], pieces[1], other[2] }); } catch (const Error&) { mixed = true; }
+            CHECK(mixed);
+        }
+        const auto data = RandomBytes(777, 5);
+        const auto p16 = Disperse(data, 16, 16);
+        CHECK(Gather(p16) == data);
+        const auto p2 = Disperse(data, 2, 16);
+        CHECK(Gather({ p2[15], p2[7] }) == data);
+    }
+
+    // Covers: load, probe, hide, save, reload, find; samples move by at most 1, alpha never.
+    const HiddenKey key(main.EffD()), otherKey("another-password-d");
+    struct Case { const char* name; std::vector<uint8_t> file; };
+    std::vector<Case> cases = {
+        { "PNG RGB 8", MakePng(160, 120, 2, 8, 1) },
+        { "PNG RGBA 8", MakePng(150, 101, 6, 8, 2) },
+        { "PNG grey 16", MakePng(120, 90, 0, 16, 3) },
+        { "PNG grey+alpha 16", MakePng(100, 80, 4, 16, 4) },
+        { "BMP 24 bottom-up", MakeBmp(101, 77, 24, 5) },
+        { "BMP 32 top-down", MakeBmp(90, -70, 32, 6) },
+        { "WAV 16 stereo", MakeWav(30000, 2, 16, 7) },
+        { "WAV 24 mono", MakeWav(40000, 1, 24, 8) },
+        { "WAV 8 mono", MakeWav(60000, 1, 8, 9) },
+    };
+    for (const Case& t : cases) {
+        auto cover = Cover::Load(t.file);
+        CoverKind kind;
+        uint64_t probed = 0;
+        CHECK(Cover::Probe(t.file.data(), std::min<size_t>(t.file.size(), 65536), t.file.size(), kind, probed));
+        CHECK(kind == cover->Kind() && probed == cover->Samples());
+        CHECK(cover->Texture() > 0.9);
+        HiddenPiece none;
+        CHECK(!FindPiece(*cover, key, none));
+
+        HiddenPiece p;
+        p.lockId = 0x1122334455667788ull;
+        p.index = 2; p.threshold = 2; p.shares = 3;
+        p.data = RandomBytes((size_t)HiddenCapacity(cover->Samples()), 77);
+        p.containerSize = p.data.size() * 2;
+        HidePiece(*cover, key, p);
+        const auto saved = cover->Save();
+        auto again = Cover::Load(saved);
+        HiddenPiece found;
+        CHECK(FindPiece(*again, key, found));
+        CHECK(found.data == p.data && found.lockId == p.lockId && found.index == 2 && found.containerSize == p.containerSize);
+        CHECK(!FindPiece(*again, otherKey, none));
+
+        // Compare the samples of the original and the saved file.
+        auto orig = Cover::Load(t.file);
+        uint64_t changed = 0;
+        bool within = true;
+        for (uint64_t i = 0; i < orig->Samples(); ++i) {
+            const int32_t a = orig->m->Get(i), b = again->m->Get(i);
+            if (a != b) ++changed;
+            within &= std::abs(a - b) <= 1;
+        }
+        CHECK(within);
+        // About half the hidden bits needed a change: at most 1 sample in 8 (+ slack).
+        CHECK(changed > orig->Samples() / 20 && changed < orig->Samples() / 7);
+        if (cover->Kind() == CoverKind::Png) {
+            // Alpha and the bytes outside the samples are unchanged: compare whole decoded rows
+            // except the used channels.
+            const auto& o = orig->m->pixels;
+            const auto& n = again->m->pixels;
+            CHECK(o.size() == n.size());
+            const int ch = orig->m->channels, sb = orig->m->sampleBytes;
+            if (ch == 2 || ch == 4) {
+                bool alphaSame = true;
+                for (size_t px = 0; px < o.size() / (size_t)(ch * sb); ++px)
+                    for (int b = 0; b < sb; ++b) alphaSame &= o[(px * ch + ch - 1) * sb + b] == n[(px * ch + ch - 1) * sb + b];
+                CHECK(alphaSame);
+            }
+            CHECK(std::search(saved.begin(), saved.end(), std::begin("tEXtComment"), std::end("tEXtComment") - 1) != saved.end());
+        } else {
+            CHECK(saved.size() == t.file.size());
+            CHECK(std::equal(saved.begin(), saved.begin() + 44, t.file.begin()));   // headers unchanged
+        }
+
+        // A piece one byte too large is refused.
+        HiddenPiece big = p;
+        big.data.push_back(0);
+        bool tooBig = false;
+        try { auto c2 = Cover::Load(t.file); HidePiece(*c2, key, big); } catch (const Error&) { tooBig = true; }
+        CHECK(tooBig);
+
+        // Damage: flip the low bit of many samples: the piece is no longer found.
+        auto damaged = Cover::Load(saved);
+        for (uint64_t i = 0; i < damaged->Samples(); i += 3) damaged->m->Set(i, damaged->m->Get(i) ^ 1);
+        CHECK(!FindPiece(*damaged, key, none));
+        std::printf("  %s ok (%llu samples, %llu bytes per share)\n", t.name, (unsigned long long)cover->Samples(),
+                    (unsigned long long)HiddenCapacity(cover->Samples()));
+    }
+
+    // Unusable files.
+    CHECK(LoadFails({ 0xFF, 0xD8, 0xFF, 0xE0, 0, 0x10, 'J', 'F', 'I', 'F' }));   // JPEG
+    CHECK(LoadFails(MakePng(20, 20, 3, 8, 1)));                                  // palette
+    {
+        auto png = MakePng(20, 20, 2, 8, 1);
+        png[40] ^= 1;   // inside a chunk: bad checksum
+        CHECK(LoadFails(png));
+        auto bmp = MakeBmp(20, 20, 24, 1);
+        bmp.resize(bmp.size() - 1);
+        CHECK(LoadFails(bmp));
+        // Headers claiming huge pictures in a tiny file: refused, nothing read past the end.
+        auto huge = MakeBmp(4, 4, 32, 1);
+        for (int i = 0; i < 4; ++i) { huge[18 + i] = i < 3 ? 0xFF : 0x7F; huge[22 + i] = i < 3 ? 0xFF : 0x7F; }
+        CHECK(LoadFails(huge));
+        auto bigPng = MakePng(4, 4, 2, 8, 1);
+        CoverKind kind;
+        uint64_t samples;
+        bigPng[16] = bigPng[17] = bigPng[20] = bigPng[21] = 0x7F;   // IHDR width and height (CRC now wrong too)
+        CHECK(LoadFails(bigPng) && !Cover::Probe(bigPng.data(), bigPng.size(), bigPng.size(), kind, samples));
+    }
+    {
+        auto flat = Cover::Load(MakePng(200, 200, 2, 8, 1, true));
+        CHECK(flat->Texture() < kMinCoverTexture);
+        HiddenPiece p;
+        p.index = 1; p.threshold = 2; p.shares = 2; p.data = { 1, 2, 3 }; p.containerSize = 6;
+        bool refused = false;
+        try { HidePiece(*flat, key, p); } catch (const Error&) { refused = true; }
+        CHECK(refused);
+    }
+
+    // The whole flow: lean lock with decoy, 3 of 5 pieces in 5 covers, any 3 unlock both.
+    {
+        const auto secret = RandomBytes(9000, 50);
+        const auto fake = RandomBytes(4000, 51);
+        LockOptions o;
+        o.lean = true;
+        const auto container = Lock(secret, main, decoy, &fake, o);
+        const auto pieces = Disperse(container, 3, 5);
+        std::vector<std::vector<uint8_t>> files;
+        for (int i = 0; i < 5; ++i) {
+            auto c = Cover::Load(i % 2 ? MakeWav(120000, 2, 16, 60 + i) : MakePng(400, 300, 2, 8, 60 + i));
+            HidePiece(*c, key, pieces[(size_t)i]);
+            files.push_back(c->Save());
+        }
+        const std::pair<MainPasswords, std::vector<uint8_t>> expect[2] = { { main, secret }, { AsDecoy(decoy, main), fake } };
+        for (const auto& [who, want] : expect) {
+            const HiddenKey k(who.EffD());   // the decoy has the same D
+            std::vector<HiddenPiece> got;
+            for (int i : { 4, 1, 2 }) {
+                HiddenPiece p;
+                CHECK(FindPiece(*Cover::Load(files[(size_t)i]), k, p));
+                got.push_back(p);
+            }
+            const auto rebuilt = Gather(got);
+            CHECK(rebuilt == container);
+            VectorSource src(rebuilt);
+            VectorSink out;
+            UnlockLean(src, out, who);
+            CHECK(out.bytes == want);
+        }
+        std::printf("  3 of 5 covers, secret and decoy ok\n");
+    }
 }
 
 static void TestRealKdf()
@@ -1128,6 +1430,7 @@ int main(int argc, char** argv)
         TestDualMac();
         TestCompression();
         TestSharing();
+        TestHidden();
         TestStatistics();
         TestRealKdf();
         TestLockedMemory();

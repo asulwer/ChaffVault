@@ -105,6 +105,18 @@ bool OpenFileDialog(WindowHandle owner, const char* title, std::string& pathUtf8
     return RunDialog(dlg.p, owner, pathUtf8);
 }
 
+bool OpenFolderDialog(WindowHandle owner, const char* title, std::string& pathUtf8)
+{
+    ComPtr<IFileOpenDialog> dlg;
+    if (FAILED(::CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg))))
+        return false;
+    DWORD opts = 0;
+    dlg->GetOptions(&opts);
+    dlg->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+    dlg->SetTitle(Utf8ToWide(title).c_str());
+    return RunDialog(dlg.p, owner, pathUtf8);
+}
+
 bool SaveFileDialog(WindowHandle owner, const char* title, const std::string& suggestedUtf8, std::string& pathUtf8)
 {
     ComPtr<IFileSaveDialog> dlg;

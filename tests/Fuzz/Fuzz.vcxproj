@@ -50,6 +50,7 @@
     <ClCompile Include="..\..\src\ChaffCore\Engine.cpp" />
     <ClCompile Include="..\..\src\ChaffCore\Passwords.cpp" />
     <ClCompile Include="..\..\src\ChaffCore\SecureMemory.cpp" />
+    <ClCompile Include="..\..\src\ChaffCore\Hidden.cpp" />
     <ClCompile Include="..\..\src\ChaffCore\Sharing.cpp" />
     <ClCompile Include="..\..\src\ChaffCore\Sizes.cpp" />
     <ClCompile Include="..\..\src\ChaffCore\Whitening.cpp" />

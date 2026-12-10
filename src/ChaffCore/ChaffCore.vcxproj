@@ -47,6 +47,7 @@
   <ItemGroup>
     <ClCompile Include="Crypto.cpp" />
     <ClCompile Include="Engine.cpp" />
+    <ClCompile Include="Hidden.cpp" />
     <ClCompile Include="Passwords.cpp" />
     <ClCompile Include="SecureMemory.cpp" />
     <ClCompile Include="SelfTest.cpp" />
