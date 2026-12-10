@@ -28,6 +28,7 @@ popular alternatives. Corrections are welcome through
 | **Platforms** | Windows, Linux | Windows, macOS, Linux | Windows (+ console versions elsewhere) | All (command line) | All, including mobile |
 | **Size overhead** | ~4× and more (noise), of the compressed size | Container preallocated | Usually smaller (compression) | Tiny | Small |
 | **Secret sharing (k of n)** | Yes (locked file as shares) | No | No | No | No |
+| **Steganography** | Yes (shares hidden in PNG, BMP, WAV) | No | No | No | No |
 | **Installation** | None on Windows (portable exe); `.deb` or APT on Linux | Installer + driver (admin rights to mount) | Installer | Single binary | Installer / app |
 
 ## When to choose ChaffVault

@@ -305,6 +305,17 @@ SecByteBlock DeriveWhiteMaster(const FormatSpec& f, const byte* salt, const std:
     return Derive64(f, reinterpret_cast<const byte*>(d.data()), d.size(), salt, "whiten");
 }
 
+SecByteBlock DeriveHiddenMaster(const std::string& d)
+{
+    // Never change: hidden shares written before would no longer be found.
+    static const char kLabel[] = "ChaffVault hidden shares v1";
+    byte digest[64];
+    SHA512().CalculateDigest(digest, reinterpret_cast<const byte*>(kLabel), sizeof(kLabel) - 1);
+    for (const FormatSpec& f : Formats())
+        if (f.id == 4) return Derive64(f, reinterpret_cast<const byte*>(d.data()), d.size(), digest, "hidden");
+    throw Error("Format 4 is missing.");
+}
+
 StreamKeys ExpandStreamKeys(const SecByteBlock& m, const byte* salt, const FormatSpec& id)
 {
     StreamKeys k;

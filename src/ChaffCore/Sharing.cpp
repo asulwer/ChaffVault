@@ -65,6 +65,12 @@ void StartCheck(CryptoPP::SHA512& h) { h.Update(reinterpret_cast<const byte*>(kC
 
 } // namespace
 
+namespace detail {
+byte GfMul(byte a, byte b) { return Field().Mul(a, b); }
+byte GfDiv(byte a, byte b) { return Field().Div(a, b); }
+std::array<byte, 256> GfMulTable(byte m) { return TableFor(m); }
+} // namespace detail
+
 uint64_t ShareSize(uint64_t dataSize) { return dataSize + kShareOverhead; }
 
 // =============================================================================================

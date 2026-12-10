@@ -159,6 +159,19 @@ bool OpenFileDialog(WindowHandle, const char* title, std::string& pathUtf8)
     }
 }
 
+bool OpenFolderDialog(WindowHandle, const char* title, std::string& pathUtf8)
+{
+    switch (PickDialogTool()) {
+    case DialogTool::KDialog:
+        return RunDialog({ "kdialog", "--title", title, "--getexistingdirectory", HomeDir() }, pathUtf8);
+    case DialogTool::Zenity:
+        return RunDialog({ "zenity", "--file-selection", "--directory", std::string("--title=") + title }, pathUtf8);
+    default:
+        std::fprintf(stderr, "ChaffVault: no file dialog available (install zenity or kdialog)\n");
+        return false;
+    }
+}
+
 bool SaveFileDialog(WindowHandle, const char* title, const std::string& suggestedUtf8, std::string& pathUtf8)
 {
     const std::string start = suggestedUtf8.empty() ? HomeDir() + "/" : suggestedUtf8;

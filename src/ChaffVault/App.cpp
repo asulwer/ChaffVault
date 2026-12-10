@@ -295,6 +295,31 @@ bool FileRow(const char* id, FilePick& pick, platform::WindowHandle hwnd, const 
     return changed;
 }
 
+// Folder row: read-only path + Browse. Returns true when a folder was picked.
+bool FolderRow(const char* id, std::string& folder, platform::WindowHandle hwnd, const char* title, const char* hint)
+{
+    ImGui::PushID(id);
+    const float buttonW = ImGui::GetFontSize() * 6.0f;
+    std::string shown = folder;
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - buttonW - ImGui::GetStyle().ItemSpacing.x);
+    ImGui::InputTextWithHint("##folder", hint, &shown, ImGuiInputTextFlags_ReadOnly);
+    ImGui::SameLine();
+    bool changed = false;
+    std::string picked;
+    if (ImGui::Button("Browse...", ImVec2(buttonW, 0)) && platform::OpenFolderDialog(hwnd, title, picked)) {
+        folder = picked;
+        changed = true;
+    }
+    ImGui::PopID();
+    return changed;
+}
+
+bool IsFolder(const std::string& path)
+{
+    std::error_code ec;
+    return !path.empty() && fs::is_directory(platform::ToPath(path), ec);
+}
+
 void WipeString(std::string& s)
 {
     if (!s.empty()) platform::SecureWipe(s.data(), s.size());
@@ -503,7 +528,8 @@ void App::OnFileDropped(const std::string& path)
     if (m_job.Active()) return;
     switch (m_screen) {
     case Screen::Unlock:
-        if (m_unlock.fromShares) { FilePick f; f.Set(path); m_unlock.parts.push_back(f); }
+        if (m_unlock.fromHidden) { if (IsFolder(path)) m_unlock.hiddenFolder = path; }
+        else if (m_unlock.fromShares) { FilePick f; f.Set(path); m_unlock.parts.push_back(f); }
         else m_unlock.file.Set(path);
         break;
     case Screen::Lock:   m_lock.file.Set(path); break;
@@ -948,21 +974,83 @@ void App::DrawLock()
             p.needed = std::clamp(p.needed, 2, p.shares);
             ImGui::SameLine();
             ImGui::TextDisabled("any %d of %d unlock it", p.needed, p.shares);
+            ImGui::Checkbox("Hide the shares in pictures or sounds", &p.hide);
+            ImGui::SameLine();
+            HelpMarker("Each share is hidden inside a copy of one of your photos (PNG, BMP) or recordings (WAV): the "
+                       "copies look and sound the same, and nothing shows that they hold anything. Only password D (or "
+                       "the passphrase, without D) finds the shares again. The pictures take the place of the noise, so "
+                       "the noise level is not used.\n\nUse your own photos and recordings that were never shared, then "
+                       "delete the originals: anyone with an original and its copy can see the differences. The copies "
+                       "must be kept exactly as they are: converting, resizing, editing or sending them through apps that "
+                       "re-compress pictures (most messengers and social networks) erases the shares.");
+            if (p.hide) {
+                FolderRow("##covers", p.coverFolder, m_hwnd, "Choose the folder of pictures and sounds",
+                          "Click Browse to choose a folder of photos (PNG, BMP) or recordings (WAV)");
+                if (p.coversListed != p.coverFolder) {   // listed when the folder changes, not every frame
+                    p.coversListed = p.coverFolder;
+                    p.covers = hidden::ListCovers(p.coverFolder, false);
+                }
+                if (!p.coverFolder.empty()) {
+                    const uint64_t decoySize = s.decoyOn && p.decoyFile.size > 0 ? (uint64_t)p.decoyFile.size : 0;
+                    const uint64_t piece = p.file.size > 0
+                        ? chaff::HiddenPieceSize(hidden::LeanContainerSizeMax((uint64_t)p.file.size, decoySize, s.decoyOn), p.needed)
+                        : 0;
+                    const int n = (int)p.covers.size();
+                    const uint64_t nth = n >= p.shares ? p.covers[(size_t)p.shares - 1].Capacity() : 0;
+                    std::string line = std::to_string(n) + " usable file" + (n == 1 ? "" : "s");
+                    if (n < p.shares) {
+                        ColoredText(kAmber, line + ": " + std::to_string(p.shares) + " are needed, one per share. JPEG, MP3 "
+                                    "and other compressed files cannot be used.");
+                    } else if (piece) {
+                        line += "  -  each share: up to " + FormatBytes(piece) + " bytes  -  the " + std::to_string(p.shares) +
+                                " largest files hold at least " + FormatBytes(nth) + " bytes each";
+                        if (nth >= piece) ImGui::TextDisabled("%s", line.c_str());
+                        else ColoredText(kAmber, line + ". This may not fit unless the file compresses well: add larger "
+                                         "files, or choose fewer shares or more needed.");
+                    } else {
+                        ImGui::TextDisabled("%s", line.c_str());
+                    }
+                }
+            }
         }
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Fake containers");
-        ImGui::SameLine(LabelWidth());
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12.0f);
-        ImGui::SliderInt("##fakes", &p.fakes, 0, 10);
-        p.fakes = std::clamp(p.fakes, 0, 10);
-        ImGui::SameLine();
-        HelpMarker("Files of pure random noise with the size of the locked file, saved next to it. They have no content "
-                   "and no password, and cannot be told apart from real locked files: nobody can tell which file holds "
-                   "something.");
+        if (!p.Hiding(true)) {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Fake containers");
+            ImGui::SameLine(LabelWidth());
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12.0f);
+            ImGui::SliderInt("##fakes", &p.fakes, 0, 10);
+            p.fakes = std::clamp(p.fakes, 0, 10);
+            ImGui::SameLine();
+            HelpMarker("Files of pure random noise with the size of the locked file, saved next to it. They have no content "
+                       "and no password, and cannot be told apart from real locked files: nobody can tell which file holds "
+                       "something.");
+        }
     }
 
     const bool split = m_advanced && p.split;
-    const int fakes = m_advanced ? p.fakes : 0;
+    const bool hiding = p.Hiding(m_advanced);
+    const int fakes = m_advanced && !hiding ? p.fakes : 0;
+    if (hiding) {
+        Section("3. Save the pictures and sounds in",
+                "Copies of the chosen files, holding the shares, are written to this folder under the same names. The "
+                "originals are never modified.");
+        FolderRow("##hideout", p.hideOut, m_hwnd, "Choose where to save the pictures and sounds",
+                  "Click Browse to choose an empty folder");
+        if (!p.hideOut.empty() && !p.coverFolder.empty() && platform::SamePath(p.hideOut, p.coverFolder))
+            ColoredText(kRed, "Choose another folder than the one holding the originals.");
+        else
+            ImGui::TextDisabled("Afterwards, delete the originals or keep them where nobody can compare them with the copies.");
+        EndPage();
+        ImGui::Separator();
+        const std::string blocker = LockBlocker();
+        if (BigButton("Lock", blocker.empty())) StartLock();
+        if (!blocker.empty()) {
+            ImGui::SameLine();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(kRed, "%s", blocker.c_str());
+        }
+        return;
+    }
     Section(split ? "3. Save the shares as" : "3. Save the locked file as",
             split ? "The shares get this name followed by .1, .2, ... The original file is never modified."
                   : "A new file is created. The original file is never modified.");
@@ -1033,6 +1121,15 @@ std::string App::LockBlocker() const
             if (!chaff::IsValidSuite(s.decoySuite)) return "Check the decoy encryption layers.";
         }
     }
+    if (p.Hiding(m_advanced)) {
+        if (p.coverFolder.empty()) return "Choose the folder of pictures and sounds.";
+        if ((int)p.covers.size() < p.shares)
+            return "The folder needs at least " + std::to_string(p.shares) + " usable PNG, BMP or WAV files.";
+        if (p.hideOut.empty()) return "Choose where to save the pictures and sounds.";
+        if (!IsFolder(p.hideOut)) return "The folder to save in cannot be opened.";
+        if (platform::SamePath(p.hideOut, p.coverFolder)) return "Save the copies in another folder.";
+        return {};
+    }
     if (p.out.empty()) return "Choose where to save the locked file.";
     if (platform::SamePath(p.out, p.file.path)) return "Save under a different name (the original is never overwritten).";
     if (m_advanced && p.split)
@@ -1061,6 +1158,10 @@ void App::StartLock()
     }
     const bool split = adv && p.split;
     const int n = p.shares, k = p.needed;
+    if (p.Hiding(adv)) {
+        StartHiddenLock(opt);
+        return;
+    }
     const uint64_t hi = chaff::LockedBinarySizeMax((uint64_t)p.file.size, opt.noiseIndex);
 
     // Every file this lock creates; all of them are kept only if everything succeeds.
@@ -1142,6 +1243,51 @@ void App::StartLock()
     else go();
 }
 
+void App::StartHiddenLock(const chaff::LockOptions& opt)
+{
+    const LockPage& p = m_lock;
+    const SetupState& s = p.setup;
+    const std::string in = p.file.path, decoyIn = p.decoyFile.path, covers = p.coverFolder, outFolder = p.hideOut;
+    const chaff::MainPasswords main = s.Main(true);
+    const chaff::DecoyPasswords decoy = s.Decoy(true);
+    const int n = p.shares, k = p.needed;
+
+    auto go = [this, in, decoyIn, covers, outFolder, main, decoy, opt, n, k] {
+        auto result = std::make_shared<hidden::HideResult>();
+        m_job.Start("Locking",
+            [=](Job& job) {
+                platform::FileSource src(in);
+                std::unique_ptr<platform::FileSource> decoySrc;
+                if (decoy.enabled) decoySrc = std::make_unique<platform::FileSource>(decoyIn);
+                *result = hidden::HideInFolder(src, decoySrc.get(), main, decoy, opt, k, n, covers, outFolder, &job);
+            },
+            [this, result, outFolder, covers, opt, decoy, k] {
+                std::string names;
+                for (const std::string& w : result->written) names += "\n" + platform::FileName(w);
+                std::string msg = "Your file is locked and hidden, as " + std::to_string(result->written.size()) +
+                    " shares in these copies, in " + outFolder + ":" + names + "\n\nAny " + std::to_string(k) + " of them, "
+                    "with the passphrase, unlock it: on the Unlock page, choose \"Shares hidden in pictures or sounds\" and "
+                    "a folder holding them (other files may be there too). Remember that " + std::to_string(k) + " are "
+                    "needed.\n\nKeep the copies exactly as they are: converting, resizing, editing or re-compressing them "
+                    "erases the shares. Delete the originals in " + covers + ", or keep them where nobody can compare them "
+                    "with the copies.\n\n";
+                msg += FormatBytes(result->pieceSize) + " bytes per share  -  " + chaff::SuiteName(opt.mainSuite) + "  -  " +
+                       chaff::KdfName(opt.kdf);
+                if (result->compressed) msg += "  -  compressed";
+                if (decoy.enabled) msg += "\nDecoy inside, encrypted with " + chaff::SuiteName(opt.decoySuite) + ".";
+                ShowMessage("Locked and hidden", msg, result->written.empty() ? std::string() : result->written.front());
+            });
+    };
+    // Covers are used largest first: any of them may be copied, so ask about every name already there.
+    std::string existing;
+    for (const hidden::CoverEntry& c : p.covers) {
+        const std::string dest = platform::FromPath(platform::ToPath(outFolder) / platform::ToPath(c.path).filename());
+        if (platform::FileExists(dest)) existing += (existing.empty() ? "" : "\n") + dest;
+    }
+    if (!existing.empty()) ConfirmOverwrite(existing, go);
+    else go();
+}
+
 // ---------------------------------------------------------------------------------------------
 // Unlock
 // ---------------------------------------------------------------------------------------------
@@ -1158,12 +1304,19 @@ void App::DrawUnlock()
     BeginPage("##unlock", footer);
     Section("1. Locked file", "The file created by Lock (any name), or its shares. Encryption, noise level and format "
                               "are detected.");
-    int from = p.fromShares ? 1 : 0;
+    int from = p.fromHidden ? 2 : p.fromShares ? 1 : 0;
     ImGui::RadioButton("A locked file", &from, 0);
     ImGui::SameLine();
     ImGui::RadioButton("Shares of a locked file", &from, 1);
+    ImGui::SameLine();
+    ImGui::RadioButton("Shares hidden in pictures or sounds", &from, 2);
     p.fromShares = from == 1;
-    if (!p.fromShares) {
+    p.fromHidden = from == 2;
+    if (p.fromHidden) {
+        FolderRow("##hidden", p.hiddenFolder, m_hwnd, "Choose the folder holding the pictures or sounds",
+                  "Click Browse to choose the folder holding the pictures or sounds");
+        ImGui::TextDisabled("Subfolders are searched too, and other files may be there: only the shares are used.");
+    } else if (!p.fromShares) {
         FileRow("##file", p.file, m_hwnd, "Select the locked file");
         if (p.file.size >= 0 && !chaff::IsValidLockedSize((uint64_t)p.file.size))
             ColoredText(kRed, "This file is too small to be a locked file.");
@@ -1176,7 +1329,8 @@ void App::DrawUnlock()
     DrawPassphrase(s, false);
 
     Section("3. Save the unlocked file as", "A new file is created. The locked file is never modified.");
-    const std::string source = p.fromShares ? (p.parts.empty() ? std::string() : StripShareNumber(p.parts[0].path)) : p.file.path;
+    const std::string source = p.fromHidden ? p.hiddenFolder
+                             : p.fromShares ? (p.parts.empty() ? std::string() : StripShareNumber(p.parts[0].path)) : p.file.path;
     DrawOutput("##out", p.out, p.outEdited, UnlockSuggestion(source), "Save the unlocked file as");
     const std::string folder = platform::FromPath(platform::ToPath(p.out).parent_path());
     if (folder != p.syncCheckedFolder) {   // checked when the folder changes, not every frame
@@ -1204,7 +1358,10 @@ std::string App::UnlockBlocker() const
 {
     const UnlockPage& p = m_unlock;
     if (!m_selfTest.Passed()) return "The startup self test failed (" + m_selfTest.failed + ").";
-    if (!p.fromShares) {
+    if (p.fromHidden) {
+        if (p.hiddenFolder.empty()) return "Choose the folder holding the pictures or sounds.";
+        if (!IsFolder(p.hiddenFolder)) return "This folder cannot be opened.";
+    } else if (!p.fromShares) {
         if (p.file.path.empty()) return "Choose the locked file.";
         if (p.file.size < 0) return "The file cannot be opened.";
         if (!chaff::IsValidLockedSize((uint64_t)p.file.size)) return "Not a locked file (too small).";
@@ -1222,7 +1379,7 @@ std::string App::UnlockBlocker() const
     const chaff::CheckResult uc = chaff::CheckUnlockPasswords(p.setup.Main(m_advanced));
     if (!uc.ok) return p.setup.a.s[0] ? Friendly(uc.message, !m_advanced) : "Enter the passphrase.";
     if (p.out.empty()) return "Choose where to save the unlocked file.";
-    if (!p.fromShares && platform::SamePath(p.out, p.file.path)) return "Save under a different name.";
+    if (!p.fromShares && !p.fromHidden && platform::SamePath(p.out, p.file.path)) return "Save under a different name.";
     return {};
 }
 
@@ -1230,6 +1387,10 @@ void App::StartUnlock()
 {
     if (!m_selfTest.Passed()) return;   // the button is disabled too
     const UnlockPage& p = m_unlock;
+    if (p.fromHidden) {
+        StartHiddenUnlock();
+        return;
+    }
     const uint64_t lockedSize = p.fromShares ? (uint64_t)p.parts[0].size - chaff::kShareOverhead : (uint64_t)p.file.size;
     const uint64_t needed = chaff::EstimatedUnlockedSize(lockedSize, 0);
     const uint64_t freeSpace = platform::FreeDiskSpace(p.out);
@@ -1279,6 +1440,35 @@ void App::StartUnlock()
                     "\n\nDetected: " + chaff::SuiteName(info->suite) + ", noise " +
                     std::to_string(chaff::GetNoiseLevel(info->noiseIndex).percent) + "%, " +
                     chaff::FormatName(info->formatId) + ".",
+                    out);
+                m_unlock.outEdited = false;
+            });
+    };
+    if (platform::FileExists(out)) ConfirmOverwrite(out, go);
+    else go();
+}
+
+void App::StartHiddenUnlock()
+{
+    const UnlockPage& p = m_unlock;
+    const std::string folder = p.hiddenFolder, out = p.out;
+    const chaff::MainPasswords main = p.setup.Main(m_advanced);
+    auto go = [this, folder, out, main] {
+        auto found = std::make_shared<hidden::FoundInfo>();
+        m_job.Start("Unlocking",
+            [=](Job& job) {
+                platform::FileSink sink(out);   // deleted unless everything succeeds
+                *found = hidden::UnlockFromFolder(folder, sink, main, &job);
+                sink.Commit();
+            },
+            [this, out, found] {
+                const chaff::UnlockInfo& info = found->info;
+                ShowMessage("Unlocked",
+                    "Your file is unlocked:\n" + out + "\n\n" + FormatBytes(info.plainSize) + " bytes" +
+                    (info.compressed ? " (stored compressed: " + FormatBytes(info.storedSize) + " bytes)" : std::string()) +
+                    "\n\nRebuilt from " + std::to_string(found->found) + " hidden shares (any " + std::to_string(found->threshold) +
+                    " of " + std::to_string(found->shares) + "), found among " + std::to_string(found->examined) + " files.\n"
+                    "Detected: " + chaff::SuiteName(info.suite) + ", " + chaff::FormatName(info.formatId) + ".",
                     out);
                 m_unlock.outEdited = false;
             });

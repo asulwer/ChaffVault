@@ -43,6 +43,7 @@ bool EndsWithNoCase(const std::string& s, const std::string& suffix);
 // Native file dialogs. Return false if the user cancelled (or no dialog is available).
 bool OpenFileDialog(WindowHandle owner, const char* title, std::string& pathUtf8);
 bool SaveFileDialog(WindowHandle owner, const char* title, const std::string& suggestedUtf8, std::string& pathUtf8);
+bool OpenFolderDialog(WindowHandle owner, const char* title, std::string& pathUtf8);
 
 int64_t FileSize(const std::string& pathUtf8);               // -1 if missing
 bool    FileExists(const std::string& pathUtf8);

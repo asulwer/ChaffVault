@@ -4,6 +4,23 @@ Versions are named after their build date (`yyyy.MM.dd`, with `.N` for a further
 day). Every version opens files locked by all older versions; see
 [Versions and compatibility](https://asulwer.github.io/ChaffVault/versions.html).
 
+## Unreleased
+
+Hidden shares: the shares of a locked file can be hidden inside copies of your own photos (PNG, BMP) or
+recordings (WAV), so that nothing shows they exist. Files locked by earlier versions open unchanged.
+Hidden shares need this version or later to unlock; other files locked by this version open in
+2026.12.02.1 and later.
+
+### Added
+- **Hide the shares in pictures or sounds** (Lock page, Advanced options, with Write as shares). Each share
+  goes into a copy of a file from a folder you choose, written to another folder with the same name and
+  modification date; the originals are not changed. The shares are split by information dispersal, so
+  each is only the locked data divided by the number needed, and noise is not added: the pictures take
+  its place. Only password D (or the passphrase without D) finds them. See
+  [Hidden shares](https://asulwer.github.io/ChaffVault/hidden-shares.html).
+- **Shares hidden in pictures or sounds** (Unlock page): choose a folder; its subfolders are searched too,
+  other files may be there, and the copies may have been renamed.
+
 ## 2026.12.06.3
 
 Clearer decoy passwords: on the Lock page they are called Passphrase, Password B and Password C, as on the

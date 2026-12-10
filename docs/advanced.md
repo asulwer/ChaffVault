@@ -116,5 +116,8 @@ Compression needs container format 4 or later. Files locked by earlier versions 
 
 * **Write as shares**, with the number of **Shares** (2 to 16) and how many are **Needed**:
   see [Shares]({% link shares.md %}).
+* **Hide the shares in pictures or sounds** (with shares): each share goes into a copy of a photo or a
+  recording from a folder you choose; the noise level is then not used. See
+  [Hidden shares]({% link hidden-shares.md %}).
 * **Fake containers** (0 to 10): noise files sized like the locked file, saved next to it: see
   [Fake containers]({% link fake-containers.md %}).

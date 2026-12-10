@@ -158,6 +158,35 @@ Both are optional and work on the finished container, outside the format:
 * **Fake containers**: `WhiteNoise` with the block count of the real container and an independent random
   tail.
 
+## Hidden shares
+
+Optional, with shares: the shares are hidden in lossless cover files instead of written as files.
+
+* **Lean container.** Layers 1 and 2 and the key derivation are those of the chosen format; layer 3 has no
+  noise and no chi-squared slot: each 960-byte block holds 960 stream bytes, or 480 + 480 with a decoy
+  (two aspects, order random). Whitening is kept. No tail. `[salt 48][blocks × 960]`. Unlock tries the
+  two geometries (1 or 2 aspects) like noise levels.
+* **Dispersal.** Rabin's IDA over GF(2^8): for every group of K container bytes `d_0..d_(K-1)`, piece `x`
+  (1..N) stores `d_0 + d_1 x + ... + d_(K-1) x^(K-1)`. Any K pieces give an invertible Vandermonde system.
+  Pieces are `⌈size / K⌉` bytes. Fewer than K pieces leak linear relations of ciphertext only.
+* **Hidden key.** `master = Argon2id(D)` with format 4's parameters and a fixed salt (SHA-512 of a label):
+  the covers carry nothing in clear, so there is nothing to salt with. The decoy shares D, so both find the
+  same pieces. HKDF-SHA512 expands it per cover (`positions`, salted with the cover's sample count), per
+  nonce (`stream`: AES-256-CTR keystream) and for the check key (`check`).
+* **Positions.** A cover of S samples (colour channels of pixels, alpha excluded; or PCM samples) has
+  capacity `S / 4` bits. Bit i goes to sample `P(i)`, P a 4-round Feistel permutation over the smallest
+  power of 4 ≥ S with cycle walking, rounds keyed SipHash-1-3. Bits: `[nonce 16][header 48][piece]`, the
+  nonce in clear (random), the rest XORed with the keystream. Header: magic, lock id, index, K, N, container
+  size, piece size, then a keyed BLAKE2b-128 of the first 32 header bytes and the piece.
+* **Embedding.** LSB matching: a sample whose LSB differs from the bit moves by +1 or −1 at random (only
+  the possible direction at the range ends). Expected change rate at full capacity: 1 sample in 8.
+  Covers whose share of samples differing from their neighbour by 2 or more is under 35% are refused.
+* **Files.** PNG is decoded (8/16-bit grey, grey+alpha, RGB, RGBA; no palette, no interlacing), changed
+  and re-encoded (adaptive filters, DEFLATE), keeping every other chunk. BMP (24/32-bit BI_RGB) and WAV
+  (PCM 8/16/24-bit) are changed in place. The copies get the original's modification time.
+* **Unlock.** One derivation of D, then every PNG/BMP/WAV of the folder tree is read until K valid pieces
+  of one lock id are found; gather, then Unlock of the lean container (to memory first).
+
 ## Formats
 
 A format fixes the KDF parameters, the segment size and the domain-separation `label`. Formats are never

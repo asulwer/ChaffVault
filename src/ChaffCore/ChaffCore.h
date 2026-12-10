@@ -261,6 +261,10 @@ struct LockOptions {
     // DEFLATE the data (and the decoy) before locking, when that makes the container smaller.
     // Already compressed data (photos, videos, archives) is detected and stored as it is.
     bool compress = true;
+    // Lean container, for hidden shares (the cover files take the place of the noise): no noise,
+    // no tail; every block holds the stream, or half the stream and half the decoy's.
+    // [salt 48][blocks x 960]. The noise level is ignored. Opened with UnlockLean.
+    bool lean = false;
 };
 
 struct UnlockInfo {
@@ -283,6 +287,10 @@ void Lock(ByteSource& data, ByteSource* decoyData, ByteSink& out,
 // written, an Error is thrown: the caller must discard what was written.
 UnlockInfo Unlock(ByteSource& locked, ByteSink& out, const MainPasswords& passwords,
                   int noiseHint = -1, Progress* progress = nullptr);
+
+// Unlock for a lean container (LockOptions::lean). info.noiseIndex is -1.
+UnlockInfo UnlockLean(ByteSource& locked, ByteSink& out, const MainPasswords& passwords,
+                      Progress* progress = nullptr);
 
 // A fake container, compatible (by size) with a plain stream of `plainSize` bytes.
 void WhiteNoise(uint64_t plainSize, int noiseIndex, ByteSink& out, Progress* progress = nullptr);
@@ -340,6 +348,82 @@ extern const char* const kSharesDoNotMatch;
 // data (the caller must then discard what was written).
 void SplitShares(ByteSource& data, int threshold, const std::vector<ByteSink*>& shares, Progress* progress = nullptr);
 void JoinShares(const std::vector<ByteSource*>& shares, ByteSink& out, Progress* progress = nullptr);
+
+// ---------------------------------------------------------------------------------------------
+// Hidden shares (Hidden.cpp): a lean container is dispersed into N pieces, any K of which rebuild
+// it (Rabin's information dispersal over GF(2^8): each piece is 1/K of the container), and each
+// piece is hidden in the least significant bits of a cover file: PNG or BMP pictures, WAV sound.
+//
+// Only password D finds the pieces (the decoy shares it): an Argon2id derivation of D gives the
+// keys. In a cover of S samples, piece bits go to positions given by a keyed pseudo-random
+// permutation of [0, S), at most one bit per kSamplesPerHiddenBit samples. A sample whose least
+// significant bit differs is moved by +1 or -1 at random (LSB matching, much harder to detect than
+// replacing the bit). Nothing is in clear: [nonce 16][header 48][piece], all but the nonce
+// encrypted, the header holding a keyed check of itself and of the piece.
+// ---------------------------------------------------------------------------------------------
+constexpr uint64_t kSamplesPerHiddenBit = 4;
+constexpr uint64_t kHiddenOverhead = 16 + 48;   // bytes hidden besides the piece
+constexpr double   kMinCoverTexture = 0.35;     // flatter covers (drawings, screenshots, silence) are refused
+
+enum class CoverKind { Png, Bmp, Wav };
+const char* CoverKindName(CoverKind k);
+
+// A picture or sound whose samples can carry a piece.
+class Cover {
+public:
+    // PNG: greyscale or colour, 8 or 16 bits, with or without alpha (never changed), not
+    // interlaced, no palette. BMP: 24 or 32 bits, uncompressed. WAV: PCM, 8, 16 or 24 bits.
+    // Throws an Error saying why a file cannot be used.
+    static std::unique_ptr<Cover> Load(std::vector<uint8_t> file);
+    // Kind and number of samples from the start of a file (64 KiB is enough), without decoding:
+    // to list candidate covers quickly. False if the file cannot be a cover.
+    static bool Probe(const uint8_t* head, size_t len, uint64_t fileSize, CoverKind& kind, uint64_t& samples);
+
+    ~Cover();
+    CoverKind Kind() const;
+    uint64_t Samples() const;
+    // Share of samples that differ from their neighbour by 2 or more: changes hide in texture and
+    // noise, not in flat areas. Covers under kMinCoverTexture are not used.
+    double Texture() const;
+    std::vector<uint8_t> Save() const;   // the file, with the changed samples
+
+    struct Impl;
+    std::unique_ptr<Impl> m;
+private:
+    Cover();
+};
+
+// Most piece bytes a cover of `samples` samples can hold (0 if none).
+uint64_t HiddenCapacity(uint64_t samples);
+// Size of each piece of a container of `containerSize` bytes split for `threshold`.
+uint64_t HiddenPieceSize(uint64_t containerSize, int threshold);
+
+struct HiddenPiece {
+    uint64_t lockId = 0;          // random, the same for every piece of one lock
+    int index = 0;                // 1..shares
+    int threshold = 0, shares = 0;
+    uint64_t containerSize = 0;
+    std::vector<uint8_t> data;
+};
+
+// Keys of the hidden layer, from password D (one Argon2id derivation, a second or two).
+class HiddenKey {
+public:
+    explicit HiddenKey(const std::string& d);
+    ~HiddenKey();
+    struct Impl;
+    std::unique_ptr<Impl> m;
+};
+
+// Splits a container into `shares` pieces (2..kMaxShares), any `threshold` of which rebuild it.
+std::vector<HiddenPiece> Disperse(const std::vector<uint8_t>& container, int threshold, int shares);
+// Rebuilds the container from pieces of one lock (at least `threshold` distinct ones). Throws
+// kSharesDoNotMatch if they are too few or do not belong together.
+std::vector<uint8_t> Gather(const std::vector<HiddenPiece>& pieces);
+// Hides a piece in a cover. Throws an Error if it does not fit or the cover is too flat.
+void HidePiece(Cover& cover, const HiddenKey& key, const HiddenPiece& piece, Progress* progress = nullptr);
+// Looks for a piece hidden with `key`. False if there is none (or it is damaged).
+bool FindPiece(const Cover& cover, const HiddenKey& key, HiddenPiece& out);
 
 // Parameters of the KDF used for new containers with `k`.
 std::string KdfDescription(Kdf k);

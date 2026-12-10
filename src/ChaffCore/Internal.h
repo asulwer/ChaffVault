@@ -3,8 +3,11 @@
 
 #include "ChaffCore.h"
 
+#include <array>
+#include <cstdlib>
 #include <atomic>
 #include <memory>
+#include <vector>
 
 #include "cryptlib.h"
 #include "secblock.h"
@@ -218,7 +221,101 @@ void NextBlockPermutation(KeyStream& white, uint16_t perm[kBlockSize]);
 void ChiSquareAdjust(const uint64_t hist[256], byte* adj, size_t adjLen, KeyStream& noise);
 double ChiSquare(const uint64_t hist[256], uint64_t total);
 
+// GF(2^8) with the AES polynomial (Sharing.cpp): Shamir shares and the dispersal of hidden shares.
+byte GfMul(byte a, byte b);
+byte GfDiv(byte a, byte b);                  // b != 0
+std::array<byte, 256> GfMulTable(byte m);    // t[v] = v * m
+
+// Master of the hidden-share layer (Hidden.cpp): Argon2id of password D alone, with a fixed salt
+// (the cover files carry nothing in clear), using the derivation of format 4.
+SecByteBlock DeriveHiddenMaster(const std::string& d);
+
 void CheckCancel(Progress* p);
 void Report(Progress* p, const char* stage, double fraction);
 
 } // namespace chaff::detail
+
+namespace chaff {
+
+using CryptoPP::byte;
+
+// Inside of a cover (Hidden.cpp), here for the tests.
+struct Cover::Impl {
+    CoverKind kind = CoverKind::Png;
+    std::vector<byte> file;    // BMP, WAV: the file, changed in place. PNG: the original file.
+    std::vector<byte> pixels;  // PNG: the decoded image, rows without their filter byte
+    // Sample i -> byte offset: row = i / perRow, then column and channel within the row.
+    uint64_t base = 0, rowStride = 0, perRow = 0, samples = 0;
+    int perPixel = 1, pixelBytes = 1, sampleBytes = 1;
+    int neighbour = 1;         // distance to the previous sample of the same channel
+    enum class Enc { U8, U16BE, S16LE, S24LE } enc = Enc::U8;
+    // PNG: what is kept around the image data.
+    std::vector<byte> pngBefore, pngAfter;
+    uint32_t width = 0, height = 0;
+    int bitDepth = 8, colorType = 2, channels = 3;
+    double texture = 0;
+
+    byte* Buf() { return kind == CoverKind::Png ? pixels.data() : file.data(); }
+    const byte* Buf() const { return kind == CoverKind::Png ? pixels.data() : file.data(); }
+
+    uint64_t Offset(uint64_t i) const
+    {
+        const uint64_t row = i / perRow, rem = i % perRow;
+        return base + row * rowStride + (rem / (uint64_t)perPixel) * (uint64_t)pixelBytes +
+               (rem % (uint64_t)perPixel) * (uint64_t)sampleBytes;
+    }
+    int32_t Get(uint64_t i) const
+    {
+        const byte* p = Buf() + Offset(i);
+        switch (enc) {
+        case Enc::U8: return p[0];
+        case Enc::U16BE: return (int32_t)(p[0] << 8 | p[1]);
+        case Enc::S16LE: return (int32_t)(int16_t)(uint16_t)(p[0] | p[1] << 8);
+        case Enc::S24LE: { int32_t v = p[0] | p[1] << 8 | p[2] << 16; return (v & 0x800000) ? v - 0x1000000 : v; }
+        }
+        return 0;
+    }
+    void Range(int32_t& lo, int32_t& hi) const
+    {
+        switch (enc) {
+        case Enc::U8: lo = 0; hi = 255; break;
+        case Enc::U16BE: lo = 0; hi = 65535; break;
+        case Enc::S16LE: lo = -32768; hi = 32767; break;
+        case Enc::S24LE: lo = -8388608; hi = 8388607; break;
+        }
+    }
+    void Set(uint64_t i, int32_t v)
+    {
+        byte* p = Buf() + Offset(i);
+        switch (enc) {
+        case Enc::U8: p[0] = (byte)v; break;
+        case Enc::U16BE: p[0] = (byte)(v >> 8); p[1] = (byte)v; break;
+        case Enc::S16LE: p[0] = (byte)v; p[1] = (byte)(v >> 8); break;
+        case Enc::S24LE: p[0] = (byte)v; p[1] = (byte)(v >> 8); p[2] = (byte)(v >> 16); break;
+        }
+    }
+    int Bit(uint64_t i) const { return Get(i) & 1; }
+
+    void MeasureTexture()
+    {
+        // On at most ~2 million samples spread over the cover.
+        const uint64_t step = std::max<uint64_t>(1, samples / 2000000);
+        int32_t lo, hi;
+        Range(lo, hi);
+        uint64_t seen = 0, textured = 0;
+        for (uint64_t i = (uint64_t)neighbour; i < samples; i += step) {
+            if (i % perRow < (uint64_t)neighbour) continue;   // first pixel of a row
+            const int32_t a = Get(i), b = Get(i - (uint64_t)neighbour);
+            ++seen;
+            if (std::abs(a - b) >= 2 && a != lo && a != hi) ++textured;
+        }
+        texture = seen ? (double)textured / (double)seen : 0.0;
+    }
+
+    void LoadPng();
+    void LoadBmp();
+    void LoadWav();
+    std::vector<byte> SavePng() const;
+};
+
+} // namespace chaff

@@ -1,6 +1,8 @@
 // Linux platform layer tests (Platform_linux.cpp, Hardening_linux.cpp): crash-safe output files,
 // streaming input, paths. Run under the same process hardening as the app.
 #include "Hardening.h"
+#include "HiddenFolder.h"
+#include "Internal.h"
 #include "Platform.h"
 
 #include <cstdio>
@@ -32,6 +34,20 @@ static size_t EntriesIn(const fs::path& dir)
     size_t n = 0;
     for (const auto& e : fs::directory_iterator(dir)) { (void)e; ++n; }
     return n;
+}
+
+// A 24-bit BMP of random pixels: a cover with plenty of texture.
+static std::vector<uint8_t> NoisyBmp(int w, int h, uint32_t seed)
+{
+    const uint32_t stride = ((uint32_t)w * 24 + 31) / 32 * 4;
+    std::vector<uint8_t> f(54 + (size_t)stride * h);
+    auto le = [&](size_t at, uint32_t v, int n) { for (int i = 0; i < n; ++i) f[at + i] = (uint8_t)(v >> (8 * i)); };
+    f[0] = 'B'; f[1] = 'M';
+    le(2, (uint32_t)f.size(), 4); le(10, 54, 4); le(14, 40, 4); le(18, (uint32_t)w, 4); le(22, (uint32_t)h, 4);
+    le(26, 1, 2); le(28, 24, 2);
+    uint32_t x = seed * 2654435761u + 1;
+    for (size_t i = 54; i < f.size(); ++i) { x ^= x << 13; x ^= x >> 17; x ^= x << 5; f[i] = (uint8_t)x; }
+    return f;
 }
 
 int main()
@@ -136,6 +152,55 @@ int main()
     std::vector<uint8_t> secret(64, 0xAA);
     platform::SecureWipe(secret.data(), secret.size());
     CHECK(secret == std::vector<uint8_t>(64, 0));
+
+    std::printf("[hidden shares in a folder]\n");
+    {
+        const fs::path covers = dir / "covers", out = dir / "hidden", mixed = dir / "mixed" / "deep";
+        fs::create_directories(covers);
+        fs::create_directories(out);
+        fs::create_directories(mixed);
+        for (int i = 0; i < 6; ++i)
+            platform::WriteFileBytes((covers / ("photo " + std::to_string(i) + ".bmp")).string(), NoisyBmp(300 + 10 * i, 400, (uint32_t)i + 1));
+        platform::WriteFileBytes((covers / "notes.txt").string(), Bytes(100, 1));
+        const auto listed = hidden::ListCovers(covers.string(), false);
+        CHECK(listed.size() == 6 && listed[0].samples > listed[5].samples);
+
+        chaff::detail::g_fastKdfForTests = true;
+        chaff::MainPasswords main;
+        main.a = "correct horse battery staple 1"; main.b = "second password two"; main.d = "the password d 4";
+        main.enableB = main.enableD = true;
+        const auto secret = Bytes(20000, 5);
+        chaff::VectorSource src(secret);
+        const hidden::HideResult r = hidden::HideInFolder(src, nullptr, main, chaff::DecoyPasswords(), chaff::LockOptions(),
+                                                          2, 3, covers.string(), out.string(), nullptr);
+        CHECK(r.written.size() == 3 && EntriesIn(out) == 3);
+        CHECK(fs::exists(out / "photo 5.bmp") && fs::exists(out / "photo 4.bmp") && fs::exists(out / "photo 3.bmp"));
+        CHECK(fs::last_write_time(out / "photo 5.bmp") == fs::last_write_time(covers / "photo 5.bmp"));
+
+        // Two of the three copies, renamed, among other files in a subfolder.
+        fs::copy_file(out / "photo 5.bmp", mixed / "a.bmp");
+        fs::copy_file(out / "photo 3.bmp", mixed / "b.bmp");
+        fs::copy_file(covers / "photo 0.bmp", mixed / "c.bmp");
+        chaff::VectorSink plain;
+        const hidden::FoundInfo f = hidden::UnlockFromFolder((dir / "mixed").string(), plain, main, nullptr);
+        CHECK(plain.bytes == secret && f.found == 2 && f.threshold == 2 && f.shares == 3);
+
+        // One copy only: says how many were found.
+        fs::remove(mixed / "b.bmp");
+        chaff::VectorSink none;
+        std::string why;
+        try { hidden::UnlockFromFolder((dir / "mixed").string(), none, main, nullptr); } catch (const chaff::Error& e) { why = e.what(); }
+        CHECK(why.find("Only 1 of the 2") != std::string::npos && none.bytes.empty());
+
+        // Too few covers: refused before anything is written.
+        fs::remove_all(out);
+        fs::create_directories(out);
+        chaff::VectorSource src2(secret);
+        bool refused = false;
+        try { hidden::HideInFolder(src2, nullptr, main, chaff::DecoyPasswords(), chaff::LockOptions(), 2, 7, covers.string(), out.string(), nullptr); }
+        catch (const chaff::Error&) { refused = true; }
+        CHECK(refused && EntriesIn(out) == 0);
+    }
 
     fs::remove_all(dir);
     std::printf("\n%d checks, %d failures\n", g_checks, g_failures);
