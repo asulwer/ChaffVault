@@ -103,3 +103,83 @@ jobs:
             dist/*.deb
             linux-home.png
           retention-days: 14
+
+  # Reproducibility: the same commit built twice, in two folders with different names and depths,
+  # must give the same bytes: the app, the command-line tool, the release zip and the .deb. This is
+  # what lets anyone rebuild a release and compare it with the published files.
+  reproducible-windows:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+          path: a
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+          path: second/build copy
+
+      - uses: microsoft/setup-msbuild@30375c66a4eea26614e0d39710365f22f8b0af57 # v3
+
+      - name: Toolset
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $path = & $vswhere -latest -property installationPath
+          $kits = (Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Microsoft SDKs\Windows\v10.0').InstallationFolder
+          $rc = Get-ChildItem "$kits\bin\10.*\x64\rc.exe" | Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1
+          "Visual Studio $(& $vswhere -latest -property catalog_productDisplayVersion)"
+          "MSVC tools $((Get-Content "$path\VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt").Trim())"
+          "Windows SDK $($rc.VersionInfo.FileVersion)"
+
+      - name: Build both
+        shell: pwsh
+        run: |
+          foreach ($dir in 'a', 'second/build copy') {
+            Push-Location $dir
+            msbuild ChaffVault.slnx /m /nologo /v:minimal /p:Configuration=Release /p:Platform=x64 /p:ChaffVaultVersion=2000.01.01
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            python packaging/make_release.py 2000.01.01 --out dist
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            Pop-Location
+          }
+
+      - name: Compare
+        run: python a/packaging/compare_builds.py a "second/build copy" bin/x64/Release/ChaffVault.exe bin/x64/Release/chaffvault-cli.exe dist/ChaffVault-2000.01.01-win-x64.zip
+
+  reproducible-linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+          path: a
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+          path: second/build copy
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake libsdl2-dev libfido2-dev dpkg-dev
+
+      - name: Build both
+        run: |
+          for dir in a "second/build copy"; do
+            (cd "$dir" &&
+             cmake -B build -DCMAKE_BUILD_TYPE=Release -DCHAFFVAULT_VERSION=2000.01.01 &&
+             cmake --build build -j"$(nproc)" &&
+             packaging/linux/make_deb.sh 2000.01.01 build dist)
+          done
+
+      - name: Compare
+        run: python3 a/packaging/compare_builds.py a "second/build copy" build/chaffvault build/chaffvault-cli dist/chaffvault_2000.01.01_amd64.deb
