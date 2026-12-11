@@ -4,7 +4,8 @@
 #   cmake -B build -DCMAKE_BUILD_TYPE=Release [-DCHAFFVAULT_VERSION=yyyy.MM.dd[.N]]
 #   cmake --build build -j
 #
-# Outputs: build/chaffvault (the app), build/CoreTests, build/PlatformTests.
+# Outputs: build/chaffvault (the app), build/chaffvault-cli (the command-line tool), build/CoreTests,
+# build/PlatformTests.
 cmake_minimum_required(VERSION 3.16)
 project(ChaffVault LANGUAGES C CXX)
 
@@ -128,7 +129,13 @@ target_include_directories(chaffvault PRIVATE "${CMAKE_BINARY_DIR}/generated")
 target_link_libraries(chaffvault PRIVATE chaffplatform imgui Threads::Threads)
 set_target_properties(chaffvault PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
+# The command-line tool.
+add_executable(chaffvault-cli src/ChaffCli/main.cpp)
+target_include_directories(chaffvault-cli PRIVATE "${CMAKE_BINARY_DIR}/generated")
+target_link_libraries(chaffvault-cli PRIVATE chaffplatform Threads::Threads)
+set_target_properties(chaffvault-cli PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
 add_executable(PlatformTests tests/PlatformTests/main.cpp)
 target_link_libraries(PlatformTests PRIVATE chaffplatform)
 
-install(TARGETS chaffvault RUNTIME DESTINATION bin)
+install(TARGETS chaffvault chaffvault-cli RUNTIME DESTINATION bin)

@@ -54,6 +54,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("version", help="yyyy.MM.dd or yyyy.MM.dd.N")
     ap.add_argument("--exe", default=str(ROOT / "bin/x64/Release/ChaffVault.exe"))
+    ap.add_argument("--cli", default=None, help="chaffvault-cli.exe (default: next to --exe)")
     ap.add_argument("--out", default=str(ROOT / "dist"))
     args = ap.parse_args()
 
@@ -67,7 +68,8 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
 
     folder = f"ChaffVault-{args.version}-win-x64"
-    entries = [(f"{folder}/ChaffVault.exe", exe.read_bytes())]
+    cli = Path(args.cli) if args.cli else exe.with_name("chaffvault-cli.exe")
+    entries = [(f"{folder}/ChaffVault.exe", exe.read_bytes()), (f"{folder}/chaffvault-cli.exe", cli.read_bytes())]
     entries += [(f"{folder}/{name}", crlf((ROOT / src).read_bytes())) for name, src in TEXT_FILES]
     entries.sort(key=lambda e: e[0])
 

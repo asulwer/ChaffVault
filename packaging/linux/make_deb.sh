@@ -27,6 +27,8 @@ DOC="$PKG/usr/share/doc/chaffvault"
 
 install -D -m 0755 "$BUILD/chaffvault" "$PKG/usr/bin/chaffvault"
 strip --strip-unneeded --remove-section=.comment --remove-section=.note "$PKG/usr/bin/chaffvault"
+install -D -m 0755 "$BUILD/chaffvault-cli" "$PKG/usr/bin/chaffvault-cli"
+strip --strip-unneeded --remove-section=.comment --remove-section=.note "$PKG/usr/bin/chaffvault-cli"
 install -D -m 0644 "$HERE/chaffvault.desktop" "$PKG/usr/share/applications/chaffvault.desktop"
 install -D -m 0644 "$HERE/chaffvault.svg" "$PKG/usr/share/icons/hicolor/scalable/apps/chaffvault.svg"
 for size in 48 128 256; do   # fixed sizes for docks and menus that do not draw SVG icons
@@ -89,6 +91,8 @@ chmod 0644 "$DOC/copyright"
 mkdir -p "$PKG/usr/share/man/man1"
 gzip -9n < "$HERE/chaffvault.1" > "$PKG/usr/share/man/man1/chaffvault.1.gz"
 chmod 0644 "$PKG/usr/share/man/man1/chaffvault.1.gz"
+gzip -9n < "$HERE/chaffvault-cli.1" > "$PKG/usr/share/man/man1/chaffvault-cli.1.gz"
+chmod 0644 "$PKG/usr/share/man/man1/chaffvault-cli.1.gz"
 
 # Debian changelog (required): one entry for this version.
 DATE=$(date -u -d "@$SOURCE_DATE_EPOCH" -R)
@@ -99,7 +103,7 @@ chmod 0644 "$DOC/changelog.gz"
 # Library dependencies of the binary, as Debian names them.
 mkdir -p "$STAGE/debian"
 printf 'Source: chaffvault\n\nPackage: chaffvault\nArchitecture: amd64\n' > "$STAGE/debian/control"
-DEPENDS=$(cd "$STAGE" && dpkg-shlibdeps -O -e"pkg/usr/bin/chaffvault" | sed -n 's/^shlibs:Depends=//p')
+DEPENDS=$(cd "$STAGE" && dpkg-shlibdeps -O -e"pkg/usr/bin/chaffvault" -e"pkg/usr/bin/chaffvault-cli" | sed -n 's/^shlibs:Depends=//p')
 [ -n "$DEPENDS" ] || { echo "dpkg-shlibdeps found no dependencies" >&2; exit 1; }
 
 SIZE=$(du -sk --apparent-size "$PKG/usr" | cut -f1)

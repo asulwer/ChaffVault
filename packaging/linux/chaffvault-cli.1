@@ -1,0 +1,95 @@
+.TH CHAFFVAULT-CLI 1 "" "ChaffVault" "User Commands"
+.SH NAME
+chaffvault-cli \- lock and unlock files and folders with ChaffVault from a terminal
+.SH SYNOPSIS
+.B chaffvault-cli lock
+.I file-or-folder
+.RB [ \-o
+.IR out ]
+.RI [ options ]
+.br
+.B chaffvault-cli unlock
+.I locked-file
+.RI [ share ...]
+.RB [ \-o
+.IR out ]
+.RI [ options ]
+.br
+.B chaffvault-cli keygen \-\-name
+.I name
+.B \-o
+.I base
+.br
+.B chaffvault-cli
+.RB { selftest | version | help }
+.SH DESCRIPTION
+.B chaffvault-cli
+uses the same engine and file formats as the ChaffVault app: a file locked with
+one opens with the other. A locked file has no header and looks like random
+bytes; the noise level, ciphers and format are detected when unlocking. A folder
+is locked as one file and comes back as a folder.
+.PP
+Passphrases are never given on the command line. By default they are typed at a
+hidden prompt (twice to lock); otherwise they are read from the first line of a
+file or of standard input.
+.SH OPTIONS
+.TP
+.BI \-\-passphrase\-file " f"
+Read the passphrase from the first line of
+.IR f .
+.TP
+.B \-\-passphrase\-stdin
+Read the passphrase from the first line of standard input.
+.TP
+.B \-\-generate
+Lock (or create a key) with a new seven-word passphrase, shown on standard error.
+.TP
+.BI \-\-keyfile " f"
+Use a keyfile too; both are then needed to unlock.
+.TP
+.BI \-o " out"
+Output file (lock: default
+.IR input .locked;
+unlock: the input without
+.BR .locked ,
+or with a number added for a folder whose name is taken).
+.TP
+.BI \-\-to " public-key"
+Lock for this public key file instead of a passphrase (repeat for up to 8).
+.TP
+.BI \-\-key " private-key"
+Unlock with your private key; its passphrase is asked for.
+.TP
+.BI \-\-noise " percent"
+Noise added, as a percentage of the data: 300 (default), 400, 500, 900, 1100,
+1400, 1900, 2900 or 5900.
+.TP
+.BI \-\-kdf " name"
+.BR argon2id " (default), " argon2id\-1g " or " scrypt .
+.TP
+.BI \-\-ciphers " a,b,c"
+One to three ciphers, outer layer first (default aes,serpent,xchacha20;
+.B chaffvault-cli version
+lists them).
+.TP
+.B \-\-no\-compress
+Store the data as it is.
+.TP
+.BI \-\-shares " n " \-\-needed " k"
+Write
+.I n
+shares, any
+.I k
+of which unlock (2 <= k <= n <= 16).
+.TP
+.B \-\-force
+Replace an existing output file.
+.TP
+.BR \-q ", " \-\-quiet
+No progress or summary.
+.SH EXIT STATUS
+0 when done, 1 when it failed (wrong passphrase, damaged file, existing output),
+2 for wrong usage. On failure nothing is left behind.
+.SH SEE ALSO
+.BR chaffvault (1),
+https://asulwer.github.io/ChaffVault/cli.html

@@ -63,6 +63,11 @@ There is no limit other than disk space. Files are processed piece by piece with
 Yes: click **Folder…** on the Lock page, or drop the folder on the window. It is locked as one file and
 comes back as a folder when unlocked. See [Lock a file]({% link lock.md %}).
 
+## Can I use it from scripts?
+
+Yes, with `chaffvault-cli`, which comes with the app on Windows and Linux. See
+[Command line]({% link cli.md %}).
+
 ## Does it work on Linux or macOS?
 
 **Linux: yes.** Debian 12 and later, Ubuntu 22.04 and later, and Kubuntu (64-bit) are supported, with a

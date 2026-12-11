@@ -54,6 +54,7 @@ locked file as **shares**, any few of which unlock it.
 | Hide the shares in my photos or recordings | [Hidden shares]({% link hidden-shares.md %}) |
 | Lock a file for someone without sharing a passphrase | [Public keys]({% link public-keys.md %}) |
 | Require a security key (YubiKey...) to unlock | [Security keys]({% link hardware-key.md %}) |
+| Lock and unlock from a terminal or a script | [Command line]({% link cli.md %}) |
 | Pick ciphers, key derivation, noise | [Advanced options]({% link advanced.md %}) |
 | Understand the protection and its limits | [Security]({% link security.md %}) |
 | Review the cryptography in detail | [Design and threat model]({% link design.md %}) |
