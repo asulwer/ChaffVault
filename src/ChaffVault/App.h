@@ -60,7 +60,10 @@ struct SetupState {
 
 struct FilePick {
     std::string path;
-    int64_t size = -1;
+    int64_t size = -1;             // a folder: the size of its stream (what gets locked)
+    bool folder = false;
+    uint64_t files = 0, dirs = 0, skipped = 0;
+    std::string error;             // why a folder cannot be locked
     void Set(const std::string& p);
     void Refresh();
 };

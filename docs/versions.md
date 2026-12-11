@@ -55,6 +55,10 @@ may also have been locked by a newer version of ChaffVault.* Update ChaffVault t
 same happens with a file whose cipher selection uses a cipher added later (Threefish-512, LEA-256 or
 Kalyna-256/512).
 
+A locked folder is an ordinary locked file to older versions: they unlock it as one file, a tar archive.
+Add `.tar` to its name and open it with an archive tool (7-Zip on Windows, `tar -xf` on Linux and macOS)
+to get the folder back. The `tar` built into Windows skips names that are not plain ASCII.
+
 ## Updating
 
 Download the [latest release](https://github.com/asulwer/ChaffVault/releases/latest) and replace

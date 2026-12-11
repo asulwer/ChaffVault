@@ -152,6 +152,25 @@ decrypt, write. The final tag is checked at the end; on mismatch the output file
 There is nothing to remember besides the credentials: format, noise level and cipher selection are found
 by this search (at most 153 tag checks on one segment per format after the key derivation).
 
+## Folders
+
+A folder is locked as one stream, outside the format: the container does not change, so every option
+works with folders and the engine does not know the difference. The stream is a POSIX tar archive in pax
+format: a global header whose only record is `comment=ChaffVault folder 1`, then for each folder and
+regular file (sorted by name, each folder before its contents) a ustar header, preceded by a pax header
+for a name over 100 bytes or not plain ASCII (`path`, UTF-8) or a size of 8 GiB or more (`size`), the
+contents padded to 512 bytes, and two zero blocks. Dates are 0, modes 0644 and 0755, no owners. Links and
+special files are skipped.
+
+After unlocking, data that starts with that exact global header (1,024 bytes, checksum included) is
+rebuilt as a folder; anything else is written as a file. The reader accepts only what the writer produces
+and refuses the whole stream on anything else: links, devices, a name twice, absolute paths, `.` or `..`
+parts, `\` and the other characters Windows forbids, Windows device names (`CON`, `NUL`, `COM1`…), names
+ending in a dot or space, a damaged header, data after the end. This matters because anyone with your
+public key can lock a folder for you. The folder is built under a temporary name next to the destination
+and renamed when the final tag has been checked; on failure, cancellation or a refused name it is removed.
+An older version unlocks a locked folder as one file: a tar archive that any archive tool opens.
+
 ## Shares and fake containers
 
 Both are optional and work on the finished container, outside the format:

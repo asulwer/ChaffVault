@@ -1811,6 +1811,155 @@ static std::vector<uint8_t> SimulatedKeyAnswer(uint8_t keyId, const std::vector<
     return out;
 }
 
+// A folder kept in memory, as FolderTarget sees it.
+struct MemoryFolder : FolderTarget {
+    std::vector<std::string> dirs;
+    std::vector<std::pair<std::string, std::vector<uint8_t>>> files;
+    VectorSink sink;
+    std::string current;
+    uint64_t expected = 0;
+    void MakeDir(const std::string& path) override { dirs.push_back(path); }
+    ByteSink& BeginFile(const std::string& path, uint64_t size) override
+    {
+        current = path; expected = size; sink.bytes.clear();
+        return sink;
+    }
+    void EndFile() override
+    {
+        if (sink.bytes.size() != expected) throw Error("wrong size");
+        files.emplace_back(current, sink.bytes);
+    }
+};
+
+static std::vector<uint8_t> FolderStream(const std::vector<FolderEntry>& entries,
+                                         const std::vector<std::vector<uint8_t>>& contents)
+{
+    FolderSource src(entries, [&](size_t i) { return std::make_unique<VectorSource>(contents[i]); });
+    std::vector<uint8_t> out((size_t)src.Size());
+    src.Read(out.data(), out.size());
+    return out;
+}
+
+// Extracts `stream` written `step` bytes at a time; empty optional-like flag on error.
+static bool Extract(const std::vector<uint8_t>& stream, MemoryFolder& m, size_t step = 0)
+{
+    try {
+        FolderExtractor x(m);
+        if (!step) x.Write(stream.data(), stream.size());
+        else for (size_t i = 0; i < stream.size(); i += step) x.Write(stream.data() + i, std::min(step, stream.size() - i));
+        x.Finish();
+        return true;
+    } catch (const Error&) {
+        return false;
+    }
+}
+
+// Rewrites the ustar name of the header at `offset` and fixes its checksum.
+static void PatchName(std::vector<uint8_t>& s, size_t offset, const std::string& name)
+{
+    std::memset(&s[offset], 0, 100);
+    std::memcpy(&s[offset], name.data(), name.size());
+    std::memset(&s[offset + 148], ' ', 8);
+    unsigned sum = 0;
+    for (size_t i = 0; i < 512; ++i) sum += s[offset + i];
+    char buf[8];
+    std::snprintf(buf, sizeof(buf), "%06o", sum);
+    std::memcpy(&s[offset + 148], buf, 7);
+    s[offset + 155] = ' ';
+}
+
+static void TestFolders()
+{
+    std::printf("[folders]\n");
+    // Paths.
+    for (const char* ok : { "a", "a/b/c.txt", "Read me.md", "\xC3\xA9t\xC3\xA9/caf\xC3\xA9.txt", ".hidden", "a..b", "COM10", "console.txt" })
+        CHECK(IsSafeFolderPath(ok));
+    for (const char* bad : { "", "/etc/passwd", "../x", "a/../b", "a/./b", "a//b", "a/", "C:/x", "a\\b", "x:y", "con",
+                             "NUL.txt", "a/Com1.log", "lpt9", "trailing.", "trailing ", "a\x01" "b", "q?" })
+        CHECK(!IsSafeFolderPath(bad));
+    CHECK(!IsSafeFolderPath(std::string(4097, 'a')));
+
+    // Round trip: folders, an empty file, block-boundary sizes, long and non-ASCII names.
+    const std::string longName = std::string(60, 'd') + "/" + std::string(70, 'f') + ".bin";
+    std::vector<FolderEntry> e = {
+        { "docs", true, 0 }, { "docs/empty.txt", false, 0 }, { "docs/one.bin", false, 1 },
+        { "docs/block.bin", false, 512 }, { "docs/more.bin", false, 513 }, { "\xE6\x97\xA5\xE6\x9C\xAC", true, 0 },
+        { "\xE6\x97\xA5\xE6\x9C\xAC/\xE3\x83\x95\xE3\x82\xA1\xE3\x82\xA4\xE3\x83\xAB.txt", false, 3000 },
+        { std::string(60, 'd'), true, 0 }, { longName, false, 70000 },
+    };
+    std::vector<std::vector<uint8_t>> c(e.size());
+    for (size_t i = 0; i < e.size(); ++i) c[i] = RandomBytes((size_t)e[i].size, (int)i + 70);
+    const auto stream = FolderStream(e, c);
+    CHECK(stream.size() == FolderStreamSize(e));
+    CHECK(stream.size() % 512 == 0);
+    CHECK(IsFolderStream(stream.data(), std::min(stream.size(), kFolderProbeSize)));
+    CHECK(!IsFolderStream(c[8].data(), kFolderProbeSize));
+    CHECK(!IsFolderStream(stream.data(), 100));
+    // Frozen: a change in layout would make old folder files open differently.
+    CHECK(Sha512Hex(stream.data(), stream.size()).substr(0, 32) == "d507117b5f8264858bc2dafae3354274");
+    for (size_t step : { (size_t)0, (size_t)1, (size_t)7, (size_t)512, (size_t)4096 }) {
+        MemoryFolder m;
+        CHECK(Extract(stream, m, step));
+        CHECK(m.dirs == std::vector<std::string>({ "docs", "\xE6\x97\xA5\xE6\x9C\xAC", std::string(60, 'd') }));
+        bool same = m.files.size() == 6;
+        size_t k = 0;
+        for (size_t i = 0; same && i < e.size(); ++i)
+            if (!e[i].isDir) same = m.files[k].first == e[i].path && m.files[k].second == c[i], ++k;
+        CHECK(same);
+    }
+    // Reading twice gives the same stream (compression measures first).
+    {
+        FolderSource src(e, [&](size_t i) { return std::make_unique<VectorSource>(c[i]); });
+        std::vector<uint8_t> a((size_t)src.Size()), b(a.size());
+        src.Read(a.data(), 1000); src.Rewind(); src.Read(b.data(), b.size());
+        CHECK(b == stream);
+    }
+    // An empty folder is a stream too.
+    {
+        const auto empty = FolderStream({}, {});
+        MemoryFolder m;
+        CHECK(Extract(empty, m) && m.dirs.empty() && m.files.empty());
+    }
+    // Unsafe names are refused when locking.
+    bool threw = false;
+    try { FolderSource bad({ { "../x", false, 0 } }, nullptr); } catch (const Error&) { threw = true; }
+    CHECK(threw);
+    // A file that changed size meanwhile.
+    threw = false;
+    try {
+        std::vector<uint8_t> shorter(10);
+        FolderSource src({ { "f", false, 11 } }, [&](size_t) { return std::make_unique<VectorSource>(shorter); });
+        std::vector<uint8_t> out((size_t)src.Size());
+        src.Read(out.data(), out.size());
+    } catch (const Error& x) { threw = std::string(x.what()).find("changed") != std::string::npos; }
+    CHECK(threw);
+
+    // Crafted streams are refused: a path escaping the folder, a name twice, damage, truncation.
+    const auto simple = FolderStream({ { "aaaa", false, 5 }, { "bbbb", false, 5 } }, { RandomBytes(5, 1), RandomBytes(5, 2) });
+    const size_t h1 = 1024, h2 = 1024 + 1024;   // after the global header (2 blocks); each file: header + 1 block
+    for (const char* evil : { "../aa", "/etc", "a/../../b", "C:\\x", "con" }) {
+        auto s = simple; PatchName(s, h1, evil);
+        MemoryFolder m; CHECK(!Extract(s, m)); CHECK(m.files.empty());
+    }
+    { auto s = simple; PatchName(s, h2, "aaaa"); MemoryFolder m; CHECK(!Extract(s, m)); }
+    { auto s = simple; s[h1 + 156] = '2'; PatchName(s, h1, "aaaa"); MemoryFolder m; CHECK(!Extract(s, m)); }   // symlink
+    { auto s = simple; s[h1 + 10] ^= 1; MemoryFolder m; CHECK(!Extract(s, m)); }                              // checksum
+    { auto s = simple; s[0] ^= 1; MemoryFolder m; CHECK(!Extract(s, m)); }                                   // marker
+    { auto s = simple; s.resize(s.size() - 512); MemoryFolder m; CHECK(!Extract(s, m)); }                     // end
+    { auto s = simple; s.push_back(1); MemoryFolder m; CHECK(!Extract(s, m)); }
+    { MemoryFolder m; CHECK(!Extract(RandomBytes(4096, 9), m)); }
+
+    // Through the engine: a folder locks and unlocks like any data.
+    const MainPasswords main = GoodMain();
+
+    VectorSink locked;
+    {
+        FolderSource src(e, [&](size_t i) { return std::make_unique<VectorSource>(c[i]); });
+        chaff::Lock(src, nullptr, locked, main, DecoyPasswords(), Opt(3));
+    }
+    CHECK(Unlock(locked.bytes, main, 3) == stream);
+}
+
 static void TestHardwareKey()
 {
     std::printf("[hardware key]\n");
@@ -1914,6 +2063,7 @@ int main(int argc, char** argv)
         TestCurve25519();
         TestRecipients();
         TestHardwareKey();
+        TestFolders();
         TestStatistics();
         TestRealKdf();
         TestLockedMemory();

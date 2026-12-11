@@ -20,6 +20,9 @@
 //   5  public keys: the input as public key text (decoded keys must encode and decode back to the
 //      same key), as a file locked for a key (fail cleanly), and as damage to a fixed file locked
 //      for two keys (fail or return exactly the original data, for both keys).
+//   6  folders: the input after a genuine folder marker is read as a folder stream: it must fail
+//      cleanly or give only safe names (IsSafeFolderPath), each once, with exactly the sizes it
+//      announced. A folder made from the input is written and read back: exactly the same entries.
 // Any violation calls abort(), which libFuzzer reports with the input that caused it.
 #include "ChaffCore.h"
 #include "Internal.h"
@@ -114,12 +117,103 @@ extern "C" int LLVMFuzzerInitialize(int*, char***)
     return 0;
 }
 
+// Records what an extraction produced and checks it as it goes.
+struct CheckingFolder : FolderTarget {
+    std::vector<std::string> names;
+    std::vector<std::pair<std::string, std::vector<uint8_t>>> files;
+    VectorSink sink;
+    uint64_t announced = 0;
+    void Name(const std::string& p)
+    {
+        Require(IsSafeFolderPath(p), "an unsafe name came out of a folder stream");
+        for (const std::string& n : names) Require(n != p, "a name came out twice");
+        names.push_back(p);
+    }
+    void MakeDir(const std::string& p) override { Name(p); }
+    ByteSink& BeginFile(const std::string& p, uint64_t size) override
+    {
+        Name(p);
+        announced = size;
+        sink.bytes.clear();
+        return sink;
+    }
+    void EndFile() override
+    {
+        Require(sink.bytes.size() == announced, "a file came out with another size than announced");
+        files.emplace_back(names.back(), sink.bytes);
+    }
+};
+
+static void FuzzFolders(const uint8_t* data, size_t size)
+{
+    // As a stream: a genuine marker, then the input.
+    {
+        // The stream of an empty folder is the marker (two blocks) and the end (two zero blocks).
+        FolderSource empty({}, nullptr);
+        std::vector<uint8_t> stream((size_t)empty.Size());
+        empty.Read(stream.data(), stream.size());
+        stream.resize(1024);
+        stream.insert(stream.end(), data, data + size);
+        CheckingFolder t;
+        try {
+            FolderExtractor x(t);
+            x.Write(stream.data(), stream.size());
+            x.Finish();
+        } catch (const Error&) {
+        }
+    }
+    // A folder from the input: entry i takes a byte for its kind and size, names come from a fixed set.
+    if (size < 1) return;
+    static const char* const kNames[] = { "a", "b", "dir", "\xC3\xA9t\xC3\xA9", "long name with spaces.txt", "x.y.z" };
+    std::vector<FolderEntry> entries;
+    std::vector<std::vector<uint8_t>> contents;
+    std::string parent;
+    size_t pos = 1;
+    const size_t n = data[0] % 12;
+    for (size_t i = 0; i < n && pos < size; ++i) {
+        const uint8_t b = data[pos++];
+        FolderEntry e;
+        e.path = (parent.empty() ? "" : parent + "/") + kNames[b % 6] + std::to_string(i);
+        e.isDir = (b & 0x40) != 0;
+        if (!e.isDir) {
+            const size_t len = std::min<size_t>((b >> 3) * 97u % 1500u, size - pos);
+            e.size = len;
+            contents.emplace_back(data + pos, data + pos + len);
+            pos += len;
+        } else {
+            contents.emplace_back();
+        }
+        entries.push_back(e);
+        if (e.isDir && (b & 0x80)) parent = e.path;
+    }
+    FolderSource src(entries, [&](size_t i) { return std::make_unique<VectorSource>(contents[i]); });
+    std::vector<uint8_t> stream((size_t)src.Size());
+    src.Read(stream.data(), stream.size());
+    Require(stream.size() == FolderStreamSize(entries), "folder stream size");
+    Require(IsFolderStream(stream.data(), std::min(stream.size(), kFolderProbeSize)), "folder stream not recognised");
+    CheckingFolder t;
+    FolderExtractor x(t);
+    for (size_t i = 0; i < stream.size(); i += 333) x.Write(stream.data() + i, std::min<size_t>(333, stream.size() - i));
+    x.Finish();
+    Require(t.names.size() == entries.size(), "folder entries lost");
+    size_t k = 0;
+    for (size_t i = 0; i < entries.size(); ++i) {
+        Require(t.names[i] == entries[i].path, "folder entry renamed");
+        if (!entries[i].isDir) { Require(t.files[k].second == contents[i], "folder file changed"); ++k; }
+    }
+}
+
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
 {
     if (size == 0) return 0;
-    const int mode = data[0] % 6;
+    const int mode = data[0] % 7;
     ++data;
     --size;
+
+    if (mode == 6) {
+        FuzzFolders(data, size);
+        return 0;
+    }
 
     if (mode == 0) {
         try {

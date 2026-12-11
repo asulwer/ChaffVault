@@ -10,7 +10,7 @@ Hidden shares: the shares of a locked file can be hidden inside copies of your o
 recordings (WAV), so that nothing shows they exist. Public keys: a file can be locked for people's public
 keys, with no passphrase to share, and stays safe against future quantum computers. Security keys: a
 YubiKey or another FIDO2 key can be required to unlock a file or a private key. Three more ciphers can be
-chosen for the cascade. Files locked by earlier versions open unchanged. Hidden shares, files locked for
+chosen for the cascade. Whole folders can be locked. Files locked by earlier versions open unchanged. Hidden shares, files locked for
 public keys and files using a new cipher need this version or later to unlock; other files locked by this
 version open in 2026.12.02.1 and later.
 
@@ -41,6 +41,12 @@ version open in 2026.12.02.1 and later.
   **Kalyna-256/512** (Ukrainian standard DSTU 7624). Each has a key of at least 256 bits, a block of at least
   128 bits and no known practical attack; as every layer has its own key, a cascade is never weaker for
   including one. The default stays AES-256 + Serpent-256 + XChaCha20.
+- **Lock a folder** (Lock page: **Folder…**, or drop a folder on the window). It is locked as one file,
+  with everything in it, and comes back as a folder when unlocked, under a new name if the name is taken;
+  nothing is merged or replaced. Every option works with folders: public keys, decoys, shares and hidden
+  shares. Names and contents are kept, not dates or permissions; links are skipped, never followed. Older
+  versions unlock a locked folder as a tar archive. See
+  [Lock a file](https://asulwer.github.io/ChaffVault/lock.html).
 - **Startup self test** also checks ML-KEM-768 (NIST and Wycheproof vectors), X25519 (RFC 7748) and
   Elligator 2, and Threefish-512, LEA-256 and Kalyna-256/512 (reference vectors, one block and CTR).
 - New libraries, for public keys only: [mlkem-native](https://github.com/pq-code-package/mlkem-native)
