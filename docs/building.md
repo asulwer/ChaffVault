@@ -149,12 +149,14 @@ packaging/linux/make_deb.sh 2026.12.15 build dist
 python3 packaging/verify_release.py 2026.12.15
 ```
 
-On Windows the toolset is three numbers, and all three must match: the Visual Studio version, the MSVC
-tools version and the Windows SDK build (the full number, such as 10.0.26100.4188: each SDK update
-installs into the same `10.0.26100.0` folder with other C runtime libraries). The release notes name all
-three from 2026.12.11 on; `(Get-Item "C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\rc.exe").VersionInfo.FileVersion`
-shows yours. Releases up to 2026.12.06.3 do not record the SDK build: a rebuild of those on another
-computer can differ for that reason alone.
+On Windows the release notes name the Visual Studio version, the MSVC tools version and the Windows SDK
+build; use the same ones. The compiler's own architecture matters too: the x86-hosted and the
+x64-hosted MSVC compilers generate different code from the same source. From 2026.12.11 on,
+`Directory.Build.props` always picks the x64-hosted one, so it doesn't matter which `msbuild` you run
+(CI checks this by building one copy with each). Releases up to 2026.12.06.3 were built with the
+x86-hosted compiler: to rebuild one of those, run the 32-bit MSBuild,
+`"C:\Program Files\Microsoft Visual Studio\18\<edition>\MSBuild\Current\Bin\MSBuild.exe"`, not the one
+in `Bin\amd64`.
 
 `verify_release.py` is in releases after 2026.12.06.3; for older tags, run it from a newer checkout's
 `packaging` folder copied into the old one.

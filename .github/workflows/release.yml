@@ -48,8 +48,8 @@ jobs:
           $vs = & $vswhere -latest -property catalog_productDisplayVersion
           $path = & $vswhere -latest -property installationPath
           $tools = (Get-Content "$path\VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt").Trim()
-          # The SDK's update number matters too: every 10.0.26100 update installs into the same folder,
-          # with other C runtime libraries. rc.exe carries the full build number.
+          # The SDK's full build number (rc.exe's), so a rebuild can use the same headers and libraries:
+          # every 10.0.26100 update installs into the same folder.
           $kits = (Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Microsoft SDKs\Windows\v10.0').InstallationFolder
           $rc = Get-ChildItem "$kits\bin\10.*\x64\rc.exe" | Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1
           $sdk = $rc.VersionInfo.FileVersion.Split(' ')[0]

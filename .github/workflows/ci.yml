@@ -136,12 +136,17 @@ jobs:
           "MSVC tools $((Get-Content "$path\VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt").Trim())"
           "Windows SDK $($rc.VersionInfo.FileVersion)"
 
+      # The first copy is built with the 32-bit MSBuild on PATH, the second with the 64-bit one:
+      # Directory.Build.props pins the compiler host, so both must give the same bytes.
       - name: Build both
         shell: pwsh
         run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $msbuild64 = Join-Path (& $vswhere -latest -property installationPath) 'MSBuild\Current\Bin\amd64\MSBuild.exe'
           foreach ($dir in 'a', 'second/build copy') {
+            $msbuild = if ($dir -eq 'a') { 'msbuild' } else { $msbuild64 }
             Push-Location $dir
-            msbuild ChaffVault.slnx /m /nologo /v:minimal /p:Configuration=Release /p:Platform=x64 /p:ChaffVaultVersion=2000.01.01
+            & $msbuild ChaffVault.slnx /m /nologo /v:minimal /p:Configuration=Release /p:Platform=x64 /p:ChaffVaultVersion=2000.01.01
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
             python packaging/make_release.py 2000.01.01 --out dist
             if ($LASTEXITCODE) { exit $LASTEXITCODE }

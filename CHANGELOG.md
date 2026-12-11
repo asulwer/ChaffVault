@@ -55,7 +55,7 @@ version open in 2026.12.02.1 and later.
   [Command line](https://asulwer.github.io/ChaffVault/cli.html).
 - **Reproducibility is checked**: CI builds every change twice, in different folders, on Windows and
   Linux, and fails if any byte of the app, the command-line tool, the zip or the .deb differs.
-  `packaging/verify_release.py` compares your own build of a release tag with the published files. See
+  `packaging/verify_release.py` compares your own build of a release tag with the published files. The Windows build now always uses the 64-bit-hosted compiler, whichever MSBuild runs it. See
   [Reproducible builds](https://asulwer.github.io/ChaffVault/building.html#reproducible-builds).
 - **Startup self test** also checks ML-KEM-768 (NIST and Wycheproof vectors), X25519 (RFC 7748) and
   Elligator 2, and Threefish-512, LEA-256 and Kalyna-256/512 (reference vectors, one block and CTR).
