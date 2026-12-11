@@ -7,6 +7,8 @@
 #include <windows.h>
 #endif
 
+#include <fstream>
+
 #include "ChaffCore.h"
 #include "Internal.h"
 
@@ -587,6 +589,12 @@ static MainPasswords GoldenMain()
     return m;
 }
 
+static void WriteAll(const std::string& path, const std::vector<uint8_t>& data)
+{
+    std::ofstream f(path, std::ios::binary | std::ios::trunc);
+    f.write(reinterpret_cast<const char*>(data.data()), (std::streamsize)data.size());
+}
+
 static std::vector<uint8_t> ReadAll(const std::string& path)
 {
     std::vector<uint8_t> v;
@@ -623,7 +631,7 @@ static void MakeGolden(const std::string& dir)
         }
         const std::string plain = GoldenPlain(id);
         const auto locked = Lock(std::vector<uint8_t>(plain.begin(), plain.end()), GoldenMain(), DecoyPasswords(), nullptr, o);
-        if (FILE* f = std::fopen(path.c_str(), "wb")) { std::fwrite(locked.data(), 1, locked.size(), f); std::fclose(f); }
+        WriteAll(path, locked);
         std::printf("wrote %s (%zu bytes)\n", path.c_str(), locked.size());
     }
     // Format 7: locked for the public key of a fixed seed.
@@ -631,7 +639,7 @@ static void MakeGolden(const std::string& dir)
     if (!ReadAll(path7).empty()) { std::printf("kept %s\n", path7.c_str()); return; }
     const std::string plain = GoldenPlain(7);
     const auto locked = LockFor(std::vector<uint8_t>(plain.begin(), plain.end()), { PrivateKey(GoldenSeed(), "Golden").Public() }, 3);
-    if (FILE* f = std::fopen(path7.c_str(), "wb")) { std::fwrite(locked.data(), 1, locked.size(), f); std::fclose(f); }
+    WriteAll(path7, locked);
     std::printf("wrote %s (%zu bytes)\n", path7.c_str(), locked.size());
 }
 
@@ -1198,8 +1206,9 @@ static void TestMlKem(const std::string& path)
     while (pos < text.size()) {
         size_t nl = text.find('\n', pos);
         if (nl == std::string::npos) nl = text.size();
-        const std::string line = text.substr(pos, nl - pos);
+        std::string line = text.substr(pos, nl - pos);
         pos = nl + 1;
+        if (!line.empty() && line.back() == '\r') line.pop_back();   // checked out with CRLF
         if (line.empty() || line[0] == '#') continue;
         std::vector<std::string> w;
         for (size_t a = 0; a < line.size();) {
