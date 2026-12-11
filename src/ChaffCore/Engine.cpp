@@ -271,10 +271,15 @@ void ApplyWhitening(byte* body, uint64_t blocks, KeyStream& white, bool forward)
 // =============================================================================================
 // Lock
 // =============================================================================================
-void Lock(ByteSource& data, ByteSource* decoyData, ByteSink& out,
-          const MainPasswords& main, const DecoyPasswords& decoy,
-          const LockOptions& opt, Progress* progress)
+namespace {
+
+// `preset`: keys supplied by the caller (public-key containers) instead of derived from the
+// passwords, which are then ignored; no decoy, no lean container.
+void LockImpl(ByteSource& data, ByteSource* decoyData, ByteSink& out,
+              const MainPasswords& main, const DecoyPasswords& decoy,
+              const LockOptions& opt, Progress* progress, const PresetKeys* preset)
 {
+    if (preset && (decoy.enabled || opt.lean)) throw Error("A file locked with public keys has no decoy and no lean form.");
     const bool lean = opt.lean;
     const bool useDecoy = decoy.enabled;
     // Geometry of a block: `slots` slots of d bytes, one of them (adjSlot) the chi-squared
@@ -290,8 +295,10 @@ void Lock(ByteSource& data, ByteSource* decoyData, ByteSink& out,
     if (!lean && !PlainSizeFits(size, opt.noiseIndex))
         throw Error("Secret data is too large for the selected noise level.");
 
-    const CheckResult mainCheck = CheckMainPasswords(main);
-    if (!mainCheck.ok) throw Error(mainCheck.message);
+    if (!preset) {
+        const CheckResult mainCheck = CheckMainPasswords(main);
+        if (!mainCheck.ok) throw Error(mainCheck.message);
+    }
     std::string why;
     if (!IsValidSuite(opt.mainSuite, &why)) throw Error("Main encryption: " + why);
 
@@ -311,9 +318,10 @@ void Lock(ByteSource& data, ByteSource* decoyData, ByteSink& out,
     }
 
     // Newest format using the requested KDF.
-    const FormatSpec* chosen = nullptr;
-    for (const FormatSpec& f : Formats())
-        if (f.kdf == opt.kdf) { chosen = &f; break; }
+    const FormatSpec* chosen = preset ? preset->spec : nullptr;
+    if (!preset)
+        for (const FormatSpec& f : Formats())
+            if (f.kdf == opt.kdf) { chosen = &f; break; }
     if (!chosen) throw Error("No container format uses the requested key derivation.");
     const FormatSpec& spec = *chosen;
 
@@ -334,18 +342,23 @@ void Lock(ByteSource& data, ByteSource* decoyData, ByteSink& out,
 
     // Keys: the derivations run in parallel, unless they need too much memory at once.
     Report(progress, "Deriving keys", 0.05);
-    const std::string& D = main.EffD();
-    const auto policy = RunKdfsInParallel(spec) ? std::launch::async : std::launch::deferred;
-    auto fWhite = std::async(policy, [&] { return DeriveWhiteMaster(spec, salt, D); });
-    std::future<SecByteBlock> fDecoy;
-    if (useDecoy)
-        fDecoy = std::async(policy, [&] {
-            return DeriveSetMaster(spec, salt, decoy.EffA(), decoy.EffB(), decoy.EffC(), D, {});
-        });
-    const SecByteBlock mainMaster = DeriveSetMaster(spec, salt, main.EffA(), main.EffB(), main.EffC(), D, main.keyfile);
-    const WhiteKeys whiteKeys = ExpandWhiteKeys(fWhite.get(), salt, spec);
-    SecByteBlock decoyMaster;
-    if (useDecoy) decoyMaster = fDecoy.get();
+    SecByteBlock mainMaster, whiteMaster, decoyMaster;
+    if (preset) {
+        preset->derive(salt, mainMaster, whiteMaster);
+    } else {
+        const std::string& D = main.EffD();
+        const auto policy = RunKdfsInParallel(spec) ? std::launch::async : std::launch::deferred;
+        auto fWhite = std::async(policy, [&] { return DeriveWhiteMaster(spec, salt, D); });
+        std::future<SecByteBlock> fDecoy;
+        if (useDecoy)
+            fDecoy = std::async(policy, [&] {
+                return DeriveSetMaster(spec, salt, decoy.EffA(), decoy.EffB(), decoy.EffC(), D, {});
+            });
+        mainMaster = DeriveSetMaster(spec, salt, main.EffA(), main.EffB(), main.EffC(), D, main.keyfile);
+        whiteMaster = fWhite.get();
+        if (useDecoy) decoyMaster = fDecoy.get();
+    }
+    const WhiteKeys whiteKeys = ExpandWhiteKeys(whiteMaster, salt, spec);
     CheckCancel(progress);
 
     StreamWriter mainWriter(mainPayload, mainMaster, opt.mainSuite, salt, spec, total, *noise);
@@ -414,6 +427,24 @@ void Lock(ByteSource& data, ByteSource* decoyData, ByteSink& out,
     Report(progress, "Done", 1.0);
 }
 
+} // namespace
+
+void Lock(ByteSource& data, ByteSource* decoyData, ByteSink& out,
+          const MainPasswords& main, const DecoyPasswords& decoy,
+          const LockOptions& opt, Progress* progress)
+{
+    LockImpl(data, decoyData, out, main, decoy, opt, progress, nullptr);
+}
+
+namespace detail {
+
+void LockWithKeys(ByteSource& data, ByteSink& out, const PresetKeys& keys, const LockOptions& opt, Progress* progress)
+{
+    LockImpl(data, nullptr, out, MainPasswords{}, DecoyPasswords{}, opt, progress, &keys);
+}
+
+} // namespace detail
+
 // =============================================================================================
 // Unlock
 // =============================================================================================
@@ -423,13 +454,15 @@ namespace {
 struct Geometry { int level; int data; int aspects; };
 
 UnlockInfo UnlockImpl(ByteSource& locked, ByteSink& out, const MainPasswords& passwords,
-                      int noiseHint, Progress* progress, bool lean)
+                      int noiseHint, Progress* progress, bool lean, const PresetKeys* preset = nullptr)
 {
     const uint64_t size = locked.Size();
 
     if (!IsValidLockedSize(size)) throw Error("This is not a locked container: it is too small.");
-    const CheckResult check = CheckUnlockPasswords(passwords);
-    if (!check.ok) throw Error(check.message);
+    if (!preset) {
+        const CheckResult check = CheckUnlockPasswords(passwords);
+        if (!check.ok) throw Error(check.message);
+    }
 
     const uint64_t blocks = (size - kSaltSize) / kBlockSize;   // the tail is ignored
 
@@ -462,7 +495,8 @@ UnlockInfo UnlockImpl(ByteSource& locked, ByteSink& out, const MainPasswords& pa
     locked.Read(prefix.data(), prefix.size());
 
     const std::string& D = passwords.EffD();
-    const auto& formats = Formats();
+    // With preset keys only their format can match.
+    const std::vector<FormatSpec> formats = preset ? std::vector<FormatSpec>{ *preset->spec } : Formats();
     char stage[96];
     std::string skipped;   // formats that could not be tried for lack of memory
 
@@ -480,14 +514,19 @@ UnlockInfo UnlockImpl(ByteSource& locked, ByteSink& out, const MainPasswords& pa
             Report(progress, "Deriving keys", fbase);
             derivedFor = &spec;
             derivedOk = false;
-            try {
-                auto fWhite = std::async(RunKdfsInParallel(spec) ? std::launch::async : std::launch::deferred,
-                                         [&] { return DeriveWhiteMaster(spec, salt, D); });
-                master = DeriveSetMaster(spec, salt, passwords.EffA(), passwords.EffB(), passwords.EffC(), D,
-                                         passwords.keyfile);
-                whiteMaster = fWhite.get();
+            if (preset) {
+                preset->derive(salt, master, whiteMaster);
                 derivedOk = true;
-            } catch (const KdfMemoryError&) {
+            } else {
+                try {
+                    auto fWhite = std::async(RunKdfsInParallel(spec) ? std::launch::async : std::launch::deferred,
+                                             [&] { return DeriveWhiteMaster(spec, salt, D); });
+                    master = DeriveSetMaster(spec, salt, passwords.EffA(), passwords.EffB(), passwords.EffC(), D,
+                                             passwords.keyfile);
+                    whiteMaster = fWhite.get();
+                    derivedOk = true;
+                } catch (const KdfMemoryError&) {
+                }
             }
         }
         if (!derivedOk) {
@@ -638,6 +677,7 @@ UnlockInfo UnlockImpl(ByteSource& locked, ByteSink& out, const MainPasswords& pa
         return info;
     }
 
+    if (preset) throw Error("Unlock failed: the file was not locked for this key, or it is damaged.");
     if (!skipped.empty())
         throw Error("Unlock failed: wrong passwords or keyfile, or not a locked container. Not enough free memory "
                     "to try " + skipped + ": close other programs and try again.");
@@ -657,6 +697,15 @@ UnlockInfo UnlockLean(ByteSource& locked, ByteSink& out, const MainPasswords& pa
 {
     return UnlockImpl(locked, out, passwords, -1, progress, true);
 }
+
+namespace detail {
+
+UnlockInfo UnlockWithKeys(ByteSource& locked, ByteSink& out, const PresetKeys& keys, int noiseHint, Progress* progress)
+{
+    return UnlockImpl(locked, out, MainPasswords{}, noiseHint, progress, false, &keys);
+}
+
+} // namespace detail
 
 // =============================================================================================
 // White noise

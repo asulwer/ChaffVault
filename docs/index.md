@@ -52,6 +52,7 @@ locked file as **shares**, any few of which unlock it.
 | Make fake containers | [Fake containers]({% link fake-containers.md %}) |
 | Lock a file as shares (any k of n unlock it) | [Shares]({% link shares.md %}) |
 | Hide the shares in my photos or recordings | [Hidden shares]({% link hidden-shares.md %}) |
+| Lock a file for someone without sharing a passphrase | [Public keys]({% link public-keys.md %}) |
 | Pick ciphers, key derivation, noise | [Advanced options]({% link advanced.md %}) |
 | Understand the protection and its limits | [Security]({% link security.md %}) |
 | Review the cryptography in detail | [Design and threat model]({% link design.md %}) |

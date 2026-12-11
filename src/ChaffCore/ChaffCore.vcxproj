@@ -49,12 +49,24 @@
     <ClCompile Include="Engine.cpp" />
     <ClCompile Include="Hidden.cpp" />
     <ClCompile Include="Passwords.cpp" />
+    <ClCompile Include="Recipients.cpp" />
     <ClCompile Include="SecureMemory.cpp" />
     <ClCompile Include="SelfTest.cpp" />
     <ClCompile Include="Sharing.cpp" />
     <ClCompile Include="Sizes.cpp" />
     <ClCompile Include="Whitening.cpp" />
     <ClCompile Include="Wordlist.cpp" />
+  </ItemGroup>
+  <ItemGroup Label="ML-KEM-768 (mlkem-native, Apache-2.0 / ISC / MIT) and X25519 with Elligator (Monocypher, CC0 / BSD-2)">
+    <ClCompile Include="MlKem.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <SDLCheck>false</SDLCheck>
+      <AdditionalIncludeDirectories>$(MSBuildThisFileDirectory).;$(MSBuildThisFileDirectory)..\..\external\mlkem-native\mlkem;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <ClCompile Include="..\..\external\monocypher\src\monocypher.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <SDLCheck>false</SDLCheck>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup Label="Argon2 reference implementation (CC0 / Apache-2.0)">
     <ClCompile Include="..\..\external\argon2\src\argon2.c">

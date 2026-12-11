@@ -22,6 +22,9 @@ To lock several files or a folder, put them in a `.zip` archive first and lock t
 
 ## Step 2: choose a passphrase
 
+To lock the file for other people without sharing a passphrase, choose **Lock with: Public keys** instead
+and add their public keys: see [Public keys]({% link public-keys.md %}).
+
 Type a passphrase, or press:
 
 * **Words**: seven random words, for example `conceal grimy alumni phantom lullaby retiree upstage`.

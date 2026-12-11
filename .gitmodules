@@ -8,3 +8,9 @@
 [submodule "external/argon2"]
 	path = external/argon2
 	url = https://github.com/P-H-C/phc-winner-argon2.git
+[submodule "external/mlkem-native"]
+	path = external/mlkem-native
+	url = https://github.com/pq-code-package/mlkem-native.git
+[submodule "external/monocypher"]
+	path = external/monocypher
+	url = https://github.com/LoupVaillant/Monocypher.git

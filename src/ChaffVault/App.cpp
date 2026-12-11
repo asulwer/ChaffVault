@@ -326,6 +326,28 @@ void WipeString(std::string& s)
     s.clear();
 }
 
+// A public key file is small text; anything that cannot be read gives an empty string.
+std::string ReadSmallText(const std::string& path)
+{
+    try {
+        const std::vector<uint8_t> v = platform::ReadFileBytes(path, 64 * 1024);
+        return std::string(v.begin(), v.end());
+    } catch (...) {
+        return {};
+    }
+}
+
+bool LooksLikePublicKey(const std::string& path)
+{
+    const int64_t size = platform::FileSize(path);
+    return size > 0 && size <= 64 * 1024 && ReadSmallText(path).find("BEGIN CHAFFVAULT PUBLIC KEY") != std::string::npos;
+}
+
+std::string KeyLabel(const chaff::PublicKey& k)
+{
+    return k.name.empty() ? std::string("(no name)") : k.name;
+}
+
 // "Main: Main_A length must be 8..256" -> "Password A length must be 8..256"
 std::string Friendly(std::string m, bool simple)
 {
@@ -493,6 +515,13 @@ App::~App()
     m_job.Cancel();
     m_lock.setup.Wipe();
     m_unlock.setup.Wipe();
+    platform::SecureWipe(m_unlock.keyPass.s, sizeof(m_unlock.keyPass.s));
+    m_keys.Wipe();
+}
+
+void KeysPage::Wipe()
+{
+    for (PasswordBuf* p : { &pass, &privPass }) platform::SecureWipe(p->s, sizeof(p->s));
 }
 
 void App::Frame()
@@ -517,6 +546,7 @@ void App::Frame()
     case Screen::Home:   DrawHome(); break;
     case Screen::Lock:   DrawLock(); break;
     case Screen::Unlock: DrawUnlock(); break;
+    case Screen::Keys:   DrawKeys(); break;
     case Screen::About:  DrawAbout(); break;
     }
     ImGui::End();
@@ -532,7 +562,14 @@ void App::OnFileDropped(const std::string& path)
         else if (m_unlock.fromShares) { FilePick f; f.Set(path); m_unlock.parts.push_back(f); }
         else m_unlock.file.Set(path);
         break;
-    case Screen::Lock:   m_lock.file.Set(path); break;
+    case Screen::Lock:
+        if (m_lock.useKeys && LooksLikePublicKey(path)) AddRecipient(ReadSmallText(path));
+        else m_lock.file.Set(path);
+        break;
+    case Screen::Keys:
+        m_keys.pubFile.Set(path);
+        ViewPublicKey(ReadSmallText(path));
+        break;
     default: {
         const std::string ext = ".locked";
         const bool looksLocked = path.size() > ext.size() && platform::EndsWithNoCase(path, ext);
@@ -613,6 +650,8 @@ void App::DrawHome()
         m_screen = Screen::Lock;
     if (entry("Unlock a file", "Get the original back with your passphrase.", "Encryption and noise level are detected."))
         m_screen = Screen::Unlock;
+    if (entry("Keys", "Create your keys, or check a public key.", "Lock files for people without sharing a passphrase."))
+        m_screen = Screen::Keys;
     if (entry("About", "Version and credits.",
               hardening::CaptureProtectionAvailable() ? "Hide this window from screen capture." : "The version is the build date."))
         m_screen = Screen::About;
@@ -670,7 +709,8 @@ void App::DrawAbout()
                "shows up only on some processors is caught before a file is locked.");
 
     Section("Credits");
-    ImGui::TextWrapped("Built with Dear ImGui, Crypto++ and the Argon2 reference implementation. "
+    ImGui::TextWrapped("Built with Dear ImGui, Crypto++, the Argon2 reference implementation, mlkem-native (ML-KEM) "
+                       "and Monocypher (X25519). "
                        "Passphrase words: EFF Large Wordlist (Electronic Frontier Foundation, CC BY 3.0 US).");
     ImGui::TextWrapped("This program was not written for illegal use. Usage that may violate your country's laws is forbidden.");
     EndPage();
@@ -883,11 +923,17 @@ void App::DrawLock()
     Section("1. File to lock", "Any file, any size. To lock several files, put them in a zip archive first.");
     FileRow("##file", p.file, m_hwnd, "Select the file to lock");
 
-    Section("2. Passphrase", "The only thing needed to unlock (unless Advanced options add more). "
-                             "Seven random words are very strong and easy to remember.");
-    DrawPassphrase(s, true);
+    Section("2. Lock with", "A passphrase: anyone who knows it can unlock the file. Public keys: only the people whose "
+                            "public keys you add can unlock it, each with their own private key; no passphrase is shared.");
+    int with = p.useKeys ? 1 : 0;
+    ImGui::RadioButton("A passphrase", &with, 0);
+    ImGui::SameLine();
+    ImGui::RadioButton("Public keys", &with, 1);
+    p.useKeys = with == 1;
+    if (p.useKeys) DrawRecipients();
+    else DrawPassphrase(s, true);
 
-    if (m_advanced) {
+    if (m_advanced && !p.useKeys) {
         Section("Decoy (optional)",
                 "A second, harmless file hidden in the same container with other passwords. If you are forced to "
                 "unlock, give the decoy passwords: the decoy comes out, and nothing shows that more is hidden.");
@@ -922,8 +968,12 @@ void App::DrawLock()
             SuitePicker("##decoysuite", "Decoy layers", s.decoySuite);
         }
 
+    }
+    if (m_advanced) {
         Section("Encryption and noise", "Defaults are strong. Unlocking detects every one of these settings.");
         SuitePicker("##mainsuite", "Layers", s.mainSuite);
+    }
+    if (m_advanced && !p.useKeys) {
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted("Key derivation");
         ImGui::SameLine(LabelWidth());
@@ -941,6 +991,8 @@ void App::DrawLock()
                    "of free memory and take a few seconds longer, on every computer that opens the file."
                  : "");
         HelpMarker(kdfHelp.c_str());
+    }
+    if (m_advanced) {
         NoiseSlider(s.noise);
         ImGui::SameLine();
         ImGui::Checkbox("Compress", &s.compress);
@@ -974,6 +1026,15 @@ void App::DrawLock()
             p.needed = std::clamp(p.needed, 2, p.shares);
             ImGui::SameLine();
             ImGui::TextDisabled("any %d of %d unlock it", p.needed, p.shares);
+        }
+        if (p.split && p.useKeys) {
+            ImGui::BeginDisabled();
+            bool off = false;
+            ImGui::Checkbox("Hide the shares in pictures or sounds", &off);
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            ImGui::TextDisabled("(with a passphrase only: password D finds the shares)");
+        } else if (p.split) {
             ImGui::Checkbox("Hide the shares in pictures or sounds", &p.hide);
             ImGui::SameLine();
             HelpMarker("Each share is hidden inside a copy of one of your photos (PNG, BMP) or recordings (WAV): the "
@@ -1073,7 +1134,8 @@ void App::DrawLock()
     }
     if (p.file.size > 0) {
         const int noise = m_advanced ? s.noise : chaff::kDefaultNoiseLevel;
-        const uint64_t hi = chaff::LockedBinarySizeMax((uint64_t)p.file.size, noise);
+        const uint64_t hi = chaff::LockedBinarySizeMax((uint64_t)p.file.size, noise) +
+                            (p.useKeys ? chaff::RecipientsSize((int)p.recipients.size()) : 0);
         const uint64_t total = (split ? chaff::ShareSize(hi) * (uint64_t)p.shares : hi) + hi * (uint64_t)fakes;
         const uint64_t freeSpace = platform::FreeDiskSpace(p.out.empty() ? p.file.path : p.out);
         const bool compress = !m_advanced || s.compress;
@@ -1104,10 +1166,14 @@ std::string App::LockBlocker() const
     if (p.file.path.empty()) return "Choose the file to lock.";
     if (p.file.size < 0) return "The file cannot be opened.";
     if (p.file.size == 0) return "The file is empty.";
+    if (p.useKeys) {
+        if (p.recipients.empty()) return "Add the public key of at least one person.";
+        if (m_advanced && !chaff::IsValidSuite(s.mainSuite)) return "Check the encryption layers.";
+    }
     const chaff::MainPasswords main = s.Main(m_advanced);
     const chaff::CheckResult mc = chaff::CheckMainPasswords(main);
-    if (!mc.ok) return s.a.s[0] ? Friendly(mc.message, !m_advanced) : "Enter or generate a passphrase.";
-    if (m_advanced) {
+    if (!p.useKeys && !mc.ok) return s.a.s[0] ? Friendly(mc.message, !m_advanced) : "Enter or generate a passphrase.";
+    if (m_advanced && !p.useKeys) {
         if (!chaff::IsValidSuite(s.mainSuite)) return "Check the encryption layers.";
         if (s.decoyOn) {
             const chaff::CheckResult dc = chaff::CheckDecoyPasswords(s.Decoy(true), main);
@@ -1135,9 +1201,9 @@ std::string App::LockBlocker() const
     if (m_advanced && p.split)
         for (int i = 1; i <= p.shares; ++i)
             if (platform::SamePath(SharePath(p.out, i), p.file.path) ||
-                (s.decoyOn && platform::SamePath(SharePath(p.out, i), p.decoyFile.path)))
+                (s.decoyOn && !p.useKeys && platform::SamePath(SharePath(p.out, i), p.decoyFile.path)))
                 return "A share would replace the file being locked.";
-    if (m_advanced && s.decoyOn && platform::SamePath(p.out, p.decoyFile.path)) return "Do not overwrite the decoy file.";
+    if (m_advanced && s.decoyOn && !p.useKeys && platform::SamePath(p.out, p.decoyFile.path)) return "Do not overwrite the decoy file.";
     return {};
 }
 
@@ -1162,7 +1228,9 @@ void App::StartLock()
         StartHiddenLock(opt);
         return;
     }
-    const uint64_t hi = chaff::LockedBinarySizeMax((uint64_t)p.file.size, opt.noiseIndex);
+    const std::vector<chaff::PublicKey> recipients = p.useKeys ? p.recipients : std::vector<chaff::PublicKey>{};
+    const uint64_t slots = chaff::RecipientsSize((int)recipients.size());
+    const uint64_t hi = chaff::LockedBinarySizeMax((uint64_t)p.file.size, opt.noiseIndex) + slots;
 
     // Every file this lock creates; all of them are kept only if everything succeeds.
     std::vector<std::string> outputs;
@@ -1179,11 +1247,11 @@ void App::StartLock()
     }
 
     const std::string in = p.file.path, decoyIn = p.decoyFile.path, out = p.out;
-    const chaff::MainPasswords main = s.Main(adv);
-    const chaff::DecoyPasswords decoy = s.Decoy(adv);
+    const chaff::MainPasswords main = recipients.empty() ? s.Main(adv) : chaff::MainPasswords{};
+    const chaff::DecoyPasswords decoy = recipients.empty() ? s.Decoy(adv) : chaff::DecoyPasswords{};
     const uint64_t size = (uint64_t)p.file.size;
 
-    auto go = [this, in, decoyIn, out, main, decoy, opt, size, split, k, outputs, fakePaths] {
+    auto go = [this, in, decoyIn, out, main, decoy, opt, size, split, k, outputs, fakePaths, recipients, slots] {
         auto lockedSize = std::make_shared<uint64_t>(0);
         m_job.Start("Locking",
             [=](Job& job) {
@@ -1197,33 +1265,47 @@ void App::StartLock()
                     std::vector<chaff::ByteSink*> shareSinks;
                     for (auto& x : sinks) shareSinks.push_back(x.get());
                     chaff::ShareWriter shares(k, shareSinks);
-                    chaff::Lock(src, decoySrc.get(), shares, main, decoy, opt, &job);
+                    if (recipients.empty()) chaff::Lock(src, decoySrc.get(), shares, main, decoy, opt, &job);
+                    else chaff::LockForRecipients(src, shares, recipients, opt, &job);
                     shares.Finish();
                     *lockedSize = sinks[0]->Written() - chaff::kShareOverhead;
                 } else {
-                    chaff::Lock(src, decoySrc.get(), *sinks[0], main, decoy, opt, &job);
+                    if (recipients.empty()) chaff::Lock(src, decoySrc.get(), *sinks[0], main, decoy, opt, &job);
+                    else chaff::LockForRecipients(src, *sinks[0], recipients, opt, &job);
                     *lockedSize = sinks[0]->Written();
                 }
-                // Fakes: as many blocks as the locked file, their own random tail.
-                const uint64_t fakePlain = chaff::EstimatedUnlockedSize(*lockedSize, opt.noiseIndex);
+                // Fakes: as many blocks as the locked file, their own random tail (and random bytes in
+                // place of the recipient slots).
+                const uint64_t fakePlain = chaff::EstimatedUnlockedSize(*lockedSize - slots, opt.noiseIndex);
                 for (size_t i = 0; i < fakePaths.size(); ++i) {
                     sinks.push_back(std::make_unique<platform::FileSink>(fakePaths[i]));
                     job.Report("Creating fake container " + std::to_string(i + 1) + "/" + std::to_string(fakePaths.size()), 0.0);
+                    if (slots) {
+                        const std::vector<uint8_t> head = chaff::NoiseBytes((size_t)slots);
+                        sinks.back()->Write(head.data(), head.size());
+                    }
                     chaff::WhiteNoise(fakePlain, opt.noiseIndex, *sinks.back(), &job);
                 }
                 for (auto& x : sinks) x->Commit();
             },
-            [this, out, lockedSize, opt, decoy, size, split, k, outputs, fakePaths] {
+            [this, out, lockedSize, opt, decoy, size, split, k, outputs, fakePaths, recipients, slots] {
+                const std::string key = recipients.empty() ? "the passphrase" : "a private key";
                 std::string msg;
                 if (split)
                     msg = "Your file is locked, as " + std::to_string(outputs.size()) + " shares:\n" + outputs.front() +
-                          "\n...\n" + outputs.back() + "\n\nAny " + std::to_string(k) + " of them, with the passphrase, unlock "
+                          "\n...\n" + outputs.back() + "\n\nAny " + std::to_string(k) + " of them, with " + key + ", unlock "
                           "it. Keep them in different places and remember that " + std::to_string(k) + " are needed.\n\n";
                 else
                     msg = "Your file is locked:\n" + out + "\n\n";
+                if (!recipients.empty()) {
+                    msg += "Only these people can unlock it, each with their own private key:\n";
+                    for (const chaff::PublicKey& r : recipients) msg += "  " + KeyLabel(r) + "  (" + r.Fingerprint() + ")\n";
+                    msg += "\n";
+                }
                 msg += FormatBytes(*lockedSize) + " bytes  -  " + chaff::SuiteName(opt.mainSuite) + "  -  " +
-                       chaff::KdfName(opt.kdf) + "  -  noise " + std::to_string(chaff::GetNoiseLevel(opt.noiseIndex).percent) + "%";
-                if (*lockedSize < chaff::LockedBinarySize(size, opt.noiseIndex)) msg += "  -  compressed";
+                       (recipients.empty() ? chaff::KdfName(opt.kdf) : std::string("X25519 + ML-KEM-768")) +
+                       "  -  noise " + std::to_string(chaff::GetNoiseLevel(opt.noiseIndex).percent) + "%";
+                if (*lockedSize < chaff::LockedBinarySize(size, opt.noiseIndex) + slots) msg += "  -  compressed";
                 if (decoy.enabled) msg += "\nDecoy inside, encrypted with " + chaff::SuiteName(opt.decoySuite) + ".";
                 if (!fakePaths.empty()) {
                     msg += "\n" + std::to_string(fakePaths.size()) + " fake container" + (fakePaths.size() > 1 ? "s" : "") +
@@ -1231,7 +1313,8 @@ void App::StartLock()
                     if (fakePaths.size() > 1) msg += " ... " + platform::FileName(fakePaths.back());
                     msg += ".";
                 }
-                msg += "\n\nThe original file was not changed. Keep your passphrase safe.";
+                msg += recipients.empty() ? "\n\nThe original file was not changed. Keep your passphrase safe."
+                                          : "\n\nThe original file was not changed.";
                 ShowMessage("Locked", msg, outputs.front());
                 m_lock.outEdited = false;
             });
@@ -1325,8 +1408,34 @@ void App::DrawUnlock()
         ShareList(p.parts, m_hwnd);
     }
 
-    Section("2. Passphrase", "The passphrase used to lock. For a decoy, the decoy passphrase (with the same password D).");
-    DrawPassphrase(s, false);
+    Section("2. Unlock with", "The passphrase used to lock (for a decoy, the decoy passphrase, with the same password D), "
+                              "or, for a file locked for your public key, your private key and its passphrase.");
+    if (p.fromHidden) {
+        DrawPassphrase(s, false);
+    } else {
+        int with = p.withKey ? 1 : 0;
+        ImGui::RadioButton("The passphrase", &with, 0);
+        ImGui::SameLine();
+        ImGui::RadioButton("My private key", &with, 1);
+        p.withKey = with == 1;
+        if (!p.withKey) {
+            DrawPassphrase(s, false);
+        } else {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Private key");
+            ImGui::SameLine(LabelWidth());
+            ImGui::BeginGroup();
+            FileRow("##key", p.keyFile, m_hwnd, "Select your private key file");
+            ImGui::EndGroup();
+            const PasswordFields f = MeasurePasswordFields({ &p.keyPass }, p.keyShow, false, nullptr);
+            m_neededWidth = std::max(m_neededWidth, f.neededWidth);
+            PasswordRow("Passphrase", "##keypass", f.fieldWidth, p.keyPass, true, p.keyShow, false);
+            ImGui::SetCursorPosX(LabelWidth());
+            ImGui::Checkbox("Show##key", &p.keyShow);
+            ImGui::SameLine();
+            ImGui::TextDisabled("  the passphrase of your private key");
+        }
+    }
 
     Section("3. Save the unlocked file as", "A new file is created. The locked file is never modified.");
     const std::string source = p.fromHidden ? p.hiddenFolder
@@ -1376,8 +1485,16 @@ std::string App::UnlockBlocker() const
             !chaff::IsValidLockedSize((uint64_t)p.parts[0].size - chaff::kShareOverhead))
             return "These files are too small to be shares of a locked file.";
     }
-    const chaff::CheckResult uc = chaff::CheckUnlockPasswords(p.setup.Main(m_advanced));
-    if (!uc.ok) return p.setup.a.s[0] ? Friendly(uc.message, !m_advanced) : "Enter the passphrase.";
+    if (p.WithKey()) {
+        if (p.keyFile.path.empty()) return "Choose your private key file.";
+        if (p.keyFile.size < 0) return "The private key file cannot be opened.";
+        if (!chaff::IsValidLockedSize((uint64_t)p.keyFile.size) || p.keyFile.size > 1024 * 1024)
+            return "This is not a private key file.";
+        if (!p.keyPass.s[0]) return "Enter the passphrase of your private key.";
+    } else {
+        const chaff::CheckResult uc = chaff::CheckUnlockPasswords(p.setup.Main(m_advanced));
+        if (!uc.ok) return p.setup.a.s[0] ? Friendly(uc.message, !m_advanced) : "Enter the passphrase.";
+    }
     if (p.out.empty()) return "Choose where to save the unlocked file.";
     if (!p.fromShares && !p.fromHidden && platform::SamePath(p.out, p.file.path)) return "Save under a different name.";
     return {};
@@ -1403,15 +1520,34 @@ void App::StartUnlock()
     std::vector<std::string> shares;
     if (p.fromShares) for (const FilePick& f : p.parts) shares.push_back(f.path);
     const chaff::MainPasswords main = p.setup.Main(m_advanced);
+    const bool withKey = p.WithKey();
+    const std::string keyPath = p.keyFile.path;
+    chaff::MainPasswords keyPass;
+    keyPass.a = p.keyPass.Str();
 
-    auto go = [this, in, shares, out, main] {
+    auto go = [this, in, shares, out, main, withKey, keyPath, keyPass] {
         auto info = std::make_shared<chaff::UnlockInfo>();
         m_job.Start("Unlocking",
             [=](Job& job) {
+                std::unique_ptr<chaff::PrivateKey> key;
+                if (withKey) {
+                    job.Report("Opening the private key", 0.0);
+                    std::vector<uint8_t> keyFile = platform::ReadFileBytes(keyPath, 1024 * 1024);
+                    try {
+                        key = std::make_unique<chaff::PrivateKey>(chaff::UnlockPrivateKey(keyFile, keyPass));
+                    } catch (const chaff::Cancelled&) {
+                        throw;
+                    } catch (const chaff::Error&) {
+                        throw chaff::Error("The private key does not open: wrong passphrase, or not a private key file.");
+                    }
+                }
+                auto open = [&](chaff::ByteSource& src, chaff::ByteSink& to) {
+                    return key ? chaff::UnlockWithKey(src, to, *key, -1, &job) : chaff::Unlock(src, to, main, -1, &job);
+                };
                 platform::FileSink sink(out);   // deleted if the check fails or on cancel
                 if (shares.empty()) {
                     platform::FileSource src(in);
-                    *info = chaff::Unlock(src, sink, main, -1, &job);
+                    *info = open(src, sink);
                 } else {
                     std::vector<std::unique_ptr<platform::FileSource>> srcs;
                     std::vector<chaff::ByteSource*> parts;
@@ -1421,7 +1557,7 @@ void App::StartUnlock()
                     }
                     chaff::JoinSource join(parts);
                     try {
-                        *info = chaff::Unlock(join, sink, main, -1, &job);
+                        *info = open(join, sink);
                     } catch (const chaff::Cancelled&) {
                         throw;
                     } catch (const chaff::Error&) {
@@ -1480,6 +1616,258 @@ void App::StartHiddenUnlock()
 // ---------------------------------------------------------------------------------------------
 // Modals
 // ---------------------------------------------------------------------------------------------
+// ---------------------------------------------------------------------------------------------
+// Public keys
+// ---------------------------------------------------------------------------------------------
+void App::AddRecipient(const std::string& text)
+{
+    LockPage& p = m_lock;
+    chaff::PublicKey k;
+    std::string why;
+    if (!chaff::DecodePublicKey(text, k, &why)) { p.recipientError = why; return; }
+    if (std::find(p.recipients.begin(), p.recipients.end(), k) != p.recipients.end()) {
+        p.recipientError = "This public key is already in the list.";
+        return;
+    }
+    if ((int)p.recipients.size() >= chaff::kMaxRecipients) {
+        p.recipientError = "A file can be locked for at most " + std::to_string(chaff::kMaxRecipients) + " public keys.";
+        return;
+    }
+    p.recipients.push_back(k);
+    p.recipientError.clear();
+}
+
+void App::DrawRecipients()
+{
+    LockPage& p = m_lock;
+    if (p.recipients.empty())
+        ImGui::TextDisabled("Add the public key of everyone who may unlock the file. To open it yourself too, add yours.");
+    int remove = -1;
+    for (size_t i = 0; i < p.recipients.size(); ++i) {
+        ImGui::PushID((int)i);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(KeyLabel(p.recipients[i]).c_str());
+        ImGui::SameLine(LabelWidth() * 1.5f);
+        ImGui::TextDisabled("%s", p.recipients[i].Fingerprint().c_str());
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Remove")) remove = (int)i;
+        ImGui::PopID();
+    }
+    if (remove >= 0) p.recipients.erase(p.recipients.begin() + remove);
+
+    const bool full = (int)p.recipients.size() >= chaff::kMaxRecipients;
+    ImGui::BeginDisabled(full);
+    std::string picked;
+    if (ImGui::Button("Add a public key file...") && platform::OpenFileDialog(m_hwnd, "Select a public key file", picked))
+        AddRecipient(ReadSmallText(picked));
+    ImGui::SameLine();
+    if (ImGui::Button("Paste a public key")) {
+        const char* clip = ImGui::GetClipboardText();
+        AddRecipient(clip ? std::string(clip) : std::string());
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    HelpMarker("A public key is a short text starting with -----BEGIN CHAFFVAULT PUBLIC KEY-----, made on the Keys page. "
+               "Before trusting one received by email or message, check its six words with its owner by phone or in "
+               "person: someone could have sent you their own key instead.");
+    if (!p.recipientError.empty()) ColoredText(kRed, p.recipientError);
+    else ImGui::TextDisabled("%d of %d public keys. Files can also be dropped on this window.", (int)p.recipients.size(),
+                             chaff::kMaxRecipients);
+}
+
+void App::ViewPublicKey(const std::string& text)
+{
+    KeysPage& k = m_keys;
+    k.viewed = chaff::DecodePublicKey(text, k.view, &k.viewError);
+}
+
+void App::DrawKeys()
+{
+    if (!PageHeader("Keys", "Your key pair lets people lock files for you without sharing a passphrase.")) {
+        m_screen = Screen::Home;
+        return;
+    }
+    KeysPage& k = m_keys;
+    const float footer = ImGui::GetStyle().ItemSpacing.y;
+    BeginPage("##keys", footer);
+
+    Section("1. Create your keys",
+            "Two files. The public key: give it to anyone who will lock files for you (it cannot unlock anything). "
+            "The private key: keep it, with its passphrase; together they unlock the files locked for you. "
+            "The keys combine X25519 and ML-KEM-768: a file stays safe unless both are broken, including by a "
+            "future quantum computer.");
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Name");
+    ImGui::SameLine(LabelWidth());
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 17.0f);
+    ImGui::InputTextWithHint("##name", "optional, shown with your public key", &k.name);
+    if (k.name.size() > chaff::kMaxKeyNameLen) k.name.resize(chaff::kMaxKeyNameLen);
+    const PasswordFields f = MeasurePasswordFields({ &k.pass }, k.show, true, nullptr);
+    m_neededWidth = std::max(m_neededWidth, f.neededWidth);
+    PasswordRow("Passphrase", "##pass", f.fieldWidth, k.pass, true, k.show, true);
+    ImGui::SetCursorPosX(LabelWidth());
+    ImGui::Checkbox("Show", &k.show);
+    chaff::MainPasswords pw;
+    pw.a = k.pass.Str();
+    const chaff::CheckResult pc = chaff::CheckMainPasswords(pw);
+    ImGui::SetCursorPosX(LabelWidth());
+    if (!k.pass.s[0]) ImGui::TextDisabled("Protects the private key file. Use 7 random words, or press Words.");
+    else if (!pc.ok) ColoredText(kRed, Friendly(pc.message, true));
+    else ColoredText(kGreen, "Strong enough. Write it down: a lost passphrase cannot be recovered.");
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Private key");
+    ImGui::SameLine(LabelWidth());
+    ImGui::BeginGroup();
+    DrawOutput("##priv", k.privOut, k.privEdited, "", "Save the private key as");
+    ImGui::EndGroup();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Public key");
+    ImGui::SameLine(LabelWidth());
+    ImGui::BeginGroup();
+    DrawOutput("##pub", k.pubOut, k.pubEdited, "", "Save the public key as");
+    ImGui::EndGroup();
+    std::string blocker;
+    if (!m_selfTest.Passed()) blocker = "The startup self test failed (" + m_selfTest.failed + ").";
+    else if (!pc.ok) blocker = k.pass.s[0] ? "Choose a stronger passphrase." : "Enter or generate a passphrase.";
+    else if (k.privOut.empty()) blocker = "Choose where to save the private key.";
+    else if (k.pubOut.empty()) blocker = "Choose where to save the public key.";
+    else if (platform::SamePath(k.privOut, k.pubOut) || k.privOut == k.pubOut) blocker = "Save the two keys under different names.";
+    ImGui::SetCursorPosX(LabelWidth());
+    if (BigButton("Create", blocker.empty())) StartCreateKeys();
+    if (!blocker.empty()) {
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(kRed, "%s", blocker.c_str());
+    }
+
+    Section("2. Check a public key",
+            "Shows a public key's name and its six words. Before locking files for someone, compare the words with "
+            "theirs by phone or in person: a key received by email could have been replaced on the way.");
+    if (FileRow("##pubfile", k.pubFile, m_hwnd, "Select a public key file")) ViewPublicKey(ReadSmallText(k.pubFile.path));
+    if (ImGui::Button("Paste a public key")) {
+        const char* clip = ImGui::GetClipboardText();
+        k.pubFile = FilePick();
+        ViewPublicKey(clip ? std::string(clip) : std::string());
+    }
+    if (k.viewed) {
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(KeyLabel(k.view).c_str());
+        ImGui::SameLine();
+        ColoredText(kGreen, k.view.Fingerprint());
+    } else if (!k.viewError.empty()) {
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        ColoredText(kRed, k.viewError);
+    }
+
+    Section("3. Your public key again",
+            "Lost your public key file? It is rebuilt from your private key and its passphrase.");
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Private key");
+    ImGui::SameLine(LabelWidth());
+    ImGui::BeginGroup();
+    FileRow("##privfile", k.privFile, m_hwnd, "Select your private key file");
+    ImGui::EndGroup();
+    const PasswordFields f2 = MeasurePasswordFields({ &k.privPass }, k.privShow, false, nullptr);
+    m_neededWidth = std::max(m_neededWidth, f2.neededWidth);
+    PasswordRow("Passphrase", "##privpass", f2.fieldWidth, k.privPass, true, k.privShow, false);
+    ImGui::SetCursorPosX(LabelWidth());
+    ImGui::Checkbox("Show##priv", &k.privShow);
+    const bool ready = m_selfTest.Passed() && k.privFile.size > 0 && k.privPass.s[0];
+    ImGui::SetCursorPosX(LabelWidth());
+    ImGui::BeginDisabled(!ready || m_job.Active());
+    if (ImGui::Button("Copy the public key")) StartExportPublicKey(false);
+    ImGui::SameLine();
+    if (ImGui::Button("Save the public key as...")) StartExportPublicKey(true);
+    ImGui::EndDisabled();
+    EndPage();
+}
+
+void App::StartCreateKeys()
+{
+    KeysPage& k = m_keys;
+    const std::string name = k.name, privOut = k.privOut, pubOut = k.pubOut;
+    chaff::MainPasswords pw;
+    pw.a = k.pass.Str();
+    auto go = [this, name, privOut, pubOut, pw] {
+        auto pub = std::make_shared<chaff::PublicKey>();
+        m_job.Start("Creating your keys",
+            [=](Job& job) {
+                job.Report("Creating your keys", 0.0);
+                const chaff::PrivateKey key = chaff::PrivateKey::Generate(name);
+                const std::vector<uint8_t> locked = chaff::LockPrivateKey(key, pw);
+                const std::string text = chaff::EncodePublicKey(key.Public());
+                platform::FileSink priv(privOut), pubSink(pubOut);
+                priv.Write(locked.data(), locked.size());
+                pubSink.Write(reinterpret_cast<const uint8_t*>(text.data()), text.size());
+                priv.Commit();
+                pubSink.Commit();
+                *pub = key.Public();
+            },
+            [this, privOut, pubOut, pub] {
+                ShowMessage("Keys created",
+                    "Private key:\n" + privOut + "\nKeep it, and its passphrase, safe. Anyone with both can open the files "
+                    "locked for you; without them, nobody can, not even you.\n\nPublic key:\n" + pubOut +
+                    "\nGive it to the people who will lock files for you. It cannot unlock anything.\n\n"
+                    "Its six words: " + pub->Fingerprint() + "\nTell them these words (by phone or in person) so they "
+                    "can check that the key they received is yours.",
+                    pubOut);
+                platform::SecureWipe(m_keys.pass.s, sizeof(m_keys.pass.s));
+                m_keys.privEdited = m_keys.pubEdited = false;
+                m_keys.privOut.clear();
+                m_keys.pubOut.clear();
+            });
+    };
+    std::string existing;
+    for (const std::string& o : { privOut, pubOut })
+        if (platform::FileExists(o)) existing += (existing.empty() ? "" : "\n") + o;
+    if (!existing.empty()) ConfirmOverwrite(existing, go);
+    else go();
+}
+
+void App::StartExportPublicKey(bool save)
+{
+    KeysPage& k = m_keys;
+    std::string out;
+    if (save && !platform::SaveFileDialog(m_hwnd, "Save the public key as", "public key.txt", out)) return;
+    const std::string keyPath = k.privFile.path;
+    chaff::MainPasswords pw;
+    pw.a = k.privPass.Str();
+    auto text = std::make_shared<std::string>();
+    auto fpr = std::make_shared<std::string>();
+    m_job.Start("Opening the private key",
+        [=](Job& job) {
+            job.Report("Opening the private key", 0.0);
+            const std::vector<uint8_t> file = platform::ReadFileBytes(keyPath, 1024 * 1024);
+            std::unique_ptr<chaff::PrivateKey> key;
+            try {
+                key = std::make_unique<chaff::PrivateKey>(chaff::UnlockPrivateKey(file, pw));
+            } catch (const chaff::Cancelled&) {
+                throw;
+            } catch (const chaff::Error&) {
+                throw chaff::Error("The private key does not open: wrong passphrase, or not a private key file.");
+            }
+            *text = chaff::EncodePublicKey(key->Public());
+            *fpr = key->Public().Fingerprint();
+            if (!out.empty()) {
+                platform::FileSink sink(out);
+                sink.Write(reinterpret_cast<const uint8_t*>(text->data()), text->size());
+                sink.Commit();
+            }
+        },
+        [this, out, text, fpr] {
+            if (out.empty()) {
+                ImGui::SetClipboardText(text->c_str());
+                ShowMessage("Public key copied", "Your public key is on the clipboard: paste it into an email or a "
+                            "message.\n\nIts six words: " + *fpr);
+            } else {
+                ShowMessage("Public key saved", "Your public key:\n" + out + "\n\nIts six words: " + *fpr, out);
+            }
+            platform::SecureWipe(m_keys.privPass.s, sizeof(m_keys.privPass.s));
+        });
+}
+
 void App::ShowMessage(const std::string& title, const std::string& text, const std::string& revealPath)
 {
     m_msgTitle = title;

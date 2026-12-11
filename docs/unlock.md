@@ -30,6 +30,8 @@ Type the passphrase used when locking.
   **Advanced options** and enter them exactly as when locking (same "Use" boxes, same keyfile).
 * **Opening a decoy?** Enter the decoy passwords instead, together with the same password D.
   See [Decoys]({% link decoy.md %}).
+* **Locked for your public key?** Choose **Unlock with: My private key**, select your private key file and
+  type its passphrase. See [Public keys]({% link public-keys.md %}).
 
 ## Step 3: choose where to save
 

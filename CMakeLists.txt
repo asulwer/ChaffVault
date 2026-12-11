@@ -87,10 +87,16 @@ target_link_libraries(argon2 PUBLIC Threads::Threads)
 # ---------------------------------------------------------------------------------------------
 # Engine and its tests.
 # ---------------------------------------------------------------------------------------------
+# ML-KEM-768 (mlkem-native, portable C) and X25519 with Elligator 2 (Monocypher).
+add_library(mlkem STATIC "${CMAKE_SOURCE_DIR}/src/ChaffCore/MlKem.c")
+target_include_directories(mlkem PRIVATE "${CMAKE_SOURCE_DIR}/src/ChaffCore" "${CMAKE_SOURCE_DIR}/external/mlkem-native/mlkem")
+add_library(monocypher STATIC "${CMAKE_SOURCE_DIR}/external/monocypher/src/monocypher.c")
+target_include_directories(monocypher PUBLIC "${CMAKE_SOURCE_DIR}/external/monocypher/src")
+
 file(GLOB CHAFFCORE_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/ChaffCore/*.cpp")
 add_library(chaffcore STATIC ${CHAFFCORE_SOURCES})
 target_include_directories(chaffcore PUBLIC "${CMAKE_SOURCE_DIR}/src/ChaffCore" "${CRYPTOPP_SRC}")
-target_link_libraries(chaffcore PUBLIC cryptopp argon2 Threads::Threads)
+target_link_libraries(chaffcore PUBLIC cryptopp argon2 mlkem monocypher Threads::Threads)
 
 add_executable(CoreTests tests/CoreTests/main.cpp)
 target_link_libraries(CoreTests PRIVATE chaffcore)

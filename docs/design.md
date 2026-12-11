@@ -37,10 +37,12 @@ for confidentiality.
 | Authentication | HMAC-SHA512 and keyed BLAKE2b-512, each truncated to 256 bits (formats 4–6); HMAC-SHA512 alone (formats 1–3) |
 | Compression | DEFLATE (formats 4–6), only when it removes blocks |
 | Shares (optional) | Shamir over GF(2^8), byte-wise over the container, with a SHA-512 check |
+| Public keys (optional) | X25519 (Elligator 2 encoded) + ML-KEM-768, combined with HKDF-SHA512 |
 | Keyed permutations / PRF | AES-256-CTR keystream |
 | Randomness | Windows system RNG mixed with RDSEED/RDRAND through SHA-512, expanded with AES-256-CTR |
 
-Libraries: Crypto++ 8.9.0 with later upstream fixes (commit `5873a73`), Argon2 reference implementation (20190702).
+Libraries: Crypto++ 8.9.0 with later upstream fixes (commit `5873a73`), Argon2 reference implementation (20190702),
+Monocypher 4.0.3 (X25519, Elligator 2) and mlkem-native v2.1.0 (ML-KEM-768), the last two for public keys only.
 
 ## Container layout
 
@@ -187,6 +189,46 @@ Optional, with shares: the shares are hidden in lossless cover files instead of 
 * **Unlock.** One derivation of D, then every PNG/BMP/WAV of the folder tree is read until K valid pieces
   of one lock id are found; gather, then Unlock of the lean container (to memory first).
 
+## Public keys
+
+Optional: a file locked for 1 to 8 public keys instead of passwords. Libraries: X25519 and Elligator 2 from
+Monocypher 4.0.3, ML-KEM-768 from mlkem-native v2.1.0 (portable C backend, no assembly).
+
+* **Key pair.** A 64-byte random seed. HKDF-SHA512 (no salt) expands it: `x25519` → the X25519 secret
+  key, `ml-kem-768` → the FIPS 203 key-generation seed `d || z`. Public key = X25519 public key (32) ||
+  ML-KEM-768 encapsulation key (1184). The private key file is a format 4 container (or the KDF chosen)
+  locked with the passphrase, holding `"CVkey" 01 00 00 || seed || name length || name`.
+* **Public key text.** Base64 of `"CVpk" 01 || key || SHA-512(...)[0..4]` between armour lines, with an
+  optional, unauthenticated `Name:` line. Decoding refuses an encapsulation key that fails the FIPS 203
+  modulus check and an X25519 key of low order. Fingerprint: 128 bits of a labelled SHA-512 of the key,
+  written as six words of the passphrase list (77.5 bits).
+* **File.** `slot[0] || ... || slot[r-1] || container`, slots in random order, the container a format 7
+  container (label `CHV7`) whose `setKey` and `whiteKey` are HKDF-SHA512 of a random 64-byte file key
+  (salt = container salt). There is no memory-hard derivation: the file key is random.
+* **Slot** (1,232 bytes), for public key `(X, EK)`, `id = SHA-512(label || X || EK)`:
+
+  ```
+  (hidden, e)  = Elligator 2 key pair (random)          hidden: 32 uniform bytes
+  ss1          = X25519(e, X)                           refused if all zero
+  (ct, ss2)    = ML-KEM-768.Encaps(EK)
+  ct'          = ct XOR AES-256-CTR(HKDF(ss1, salt = hidden, "hide" || id))
+  K, IV, M     = HKDF(ss1 || ss2, salt = hidden || X, "slot" || id || SHA-512(ct))
+  wrapped      = (fileKey[64] || r || 0[15]) XOR AES-256-CTR(K, IV)
+  slot         = hidden || ct' || wrapped || BLAKE2b-256_M(hidden || ct' || wrapped)
+  ```
+
+  The slot key depends on both shared secrets and binds the X25519 transcript (hidden, X) and the ML-KEM
+  ciphertext: recovering it takes breaking X25519 **and** ML-KEM-768. ML-KEM ciphertexts are not uniform
+  (rounding biases their compressed coefficients), so `ct` is encrypted under `ss1`: the slot is uniform
+  to anyone who cannot break X25519. An attacker who can (a quantum computer) sees `ct` and can tell the
+  file is a public-key file, but still cannot open it.
+* **Unlock.** For slot positions 0..7 (while the file is long enough): `ss1` from the representative,
+  remove the ML-KEM layer, decapsulate (implicit rejection: a slot for someone else gives a pseudorandom
+  secret), check the tag. The matching slot gives the file key and `r`, hence where the container starts;
+  it is then opened like any container, format 7 only. At most 8 X25519 and 8 decapsulations.
+* **Not provided:** sender authentication (anyone with a public key can lock for it), decoys, hidden
+  shares. Fake containers get `r × 1232` random bytes in front.
+
 ## Formats
 
 A format fixes the KDF parameters, the segment size and the domain-separation `label`. Formats are never
@@ -199,6 +241,7 @@ modified after release; new ones are added. Golden containers for each format ar
 | 5 | scrypt N = 2^17, r = 8 (derivation of format 1) | `CHV5` | 2 | optional |
 | 1 | scrypt N = 2^17, r = 8 | frozen legacy bytes | 1 | supported |
 | 6 | Argon2id 1 GiB, t = 3, p = 4 (derivation of format 3) | `CHV6` | 2 | optional |
+| 7 | none: HKDF of the file key carried by the recipient slots | `CHV7` | 2 | public keys only |
 | 3 | Argon2id 1 GiB, t = 3, p = 4 | `CHV3` | 1 | supported |
 
 Lock uses the first format with the chosen KDF (4, 5 or 6). Unlock tries the formats in this order (default

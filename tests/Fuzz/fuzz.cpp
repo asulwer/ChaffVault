@@ -17,6 +17,9 @@
 //   4  hidden shares: the input as a cover file (PNG, BMP, WAV parsers): Probe and Load must fail
 //      cleanly or give a cover in which looking for a piece works, and which saves and loads back
 //      with the same samples. The input is also opened as a lean container: fail cleanly.
+//   5  public keys: the input as public key text (decoded keys must encode and decode back to the
+//      same key), as a file locked for a key (fail cleanly), and as damage to a fixed file locked
+//      for two keys (fail or return exactly the original data, for both keys).
 // Any violation calls abort(), which libFuzzer reports with the input that caused it.
 #include "ChaffCore.h"
 #include "Internal.h"
@@ -85,6 +88,8 @@ CipherSuite SuiteFrom(uint8_t a, uint8_t b)
 }
 
 std::unique_ptr<HiddenKey> g_hiddenKey;
+std::unique_ptr<PrivateKey> g_keyA, g_keyB;
+std::vector<uint8_t> g_keyContainer;
 std::vector<uint8_t> g_fixedPlain;
 std::vector<uint8_t> g_fixedContainer;
 
@@ -98,13 +103,21 @@ extern "C" int LLVMFuzzerInitialize(int*, char***)
     o.noiseIndex = 3;
     g_fixedContainer = Lock(g_fixedPlain, Main(), DecoyPasswords(), nullptr, o);
     g_hiddenKey = std::make_unique<HiddenKey>(Main().EffD());
+    g_keyA = std::make_unique<PrivateKey>(PrivateKey::Generate("A"));
+    g_keyB = std::make_unique<PrivateKey>(PrivateKey::Generate("B"));
+    {
+        VectorSource src(g_fixedPlain);
+        VectorSink sink;
+        LockForRecipients(src, sink, { g_keyA->Public(), g_keyB->Public() }, o);
+        g_keyContainer = sink.bytes;
+    }
     return 0;
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
 {
     if (size == 0) return 0;
-    const int mode = data[0] % 5;
+    const int mode = data[0] % 6;
     ++data;
     --size;
 
@@ -177,6 +190,36 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
             UnlockLean(src, out, Main());
         } catch (const Error&) {
         }
+        return 0;
+    }
+
+    if (mode == 5) {
+        PublicKey k;
+        if (DecodePublicKey(std::string(reinterpret_cast<const char*>(data), size), k)) {
+            PublicKey again;
+            Require(DecodePublicKey(EncodePublicKey(k), again) && again == k && again.name == k.name,
+                    "a decoded public key does not encode back");
+        }
+        auto open = [](const std::vector<uint8_t>& c, const PrivateKey& key, std::vector<uint8_t>& out) {
+            try {
+                VectorSource src(c);
+                VectorSink sink;
+                UnlockWithKey(src, sink, key);
+                out = sink.bytes;
+                return true;
+            } catch (const Error&) {
+                return false;
+            }
+        };
+        std::vector<uint8_t> out;
+        open(std::vector<uint8_t>(data, data + size), *g_keyA, out);
+        std::vector<uint8_t> c = g_keyContainer;
+        for (size_t i = 0; i + 3 <= size; i += 3) {
+            const size_t pos = ((size_t)data[i + 1] << 8 | data[i + 2]) * 7 % c.size();
+            c[pos] ^= (uint8_t)(1u << (data[i] & 7));
+        }
+        for (const PrivateKey* key : { g_keyA.get(), g_keyB.get() })
+            if (open(c, *key, out)) Require(out == g_fixedPlain, "a damaged file opened with other data");
         return 0;
     }
 

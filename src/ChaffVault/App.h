@@ -1,6 +1,7 @@
 // ChaffVault user interface (Dear ImGui): a Home screen with two guided tasks (Lock a file,
 // Unlock a file). Locking can also write the locked file as shares and create fake containers;
-// unlocking can read from shares. Shares can also be hidden in pictures and sounds. "Advanced options" reveals the expert settings;
+// unlocking can read from shares. Shares can also be hidden in pictures and sounds. A file can also be locked for
+// people's public keys and unlocked with a private key (Keys page). "Advanced options" reveals the expert settings;
 // when it is off, safe defaults are used and the hidden settings are ignored.
 #pragma once
 
@@ -67,7 +68,10 @@ struct LockPage {
     std::string hideOut;           // folder receiving the copies that hold the shares
     std::vector<hidden::CoverEntry> covers;   // usable files of coverFolder, largest first
     std::string coversListed;      // the coverFolder `covers` was listed for
-    bool Hiding(bool advanced) const { return advanced && split && hide; }
+    bool useKeys = false;          // lock for public keys instead of a passphrase
+    std::vector<chaff::PublicKey> recipients;
+    std::string recipientError;    // why the last public key could not be added
+    bool Hiding(bool advanced) const { return advanced && split && hide && !useKeys; }
 };
 
 struct UnlockPage {
@@ -81,9 +85,33 @@ struct UnlockPage {
     std::string syncCheckedFolder; // folder of `out` last checked for cloud sync
     std::string syncedBy;          // its sync client, or empty
     SetupState setup;
+    bool withKey = false;          // unlock with a private key instead of a passphrase
+    FilePick keyFile;              // the private key file
+    PasswordBuf keyPass;           // its passphrase
+    bool keyShow = false;
+    bool WithKey() const { return withKey && !fromHidden; }
 };
 
-enum class Screen { Home, Lock, Unlock, About };
+struct KeysPage {
+    // Create a key pair.
+    std::string name;
+    PasswordBuf pass;
+    bool show = false;
+    std::string privOut, pubOut;
+    bool privEdited = false, pubEdited = false;
+    // Check a public key.
+    FilePick pubFile;
+    bool viewed = false;
+    chaff::PublicKey view;
+    std::string viewError;
+    // The public key again, from the private key.
+    FilePick privFile;
+    PasswordBuf privPass;
+    bool privShow = false;
+    void Wipe();
+};
+
+enum class Screen { Home, Lock, Unlock, Keys, About };
 
 class App {
 public:
@@ -106,6 +134,7 @@ private:
     void DrawAbout();
     void DrawLock();
     void DrawUnlock();
+    void DrawKeys();
     bool PageHeader(const char* title, const char* subtitle);   // false = back to Home
     bool BeginPage(const char* id, float footer);   // scroll-free child holding a page's content
     void EndPage();                                 // records how much height the content needed
@@ -113,6 +142,8 @@ private:
     // Shared sections
     void DrawPassphrase(SetupState& s, bool forLock);
     void DrawKeyfile(SetupState& s, bool forLock);
+    void DrawRecipients();
+    void AddRecipient(const std::string& text);   // public key text, from a file or the clipboard
     // `existsNote` false: the caller tells itself whether the files it will create exist.
     void DrawOutput(const char* id, std::string& out, bool& edited, const std::string& suggestion,
                     const char* dialogTitle, bool existsNote = true);
@@ -124,6 +155,9 @@ private:
     void StartHiddenLock(const chaff::LockOptions& opt);
     void StartUnlock();
     void StartHiddenUnlock();
+    void StartCreateKeys();
+    void StartExportPublicKey(bool save);
+    void ViewPublicKey(const std::string& text);
     void ConfirmOverwrite(const std::string& path, std::function<void()> go);
 
     // Modals
@@ -142,6 +176,7 @@ private:
     chaff::SelfTestResult m_selfTest; // run at startup; locking and unlocking are refused if it failed
     LockPage m_lock;
     UnlockPage m_unlock;
+    KeysPage m_keys;
 
     Job m_job;
 
