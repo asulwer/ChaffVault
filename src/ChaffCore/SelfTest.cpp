@@ -11,6 +11,9 @@
 //   Camellia-256   RFC 3713 appendix A
 //   ARIA-256       Crypto++ TestData/aria.dat
 //   CAST-256       RFC 2612 appendix B
+//   Threefish-512  Skein 1.3 golden KAT internals (Crypto++ TestVectors/threefish.txt, vectors 7 and 8)
+//   LEA-256        LEA reference vectors, lea_vs.c (Crypto++ TestVectors/lea.txt)
+//   Kalyna-256/512 Kalyna reference implementation (Crypto++ TestVectors/kalyna.txt)
 //   XChaCha20      draft-irtf-cfrg-xchacha A.2 (304 keystream bytes; SHA-512 of them stored)
 //   XSalsa20       NaCl (naclcrypto-20090308) via Crypto++ TestVectors/salsa.txt (139 bytes)
 //   SHA-512        FIPS 180-2 ("abc", one million "a")
@@ -40,6 +43,9 @@
 #include "chacha.h"
 #include "filters.h"
 #include "hkdf.h"
+#include "kalyna.h"
+#include "lea.h"
+#include "threefish.h"
 #include "osrng.h"
 #include "salsa.h"
 #include "scrypt.h"
@@ -110,21 +116,39 @@ bool BlockKat(const char* key, const char* plain, const char* cipher)
 {
     const Bytes k = Hex(key), p = Hex(plain), c = Hex(cipher);
     typename C::Encryption e(k.data(), k.size());
-    byte out[16];
+    byte out[C::BLOCKSIZE];
     e.ProcessBlock(p.data(), out);
-    return std::memcmp(out, c.data(), 16) == 0;
+    return p.size() == C::BLOCKSIZE && c.size() == C::BLOCKSIZE && std::memcmp(out, c.data(), C::BLOCKSIZE) == 0;
 }
 
-// CTR as the engine uses it (CTR_Mode, 16-byte IV, whole-block big-endian counter) against the
+// Threefish-512 with a tweak (the engine leaves it zero; this vector checks the key schedule fully).
+bool ThreefishTweakKat()
+{
+    const Bytes k = Hex("101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f"
+                        "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f");
+    const Bytes t = Hex("000102030405060708090a0b0c0d0e0f");
+    const Bytes p = Hex("fffefdfcfbfaf9f8f7f6f5f4f3f2f1f0efeeedecebeae9e8e7e6e5e4e3e2e1e0"
+                        "dfdedddcdbdad9d8d7d6d5d4d3d2d1d0cfcecdcccbcac9c8c7c6c5c4c3c2c1c0");
+    const Bytes c = Hex("e304439626d45a2cb401cad8d636249a6338330eb06d45dd8b36b90e97254779"
+                        "272a0a8d99463504784420ea18c9a725af11dffea10162348927673d5c1caf3d");
+    Threefish512::Encryption e;
+    e.SetKey(k.data(), k.size(), MakeParameters(Name::Tweak(), ConstByteArrayParameter(t.data(), t.size(), false)));
+    byte out[64];
+    e.ProcessBlock(p.data(), out);
+    return std::memcmp(out, c.data(), 64) == 0;
+}
+
+// CTR as the engine uses it (CTR_Mode, one-block IV, whole-block big-endian counter) against the
 // one-block encryption the known answer covers: in one call (the processor's multi-block path) and
 // in uneven pieces. The IV ends near 2^32 so the counter carries across a 32-bit word.
 template <class C>
 bool CtrMatchesBlocks()
 {
-    const Bytes key = Pattern(32, 7, 1);
-    Bytes iv = Pattern(16, 13, 5);
-    iv[12] = iv[13] = iv[14] = 0xFF;
-    iv[15] = 0xF0;
+    constexpr size_t B = C::BLOCKSIZE;
+    const Bytes key = Pattern(C::MAX_KEYLENGTH, 7, 1);   // the size the engine uses
+    Bytes iv = Pattern(B, 13, 5);
+    iv[B - 4] = iv[B - 3] = iv[B - 2] = 0xFF;
+    iv[B - 1] = 0xF0;
     constexpr size_t kLen = 4096;
 
     Bytes bulk(kLen, 0);
@@ -141,11 +165,11 @@ bool CtrMatchesBlocks()
 
     Bytes single(kLen);
     typename C::Encryption e(key.data(), key.size());
-    byte counter[16];
-    std::memcpy(counter, iv.data(), 16);
-    for (size_t off = 0; off < kLen; off += 16) {
+    byte counter[B];
+    std::memcpy(counter, iv.data(), B);
+    for (size_t off = 0; off < kLen; off += B) {
         e.ProcessBlock(counter, single.data() + off);
-        IncrementCounterByOne(counter, 16);
+        IncrementCounterByOne(counter, (unsigned)B);
     }
     return bulk == single && pieces == single;
 }
@@ -490,12 +514,32 @@ SelfTestResult RunSelfTest()
         "2342bb9efa38542cbed0ac83940ac2988d7c47ce264908461cc1b5137ae6b604",
         "00000000000000000000000000000000", "4f6a2038286897b9c9870136553317fa"); });
 
+    t.Run("Threefish-512", [] { return BlockKat<Threefish512>(
+        "0000000000000000000000000000000000000000000000000000000000000000"
+        "0000000000000000000000000000000000000000000000000000000000000000",
+        "0000000000000000000000000000000000000000000000000000000000000000"
+        "0000000000000000000000000000000000000000000000000000000000000000",
+        "b1a2bbc6ef6025bc40eb3822161f36e375d1bb0aee3186fbd19e47c5d479947b"
+        "7bc2f8586e35f0cff7e7f03084b0b7b1f1ab3961a580a3e97eb41ea14a6d7bbe"); });
+    t.Run("Threefish-512 tweak", ThreefishTweakKat);
+    t.Run("LEA-256", [] { return BlockKat<LEA>(
+        "4f6779e2bd1e9319c63015acffefd7a791f0ed59df1b700769fe82e2f0668c35",
+        "dc31cae3da5e0a11c966b020d7cffede", "eda2042098f667e857a02db8caa7dff2"); });
+    t.Run("Kalyna-256/512", [] { return BlockKat<Kalyna256>(
+        "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+        "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+        "606990e9e6b7b67a4bd6d893d72268b78e02c83c3cd7e102fd2e74a8fdfe5dd9"); });
+
     t.Run("AES-256 CTR", CtrMatchesBlocks<AES>);
     t.Run("Serpent-256 CTR", CtrMatchesBlocks<Serpent>);
     t.Run("Twofish-256 CTR", CtrMatchesBlocks<Twofish>);
     t.Run("Camellia-256 CTR", CtrMatchesBlocks<Camellia>);
     t.Run("ARIA-256 CTR", CtrMatchesBlocks<ARIA>);
     t.Run("CAST-256 CTR", CtrMatchesBlocks<CAST256>);
+    t.Run("Threefish-512 CTR", CtrMatchesBlocks<Threefish512>);
+    t.Run("LEA-256 CTR", CtrMatchesBlocks<LEA>);
+    t.Run("Kalyna-256/512 CTR", CtrMatchesBlocks<Kalyna256>);
 
     t.Run("XChaCha20", [] { return StreamKat<XChaCha20>(
         "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",

@@ -9,9 +9,10 @@ day). Every version opens files locked by all older versions; see
 Hidden shares: the shares of a locked file can be hidden inside copies of your own photos (PNG, BMP) or
 recordings (WAV), so that nothing shows they exist. Public keys: a file can be locked for people's public
 keys, with no passphrase to share, and stays safe against future quantum computers. Security keys: a
-YubiKey or another FIDO2 key can be required to unlock a file or a private key. Files locked by
-earlier versions open unchanged. Hidden shares and files locked for public keys need this version or later
-to unlock; other files locked by this version open in 2026.12.02.1 and later.
+YubiKey or another FIDO2 key can be required to unlock a file or a private key. Three more ciphers can be
+chosen for the cascade. Files locked by earlier versions open unchanged. Hidden shares, files locked for
+public keys and files using a new cipher need this version or later to unlock; other files locked by this
+version open in 2026.12.02.1 and later.
 
 ### Added
 - **Hide the shares in pictures or sounds** (Lock page, Advanced options, with Write as shares). Each share
@@ -35,8 +36,13 @@ to unlock; other files locked by this version open in 2026.12.02.1 and later.
   nothing about the key is stored in the file, and a file locked on Windows opens on Linux with the same
   key. Without the key the file cannot be opened. See
   [Security keys](https://asulwer.github.io/ChaffVault/hardware-key.html).
+- **Three more ciphers** for the cascade (Advanced options): **Threefish-512** (the block cipher of Skein,
+  a SHA-3 finalist, with a 512-bit key and block), **LEA-256** (Korean standard, ISO/IEC 29192-2) and
+  **Kalyna-256/512** (Ukrainian standard DSTU 7624). Each has a key of at least 256 bits, a block of at least
+  128 bits and no known practical attack; as every layer has its own key, a cascade is never weaker for
+  including one. The default stays AES-256 + Serpent-256 + XChaCha20.
 - **Startup self test** also checks ML-KEM-768 (NIST and Wycheproof vectors), X25519 (RFC 7748) and
-  Elligator 2.
+  Elligator 2, and Threefish-512, LEA-256 and Kalyna-256/512 (reference vectors, one block and CTR).
 - New libraries, for public keys only: [mlkem-native](https://github.com/pq-code-package/mlkem-native)
   v2.1.0 (ML-KEM-768) and [Monocypher](https://monocypher.org) 4.0.3 (X25519 and Elligator 2). On Linux,
   the system's [libfido2](https://developers.yubico.com/libfido2/) for security keys (Windows uses its own

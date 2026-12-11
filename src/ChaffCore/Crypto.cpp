@@ -14,6 +14,9 @@
 #include "camellia.h"
 #include "aria.h"
 #include "cast.h"
+#include "kalyna.h"
+#include "lea.h"
+#include "threefish.h"
 #include "chacha.h"
 #include "salsa.h"
 
@@ -35,6 +38,9 @@ const std::vector<CipherInfo>& AvailableCiphers()
         { 6, "CAST-256",     "Feistel, CTR" },
         { 7, "XChaCha20",    "ARX stream" },
         { 8, "XSalsa20",     "ARX stream" },
+        { 9, "Threefish-512", "ARX, CTR" },
+        { 10, "LEA-256",      "ARX, CTR" },
+        { 11, "Kalyna-256/512", "SPN, CTR" },
     };
     return list;
 }
@@ -374,13 +380,21 @@ bool DecodeDescriptor(const byte in[kDescriptorSize], const StreamKeys& keys, Ci
 // =============================================================================================
 namespace {
 
+// CTR with an IV of one block (16 bytes for the 128-bit ciphers, 32 for Kalyna-256, 64 for
+// Threefish-512), the whole block counting up big-endian. Threefish's tweak stays zero: the key is
+// already unique to the file, layer and cipher.
 template <class C>
 std::unique_ptr<SymmetricCipher> MakeCtr(const SecByteBlock& key, const SecByteBlock& iv)
 {
     auto p = std::make_unique<typename CTR_Mode<C>::Encryption>();
-    p->SetKeyWithIV(key, key.size(), iv, 16);
+    p->SetKeyWithIV(key, key.size(), iv, C::BLOCKSIZE);
     return p;
 }
+
+// Key and IV bytes each cipher takes. Ciphers 1-8 keep the sizes of the first release (the IV is
+// derived as 24 bytes; the block ciphers use the first 16).
+size_t LayerKeySize(int id) { return id == 9 || id == 11 ? 64 : 32; }
+size_t LayerIvSize(int id) { return id == 9 ? 64 : id == 11 ? 32 : 24; }
 
 template <class C>
 std::unique_ptr<SymmetricCipher> MakeStream(const SecByteBlock& key, const SecByteBlock& iv)
@@ -398,8 +412,8 @@ Cascade::Cascade(const CipherSuite& suite, const StreamKeys& keys, const byte* s
         const int id = suite.layers[slot];
         if (!id) continue;
         const std::string base = "layer/" + std::to_string(slot) + "/" + std::to_string(id);
-        const SecByteBlock key = Expand(keys.layerSeed, salt, f, base + "/key", 32);
-        const SecByteBlock iv  = Expand(keys.layerSeed, salt, f, base + "/iv", 24);
+        const SecByteBlock key = Expand(keys.layerSeed, salt, f, base + "/key", LayerKeySize(id));
+        const SecByteBlock iv  = Expand(keys.layerSeed, salt, f, base + "/iv", LayerIvSize(id));
         switch (id) {
         case 1: m_layers.push_back(MakeCtr<AES>(key, iv)); break;
         case 2: m_layers.push_back(MakeCtr<Serpent>(key, iv)); break;
@@ -409,6 +423,9 @@ Cascade::Cascade(const CipherSuite& suite, const StreamKeys& keys, const byte* s
         case 6: m_layers.push_back(MakeCtr<CAST256>(key, iv)); break;
         case 7: m_layers.push_back(MakeStream<XChaCha20>(key, iv)); break;
         case 8: m_layers.push_back(MakeStream<XSalsa20>(key, iv)); break;
+        case 9: m_layers.push_back(MakeCtr<Threefish512>(key, iv)); break;
+        case 10: m_layers.push_back(MakeCtr<LEA>(key, iv)); break;
+        case 11: m_layers.push_back(MakeCtr<Kalyna256>(key, iv)); break;
         default: throw Error("Unknown cipher in the selection.");
         }
     }
