@@ -299,6 +299,7 @@ void LockImpl(ByteSource& data, ByteSource* decoyData, ByteSink& out,
         const CheckResult mainCheck = CheckMainPasswords(main);
         if (!mainCheck.ok) throw Error(mainCheck.message);
     }
+    const std::vector<uint8_t> keyMaterial = preset ? std::vector<uint8_t>{} : KeyMaterial(main);
     std::string why;
     if (!IsValidSuite(opt.mainSuite, &why)) throw Error("Main encryption: " + why);
 
@@ -354,7 +355,7 @@ void LockImpl(ByteSource& data, ByteSource* decoyData, ByteSink& out,
             fDecoy = std::async(policy, [&] {
                 return DeriveSetMaster(spec, salt, decoy.EffA(), decoy.EffB(), decoy.EffC(), D, {});
             });
-        mainMaster = DeriveSetMaster(spec, salt, main.EffA(), main.EffB(), main.EffC(), D, main.keyfile);
+        mainMaster = DeriveSetMaster(spec, salt, main.EffA(), main.EffB(), main.EffC(), D, keyMaterial);
         whiteMaster = fWhite.get();
         if (useDecoy) decoyMaster = fDecoy.get();
     }
@@ -463,6 +464,7 @@ UnlockInfo UnlockImpl(ByteSource& locked, ByteSink& out, const MainPasswords& pa
         const CheckResult check = CheckUnlockPasswords(passwords);
         if (!check.ok) throw Error(check.message);
     }
+    const std::vector<uint8_t> keyMaterial = preset ? std::vector<uint8_t>{} : KeyMaterial(passwords);
 
     const uint64_t blocks = (size - kSaltSize) / kBlockSize;   // the tail is ignored
 
@@ -522,7 +524,7 @@ UnlockInfo UnlockImpl(ByteSource& locked, ByteSink& out, const MainPasswords& pa
                     auto fWhite = std::async(RunKdfsInParallel(spec) ? std::launch::async : std::launch::deferred,
                                              [&] { return DeriveWhiteMaster(spec, salt, D); });
                     master = DeriveSetMaster(spec, salt, passwords.EffA(), passwords.EffB(), passwords.EffC(), D,
-                                             passwords.keyfile);
+                                             keyMaterial);
                     whiteMaster = fWhite.get();
                     derivedOk = true;
                 } catch (const KdfMemoryError&) {

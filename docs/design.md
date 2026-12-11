@@ -70,6 +70,9 @@ whiteKey= KDF(D,      salt || kdfLabel || "/whiten/" || kdfId)        -> 64 byte
 keyfileDigest = SHA-512(fixedLabel || keyfile contents)                 (empty if no keyfile)
 ```
 
+With a [security key]({% link hardware-key.md %}), `keyfileDigest` is replaced by the digest of the key's
+hmac-secret answer, or by both combined when a keyfile is used too; the format is unchanged.
+
 Disabled passwords B, C, D are replaced by A. `label` and `id` identify the container format (see
 [formats](#formats)); `kdfLabel` and `kdfId` are the format's own, except for formats 4–6, which reuse those
 of formats 2, 1 and 3 so that one derivation tries both formats of a pair. From `setKey`, HKDF-SHA512

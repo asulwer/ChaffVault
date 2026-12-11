@@ -218,7 +218,8 @@ CheckResult CheckMainPasswords(const MainPasswords& m)
     if (m.enableB) distinct.push_back(&m.b);
     if (m.enableC) distinct.push_back(&m.c);
     if (m.enableD) distinct.push_back(&m.d);
-    r.setBits = SetBits(distinct) + (m.keyfile.empty() ? 0.0 : KeyfileBits(m.keyfileSize));
+    const double keyfileBits = m.keyfile.empty() ? 0.0 : KeyfileBits(m.keyfileSize);
+    r.setBits = SetBits(distinct) + std::max(keyfileBits, m.hardwareKey.empty() ? 0.0 : kKeyfileBits);
 
     if (!CheckTriple("Main", m.a, m.b, m.c, m.enableB, m.enableC, r)) return r;
     if (!m.keyfile.empty() && m.keyfileSize > 0 && m.keyfileSize < kMinKeyfileSize) {
@@ -358,6 +359,59 @@ std::vector<uint8_t> FinishKeyfileHash(CryptoPP::SHA512& h)
     return d;
 }
 } // namespace
+
+namespace {
+// Frozen labels: changing them would make every container locked with a security key unreadable.
+const char kHardwarePrfLabel[] = "ChaffVault hardware key v1";
+const char kHardwareDigestLabel[] = "ChaffVault hardware key v1/answer";
+const char kKeyfileAndHardwareLabel[] = "ChaffVault keyfile + hardware key v1";
+
+std::vector<uint8_t> Sha512Of(std::initializer_list<std::pair<const void*, size_t>> parts)
+{
+    CryptoPP::SHA512 h;
+    for (const auto& p : parts) h.Update(static_cast<const CryptoPP::byte*>(p.first), p.second);
+    std::vector<uint8_t> d(CryptoPP::SHA512::DIGESTSIZE);
+    h.Final(d.data());
+    return d;
+}
+} // namespace
+
+std::vector<uint8_t> HardwareKeyPrfInput()
+{
+    std::vector<uint8_t> d(CryptoPP::SHA256::DIGESTSIZE);
+    CryptoPP::SHA256().CalculateDigest(d.data(), reinterpret_cast<const CryptoPP::byte*>(kHardwarePrfLabel),
+                                       sizeof(kHardwarePrfLabel) - 1);
+    return d;
+}
+
+std::vector<uint8_t> HardwareKeySalt(const std::vector<uint8_t>& prfInput)
+{
+    static const char kPrf[] = "WebAuthn PRF";   // includes the 0x00 separator
+    CryptoPP::SHA256 h;
+    h.Update(reinterpret_cast<const CryptoPP::byte*>(kPrf), sizeof(kPrf));
+    h.Update(prfInput.data(), prfInput.size());
+    std::vector<uint8_t> d(CryptoPP::SHA256::DIGESTSIZE);
+    h.Final(d.data());
+    return d;
+}
+
+std::vector<uint8_t> HardwareKeyDigest(const uint8_t secret[kHardwareSecretSize])
+{
+    return Sha512Of({ { kHardwareDigestLabel, sizeof(kHardwareDigestLabel) - 1 }, { secret, kHardwareSecretSize } });
+}
+
+namespace detail {
+std::vector<uint8_t> KeyMaterial(const MainPasswords& m)
+{
+    if (m.hardwareKey.empty()) return m.keyfile;
+    if (m.hardwareKey.size() != CryptoPP::SHA512::DIGESTSIZE ||
+        std::all_of(m.hardwareKey.begin(), m.hardwareKey.end(), [](uint8_t b) { return b == 0; }))
+        throw Error("The security key was not read.");
+    if (m.keyfile.empty()) return m.hardwareKey;
+    return Sha512Of({ { kKeyfileAndHardwareLabel, sizeof(kKeyfileAndHardwareLabel) - 1 },
+                      { m.keyfile.data(), m.keyfile.size() }, { m.hardwareKey.data(), m.hardwareKey.size() } });
+}
+} // namespace detail
 
 std::vector<uint8_t> KeyfileDigest(const std::vector<uint8_t>& content)
 {

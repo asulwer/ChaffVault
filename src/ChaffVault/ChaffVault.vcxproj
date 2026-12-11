@@ -55,6 +55,7 @@
   <ItemGroup>
     <ClInclude Include="App.h" />
     <ClInclude Include="Hardening.h" />
+    <ClInclude Include="HardwareKey.h" />
     <ClInclude Include="HiddenFolder.h" />
     <ClInclude Include="Job.h" />
     <ClInclude Include="Platform.h" />
@@ -62,6 +63,7 @@
   <ItemGroup>
     <ClCompile Include="App.cpp" />
     <ClCompile Include="Hardening.cpp" />
+    <ClCompile Include="HardwareKey.cpp" />
     <ClCompile Include="HiddenFolder.cpp" />
     <ClCompile Include="Job.cpp" />
     <ClCompile Include="main.cpp" />

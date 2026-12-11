@@ -87,6 +87,11 @@ no longer be opened.
 Good keyfiles: one made with **Create…** (or another file of random data made for this purpose), kept
 on a USB stick and backed up.
 
+## Security key (Advanced options)
+
+A FIDO2 security key can be required too: it works like a keyfile that cannot be copied, and adds the same
+128 bits. See [Security keys]({% link hardware-key.md %}).
+
 ## Clipboard
 
 Text copied from ChaffVault is wiped from the Windows clipboard after 30 seconds (unless you copied

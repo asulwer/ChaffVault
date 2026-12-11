@@ -14,7 +14,7 @@ nav_order: 13
 * **Windows**: Windows 10/11, 64-bit, and **Visual Studio 2026** with the **Desktop development with
   C++** workload (MSVC toolset v145 and a Windows 10/11 SDK).
 * **Linux**: Debian 12+ or Ubuntu 22.04+ (GCC 11 or later), CMake 3.16+ and SDL 2
-  (`sudo apt install build-essential cmake libsdl2-dev git`).
+  (`sudo apt install build-essential cmake libsdl2-dev libfido2-dev git`).
 * Git.
 
 ## Get the code

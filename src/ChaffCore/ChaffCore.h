@@ -116,6 +116,9 @@ struct MainPasswords {
     // 8 bits per byte, at most kKeyfileBits. 0 means not known and gives the full credit.
     // It is not part of the key: only CheckMainPasswords reads it.
     uint64_t keyfileSize = 0;
+    // HardwareKeyDigest() of the security key's answer, empty if none. Counts like a keyfile of
+    // kKeyfileBits; with a keyfile too, both are needed.
+    std::vector<uint8_t> hardwareKey;
 
     // Disabled passwords are replaced by password A.
     const std::string& EffA() const { return a; }
@@ -171,6 +174,17 @@ std::vector<uint8_t> KeyfileDigest(ByteSource& content, Progress* progress = nul
 double KeyfileBits(uint64_t size);
 // Contents for a new keyfile: kKeyfileSize random bytes (as many bits as the keyfile digest holds).
 std::vector<uint8_t> GenerateKeyfile();
+
+// Hardware key: a FIDO2 security key's hmac-secret answer acts as a keyfile that cannot be copied.
+// The key answers HMAC-SHA-256(its secret, salt); the salt is fixed, so the answer is the same each time.
+constexpr size_t kHardwareSecretSize = 32;
+// The WebAuthn PRF input ChaffVault sends (Windows turns it into the salt itself).
+std::vector<uint8_t> HardwareKeyPrfInput();
+// The hmac-secret salt for a PRF input, as WebAuthn defines it: SHA-256("WebAuthn PRF" || 0x00 || input).
+// Sent as is through libfido2 (Linux), so both systems get the same answer.
+std::vector<uint8_t> HardwareKeySalt(const std::vector<uint8_t>& prfInput);
+// What goes into MainPasswords::hardwareKey for the key's answer.
+std::vector<uint8_t> HardwareKeyDigest(const uint8_t secret[kHardwareSecretSize]);
 
 // ---------------------------------------------------------------------------------------------
 // Self test (SelfTest.cpp)

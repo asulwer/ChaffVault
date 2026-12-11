@@ -1,0 +1,75 @@
+---
+title: Security keys
+nav_order: 7.8
+---
+
+# Security keys
+{: .no_toc }
+
+1. TOC
+{:toc}
+
+A **FIDO2 security key** (YubiKey 5, Nitrokey 3, SoloKey, Google Titan and others) can be required, with
+the passphrase, to open a locked file or a private key. It works like a [keyfile]({% link passphrases.md %}#keyfile-advanced-options)
+that cannot be copied: the key keeps its secret on its own chip and never gives it out. Without the key
+plugged in, its PIN and a touch, the file does not open, even with the right passphrase.
+
+Nothing about the key is written in the locked file: like every ChaffVault file, it looks like random bytes.
+
+## Set up the key once
+
+On the **Keys** page, section *4. Security key*, press **Set up a security key…**. Windows (or, on Linux,
+the PIN field) asks for the key's **PIN** (Windows offers to create one if the key has none) and to
+**touch** the key. ChaffVault keeps one entry on the key: one of its passkey slots, named *ChaffVault*.
+
+**Test it** asks the key for its answer, to check that it is set up and works.
+
+{: .warning }
+Setting up the same key again **replaces** its ChaffVault entry, and so does resetting the key: the files
+locked with the old entry can no longer be opened.
+
+## Use it
+
+* **Lock a file:** turn on *Advanced options* and tick **Security key: Also require my security key**,
+  under the keyfile. It can be combined with a keyfile; then both are needed.
+* **Unlock it:** turn on *Advanced options* and tick **It also needs my security key**.
+* **Private key:** on the Keys page, tick **Also require my security key** when creating your keys. Then
+  tick **It also needs my security key** under your private key on the Unlock page (*Unlock with: My
+  private key*) and in *Your public key again*.
+
+Windows shows its own window to insert the key, enter the PIN and touch it. On Linux, ChaffVault asks for
+the PIN, then shows *Touch your security key*.
+
+## Do not lose the key
+
+{: .warning }
+A file locked with a security key **cannot be opened without that key**. A second key does not replace it:
+each key has its own secret, which cannot be copied. Keep the original file (or a copy locked without the
+security key) somewhere safe if losing the key would be a problem.
+
+## Requirements
+
+* A FIDO2 key that supports the **hmac-secret** extension (most FIDO2 keys do; U2F-only keys do not) and
+  has a **PIN**.
+* **Windows 11** (or Windows 10 with a recent update): Windows' own security-key support is used, nothing
+  is installed.
+* **Linux:** the *libfido2* library (installed with the ChaffVault package). If the key is not found while
+  plugged in, install the package `libu2f-udev` and plug the key in again. To set a PIN on Linux:
+  `fido2-token -S /dev/hidrawN` (package `fido2-tools`).
+
+A file locked on Windows opens on Linux with the same key, and the other way round.
+
+## How it works
+
+ChaffVault asks the key for its **hmac-secret** answer: HMAC-SHA-256 of a secret that never leaves the key
+and a fixed input, with the PIN verified. The input is the WebAuthn PRF value
+`SHA-256("ChaffVault hardware key v1")`; Windows turns it into the salt
+`SHA-256("WebAuthn PRF" || 0x00 || input)`, and ChaffVault does the same on Linux, so both systems get the
+same 32-byte answer. It becomes `SHA-512("ChaffVault hardware key v1/answer" || answer)` and takes the
+place of the keyfile digest in the [key schedule]({% link design.md %}#key-schedule); with a keyfile too,
+the two are combined as `SHA-512("ChaffVault keyfile + hardware key v1" || keyfileDigest || hardwareDigest)`.
+The file format does not change.
+
+The key's entry is a discoverable credential (relying party `chaffvault`, a fixed user id), so the locked
+file holds no credential id. Because the input is fixed, the answer is the same for every file: like a
+keyfile, it is a second factor that only the key can produce, not a per-file secret.

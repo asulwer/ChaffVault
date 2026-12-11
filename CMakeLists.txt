@@ -1,6 +1,6 @@
 # Linux build (Debian, Ubuntu, Kubuntu). On Windows, build ChaffVault.slnx with Visual Studio instead.
 #
-#   sudo apt install build-essential cmake libsdl2-dev
+#   sudo apt install build-essential cmake libsdl2-dev libfido2-dev
 #   cmake -B build -DCMAKE_BUILD_TYPE=Release [-DCHAFFVAULT_VERSION=yyyy.MM.dd[.N]]
 #   cmake --build build -j
 #
@@ -115,9 +115,13 @@ target_include_directories(imgui PUBLIC ${IMGUI} ${IMGUI}/backends)
 target_link_libraries(imgui PUBLIC SDL2::SDL2 OpenGL::GL ${CMAKE_DL_LIBS})
 
 set(APP "${CMAKE_SOURCE_DIR}/src/ChaffVault")
-add_library(chaffplatform STATIC ${APP}/Platform_linux.cpp ${APP}/Hardening_linux.cpp ${APP}/HiddenFolder.cpp)
+# Security keys (FIDO2 hmac-secret): libfido2, from the distribution (libfido2-dev to build).
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(FIDO2 REQUIRED IMPORTED_TARGET libfido2)
+add_library(chaffplatform STATIC ${APP}/Platform_linux.cpp ${APP}/Hardening_linux.cpp ${APP}/HiddenFolder.cpp
+  ${APP}/HardwareKey_linux.cpp)
 target_include_directories(chaffplatform PUBLIC ${APP})
-target_link_libraries(chaffplatform PUBLIC chaffcore)
+target_link_libraries(chaffplatform PUBLIC chaffcore PkgConfig::FIDO2)
 
 add_executable(chaffvault ${APP}/main_linux.cpp ${APP}/App.cpp ${APP}/Job.cpp)
 target_include_directories(chaffvault PRIVATE "${CMAKE_BINARY_DIR}/generated")

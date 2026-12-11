@@ -21,6 +21,15 @@ struct PasswordBuf {
     std::string Str() const { return std::string(s); }
 };
 
+// "Also needs my security key", and the key's PIN where the app asks for it (Linux).
+struct HwKeyUse {
+    bool on = false;
+    PasswordBuf pin;
+    // Puts a placeholder in `m` (read on the worker thread, before locking or unlocking).
+    void Apply(chaff::MainPasswords& m) const;
+    void Wipe();
+};
+
 // Passwords and options of one task (the Lock and Unlock pages each have their own).
 struct SetupState {
     PasswordBuf a, b, c, d;
@@ -38,6 +47,7 @@ struct SetupState {
     std::string keyfilePath;
     std::vector<uint8_t> keyfileDigest;
     int64_t keyfileSize = 0;        // bytes, for the small-keyfile warning
+    HwKeyUse hw;                    // advanced: the security key is needed too
 
     int  noise = chaff::kDefaultNoiseLevel;
     bool show = false;
@@ -89,6 +99,7 @@ struct UnlockPage {
     FilePick keyFile;              // the private key file
     PasswordBuf keyPass;           // its passphrase
     bool keyShow = false;
+    HwKeyUse keyHw;                // the private key also needs the security key
     bool WithKey() const { return withKey && !fromHidden; }
 };
 
@@ -99,6 +110,7 @@ struct KeysPage {
     bool show = false;
     std::string privOut, pubOut;
     bool privEdited = false, pubEdited = false;
+    HwKeyUse hw;                   // the private key file also needs the security key
     // Check a public key.
     FilePick pubFile;
     bool viewed = false;
@@ -108,6 +120,9 @@ struct KeysPage {
     FilePick privFile;
     PasswordBuf privPass;
     bool privShow = false;
+    HwKeyUse privHw;
+    // Set up a security key.
+    PasswordBuf setupPin;
     void Wipe();
 };
 
@@ -142,6 +157,10 @@ private:
     // Shared sections
     void DrawPassphrase(SetupState& s, bool forLock);
     void DrawKeyfile(SetupState& s, bool forLock);
+    void DrawHardwareKey(HwKeyUse& h, const char* id, bool forLock);
+    void StartSetupHardwareKey();
+    void StartTestHardwareKey();
+    void Confirm(const std::string& title, const std::string& text, const std::string& yes, std::function<void()> go);
     void DrawRecipients();
     void AddRecipient(const std::string& text);   // public key text, from a file or the clipboard
     // `existsNote` false: the caller tells itself whether the files it will create exist.
@@ -184,6 +203,7 @@ private:
     std::string m_msgTitle, m_msgText, m_msgReveal;
 
     bool m_confirmPending = false;
+    std::string m_confirmTitle = "Replace file?", m_confirmButton = "Replace";
     std::string m_confirmText;
     std::function<void()> m_confirmYes;
 };
