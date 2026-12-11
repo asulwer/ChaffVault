@@ -4,7 +4,7 @@ Versions are named after their build date (`yyyy.MM.dd`, with `.N` for a further
 day). Every version opens files locked by all older versions; see
 [Versions and compatibility](https://asulwer.github.io/ChaffVault/versions.html).
 
-## Unreleased
+## 2026.12.11
 
 Hidden shares: the shares of a locked file can be hidden inside copies of your own photos (PNG, BMP) or
 recordings (WAV), so that nothing shows they exist. Public keys: a file can be locked for people's public
