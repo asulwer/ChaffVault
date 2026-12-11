@@ -20,6 +20,7 @@ version keep opening in every newer version.
 
 | Format | Key derivation | Introduced |
 |---|---|---|
+| 7 | none: files locked for [public keys]({% link public-keys.md %}) (X25519 + ML-KEM-768), two MACs, compression | ChaffVault 2026.12.11 (public keys only) |
 | 6 | Argon2id (1 GiB, 3 passes), two MACs, compression | ChaffVault 2026.12.02.1 (optional, *Argon2id 1 GiB*) |
 | 5 | scrypt (128 MiB), two MACs, compression | ChaffVault 2026.12.02.1 (optional, *scrypt*) |
 | 4 | Argon2id (256 MiB, 4 passes), two MACs, compression | ChaffVault 2026.12.02.1 (default) |

@@ -61,6 +61,14 @@ Files: external/argon2/*
 Copyright: Daniel Dinu, Dmitry Khovratovich, Jean-Philippe Aumasson, Samuel Neves
 License: CC0-1.0 or Apache-2.0
 
+Files: external/mlkem-native/*
+Copyright: The mlkem-native project authors
+License: Apache-2.0 or MIT
+
+Files: external/monocypher/*
+Copyright: Loup Vaillant and Monocypher contributors
+License: CC0-1.0
+
 Files: src/ChaffCore/Wordlist.cpp
 Copyright: Electronic Frontier Foundation
 License: CC-BY-3.0-US

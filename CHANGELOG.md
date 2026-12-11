@@ -7,9 +7,10 @@ day). Every version opens files locked by all older versions; see
 ## Unreleased
 
 Hidden shares: the shares of a locked file can be hidden inside copies of your own photos (PNG, BMP) or
-recordings (WAV), so that nothing shows they exist. Files locked by earlier versions open unchanged.
-Hidden shares need this version or later to unlock; other files locked by this version open in
-2026.12.02.1 and later.
+recordings (WAV), so that nothing shows they exist. Public keys: a file can be locked for people's public
+keys, with no passphrase to share, and stays safe against future quantum computers. Files locked by
+earlier versions open unchanged. Hidden shares and files locked for public keys need this version or later
+to unlock; other files locked by this version open in 2026.12.02.1 and later.
 
 ### Added
 - **Hide the shares in pictures or sounds** (Lock page, Advanced options, with Write as shares). Each share
@@ -20,6 +21,17 @@ Hidden shares need this version or later to unlock; other files locked by this v
   [Hidden shares](https://asulwer.github.io/ChaffVault/hidden-shares.html).
 - **Shares hidden in pictures or sounds** (Unlock page): choose a folder; its subfolders are searched too,
   other files may be there, and the copies may have been renamed.
+- **Public keys.** A new **Keys** page creates your key pair (a private key file protected by a passphrase,
+  and a public key to give out, with a six-word fingerprint to check it by phone), checks a public key, and
+  rebuilds your public key from your private key. On the Lock page, **Lock with: Public keys** locks a file
+  for up to 8 public keys; on the Unlock page, **Unlock with: My private key** opens it. The keys combine
+  X25519 and ML-KEM-768 (FIPS 203): a file stays locked unless both are broken. Like every ChaffVault file,
+  it looks like random bytes: nothing shows who it is for, or that public keys were used. See
+  [Public keys](https://asulwer.github.io/ChaffVault/public-keys.html).
+- **Startup self test** also checks ML-KEM-768 (NIST and Wycheproof vectors), X25519 (RFC 7748) and
+  Elligator 2.
+- New libraries, for public keys only: [mlkem-native](https://github.com/pq-code-package/mlkem-native)
+  v2.1.0 (ML-KEM-768) and [Monocypher](https://monocypher.org) 4.0.3 (X25519 and Elligator 2).
 
 ## 2026.12.06.3
 

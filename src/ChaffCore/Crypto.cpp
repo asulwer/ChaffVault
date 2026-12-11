@@ -217,6 +217,14 @@ std::vector<FormatSpec>& Formats()
     return formats;
 }
 
+const FormatSpec& RecipientFormat()
+{
+    // NEVER edit: files locked for public keys would stop opening. The KDF fields are unused (the
+    // masters come from the file key, see Recipients.cpp).
+    static const FormatSpec f = { 7, Kdf::Argon2id, 0, 0, 0, 65536, "CHV7", "ChaffVault 2026.12.11", 2 };
+    return f;
+}
+
 void FormatMagic(const FormatSpec& f, byte out[8])
 {
     static const byte kSuffix[4] = { 0x03, 0x01, 0xA5, 0x3C };
@@ -554,6 +562,8 @@ std::string KdfDescription(Kdf k)
 
 std::string FormatName(int formatId)
 {
+    if (formatId == detail::RecipientFormat().id)
+        return "format " + std::to_string(formatId) + " (public keys, since " + detail::RecipientFormat().introducedIn + ")";
     for (const detail::FormatSpec& f : detail::Formats())
         if (f.id == formatId)
             return "format " + std::to_string(formatId) + " (" + KdfName(f.kdf) + ", since " + f.introducedIn + ")";

@@ -23,7 +23,7 @@ popular alternatives. Corrections are welcome through
 | **Key derivation** | Argon2id (default) or scrypt | PBKDF2 (default), Argon2id optional in recent versions | Iterated SHA-256 | scrypt (passphrases) | scrypt |
 | **Authenticated encryption** | Yes (HMAC-SHA512 and BLAKE2b) | Integrity not authenticated (disk-style encryption) | No (CRC only) | Yes | Yes |
 | **Multiple ciphers** | 1–3 cascade, user choice | Cascades available | AES only | ChaCha20-Poly1305 | AES |
-| **Public keys / sharing** | No (passwords, keyfile) | No (passwords, keyfiles) | No | Yes (X25519, SSH keys) | No |
+| **Public keys / sharing** | Yes (X25519 + ML-KEM-768, post-quantum hybrid) | No (passwords, keyfiles) | No | Yes (X25519, SSH keys; ML-KEM in recent versions) | No |
 | **Independent audit** | **No** | Yes | No | — | Yes |
 | **Platforms** | Windows, Linux | Windows, macOS, Linux | Windows (+ console versions elsewhere) | All (command line) | All, including mobile |
 | **Size overhead** | ~4× and more (noise), of the compressed size | Container preallocated | Usually smaller (compression) | Tiny | Small |

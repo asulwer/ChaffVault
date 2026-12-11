@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdlib>
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -16,6 +17,15 @@
 #include "hmac.h"
 #include "sha.h"
 #include "blake2.h"
+
+// ML-KEM-768 from mlkem-native (MlKem.c, configured by MlKemConfig.h). Return 0 on success.
+extern "C" {
+int chaff_mlkem_keypair_derand(uint8_t pk[1184], uint8_t sk[2400], const uint8_t coins[64]);
+int chaff_mlkem_enc_derand(uint8_t ct[1088], uint8_t ss[32], const uint8_t pk[1184], const uint8_t coins[32]);
+int chaff_mlkem_dec(uint8_t ss[32], const uint8_t ct[1088], const uint8_t sk[2400]);
+int chaff_mlkem_check_pk(const uint8_t pk[1184]);
+int chaff_mlkem_check_sk(const uint8_t sk[2400]);
+}
 
 namespace chaff::detail {
 
@@ -232,6 +242,23 @@ SecByteBlock DeriveHiddenMaster(const std::string& d);
 
 void CheckCancel(Progress* p);
 void Report(Progress* p, const char* stage, double fraction);
+
+// ---------------------------------------------------------------------------------------------
+// Public-key containers (Recipients.cpp)
+// ---------------------------------------------------------------------------------------------
+// Format 7: the container of a file locked for public keys. Not in Formats(): password Lock never
+// writes it and password Unlock never tries it. Its masters come from the file key carried by the
+// recipient slots, expanded with HKDF (no password, so no memory-hard derivation).
+const FormatSpec& RecipientFormat();
+
+// Keys supplied directly instead of derived from passwords. derive(salt, setMaster, whiteMaster)
+// is called once the container salt is known.
+struct PresetKeys {
+    const FormatSpec* spec = nullptr;
+    std::function<void(const byte* salt, SecByteBlock& setMaster, SecByteBlock& whiteMaster)> derive;
+};
+void LockWithKeys(ByteSource& data, ByteSink& out, const PresetKeys& keys, const LockOptions& opt, Progress* progress);
+UnlockInfo UnlockWithKeys(ByteSource& locked, ByteSink& out, const PresetKeys& keys, int noiseHint, Progress* progress);
 
 } // namespace chaff::detail
 

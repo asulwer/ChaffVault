@@ -14,6 +14,13 @@
 #include "filters.h"
 #include "zlib.h"
 #include "cpu.h"
+#include "osrng.h"
+#include "sha.h"
+#include "xed25519.h"
+
+extern "C" {
+#include "monocypher.h"
+}
 
 #include <algorithm>
 #include <chrono>
@@ -531,27 +538,33 @@ static void TestVersions()
         CHECK(Unlock(both, AsDecoy(dec, main), 3) == decoyData);
     }
 
-    // A future build adds format 7: new files use it, every older file still opens.
+    // A future build adds format 8: new files use it, every older file still opens.
     std::vector<uint8_t> newFile;
     {
-        ScopedFormat newer(detail::FormatSpec{ 7, Kdf::Argon2id, 2048, 2, 1, 32, "TST7", "a future build" });
+        ScopedFormat newer(detail::FormatSpec{ 8, Kdf::Argon2id, 2048, 2, 1, 32, "TST8", "a future build" });
         CHECK(Unlock(argonFile, main, 3) == data);
         CHECK(Unlock(scryptFile, main, 3) == data);
         newFile = Lock(data, main, DecoyPasswords(), nullptr, Opt(3));
-        CHECK(Unlock(newFile, main, 3, nullptr, &info) == data && info.formatId == 7);
+        CHECK(Unlock(newFile, main, 3, nullptr, &info) == data && info.formatId == 8);
     }
-    // Today's build does not know format 7.
+    // Today's build does not know format 8.
     CHECK(UnlockFails(newFile, main, 3));
 
     CHECK(FormatName(1) == "format 1 (scrypt, since first release)");
     CHECK(FormatName(2) == "format 2 (Argon2id, since ChaffVault 2026.12.01)");
     CHECK(FormatName(3) == "format 3 (Argon2id 1 GiB, since ChaffVault 2026.12.02)");
     CHECK(FormatName(4) == "format 4 (Argon2id, since ChaffVault 2026.12.02.1)");
-    CHECK(FormatName(7) == "format 7 (unknown)");
+    CHECK(FormatName(7) == "format 7 (public keys, since ChaffVault 2026.12.11)");
+    CHECK(FormatName(8) == "format 8 (unknown)");
     std::string msg;
     try { Unlock(newFile, main, 3); } catch (const Error& e) { msg = e.what(); }
     CHECK(msg.find("newer version of ChaffVault") != std::string::npos);
 }
+
+static const uint8_t* GoldenSeed();
+static std::vector<uint8_t> LockFor(const std::vector<uint8_t>& data, const std::vector<PublicKey>& to, int noise);
+static bool UnlockFor(const std::vector<uint8_t>& locked, const PrivateKey& key, std::vector<uint8_t>& out,
+                      UnlockInfo* info, std::string* error);
 
 // Golden files: one real container per released format, kept in the repository. Every future
 // build must still open them (the "never change a released format" rule, enforced).
@@ -613,6 +626,13 @@ static void MakeGolden(const std::string& dir)
         if (FILE* f = std::fopen(path.c_str(), "wb")) { std::fwrite(locked.data(), 1, locked.size(), f); std::fclose(f); }
         std::printf("wrote %s (%zu bytes)\n", path.c_str(), locked.size());
     }
+    // Format 7: locked for the public key of a fixed seed.
+    const std::string path7 = dir + "/format7.locked";
+    if (!ReadAll(path7).empty()) { std::printf("kept %s\n", path7.c_str()); return; }
+    const std::string plain = GoldenPlain(7);
+    const auto locked = LockFor(std::vector<uint8_t>(plain.begin(), plain.end()), { PrivateKey(GoldenSeed(), "Golden").Public() }, 3);
+    if (FILE* f = std::fopen(path7.c_str(), "wb")) { std::fwrite(locked.data(), 1, locked.size(), f); std::fclose(f); }
+    std::printf("wrote %s (%zu bytes)\n", path7.c_str(), locked.size());
 }
 
 static void TestGolden(const std::string& dir)
@@ -631,6 +651,17 @@ static void TestGolden(const std::string& dir)
         CHECK(info.formatId == id);
         CHECK(info.compressed == (id >= 4));
         std::printf("  format %d opens: %s%s\n", id, FormatName(info.formatId).c_str(), info.compressed ? ", compressed" : "");
+    }
+    {
+        const auto locked = ReadAll(dir + "/format7.locked");
+        CHECK(!locked.empty());
+        std::vector<uint8_t> plain;
+        UnlockInfo info;
+        CHECK(!locked.empty() && UnlockFor(locked, PrivateKey(GoldenSeed(), ""), plain, &info, nullptr));
+        const std::string expect = GoldenPlain(7);
+        CHECK(std::string(plain.begin(), plain.end()) == expect);
+        CHECK(info.formatId == 7 && info.compressed);
+        if (!locked.empty()) std::printf("  format 7 opens: %s%s\n", FormatName(info.formatId).c_str(), info.compressed ? ", compressed" : "");
     }
     detail::g_fastKdfForTests = true;
 }
@@ -733,7 +764,7 @@ static void TestSelfTest()
     if (!r.Passed()) std::printf("  failed: %s\n", r.failed.c_str());
     std::printf("  %d checks in %.0f ms\n", r.checks, r.milliseconds);
     CHECK(r.Passed());
-    CHECK(r.checks >= 25);
+    CHECK(r.checks >= 30);
 
     struct Profile { const char* name; size_t keep; };   // keep the first `keep` flags of `flags`
     for (const Profile& p : { Profile{ "without AVX", 6 }, Profile{ "SSE2 only", 1 }, Profile{ "plain C", 0 } }) {
@@ -1127,6 +1158,339 @@ static bool LoadFails(const std::vector<uint8_t>& f)
     try { Cover::Load(f); return false; } catch (const Error&) { return true; }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Public keys: ML-KEM-768 (official vectors), X25519 and Elligator 2, recipient slots
+// ---------------------------------------------------------------------------------------------
+static std::vector<uint8_t> FromHex(const std::string& h)
+{
+    std::vector<uint8_t> v(h.size() / 2);
+    for (size_t i = 0; i < v.size(); ++i) v[i] = (uint8_t)std::stoi(h.substr(2 * i, 2), nullptr, 16);
+    return v;
+}
+
+static std::string Sha512Hex(const uint8_t* p, size_t n)
+{
+    uint8_t d[64];
+    CryptoPP::SHA512().CalculateDigest(d, p, n);
+    static const char* x = "0123456789abcdef";
+    std::string s;
+    for (uint8_t b : d) { s += x[b >> 4]; s += x[b & 15]; }
+    return s;
+}
+
+// Known answers from NIST ACVP-Server and C2SP Wycheproof (vectors/mlkem768.txt).
+#define GOLDEN_FINGERPRINT "navigate blinker unsure overlying recant cattishly"
+
+static void TestMlKem(const std::string& path)
+{
+    std::printf("[ML-KEM-768: NIST and Wycheproof known answers]\n");
+    FILE* f = std::fopen(path.c_str(), "rb");
+    CHECK(f != nullptr);
+    if (!f) { std::printf("  missing %s\n", path.c_str()); return; }
+    std::string text;
+    char buf[65536];
+    size_t n;
+    while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) text.append(buf, n);
+    std::fclose(f);
+
+    int counts[6] = {}, bad = 0;
+    size_t pos = 0;
+    while (pos < text.size()) {
+        size_t nl = text.find('\n', pos);
+        if (nl == std::string::npos) nl = text.size();
+        const std::string line = text.substr(pos, nl - pos);
+        pos = nl + 1;
+        if (line.empty() || line[0] == '#') continue;
+        std::vector<std::string> w;
+        for (size_t a = 0; a < line.size();) {
+            size_t b = line.find(' ', a);
+            if (b == std::string::npos) b = line.size();
+            w.push_back(line.substr(a, b - a));
+            a = b + 1;
+        }
+        std::vector<uint8_t> pk(1184), sk(2400), ct(1088), ss(32);
+        bool ok = false;
+        if (w[0] == "keygen" && w.size() == 4) {
+            const auto seed = FromHex(w[1]);
+            ok = chaff_mlkem_keypair_derand(pk.data(), sk.data(), seed.data()) == 0 &&
+                 Sha512Hex(pk.data(), pk.size()) == w[2] && Sha512Hex(sk.data(), sk.size()) == w[3];
+            ++counts[0];
+        } else if (w[0] == "encaps" && w.size() == 5) {
+            const auto ek = FromHex(w[1]), m = FromHex(w[2]);
+            ok = chaff_mlkem_enc_derand(ct.data(), ss.data(), ek.data(), m.data()) == 0 &&
+                 Sha512Hex(ct.data(), ct.size()) == w[3] && ss == FromHex(w[4]);
+            ++counts[1];
+        } else if (w[0] == "badek" && w.size() == 2) {
+            const auto ek = FromHex(w[1]);
+            const uint8_t m[32] = {};
+            ok = chaff_mlkem_check_pk(ek.data()) != 0 &&
+                 chaff_mlkem_enc_derand(ct.data(), ss.data(), ek.data(), m) != 0;
+            ++counts[2];
+        } else if (w[0] == "decaps" && w.size() == 4) {
+            const auto dk = FromHex(w[1]), c = FromHex(w[2]);
+            ok = chaff_mlkem_dec(ss.data(), c.data(), dk.data()) == 0 && ss == FromHex(w[3]);
+            ++counts[3];
+        } else if (w[0] == "decseed" && w.size() == 4) {
+            const auto seed = FromHex(w[1]), c = FromHex(w[2]);
+            ok = chaff_mlkem_keypair_derand(pk.data(), sk.data(), seed.data()) == 0 &&
+                 chaff_mlkem_dec(ss.data(), c.data(), sk.data()) == 0 && ss == FromHex(w[3]);
+            ++counts[4];
+        } else if (w[0] == "dkcheck" && w.size() == 3) {
+            const auto dk = FromHex(w[1]);
+            ok = (chaff_mlkem_check_sk(dk.data()) == 0) == (w[2] == "1");
+            ++counts[5];
+        }
+        if (!ok) ++bad;
+    }
+    std::printf("  %d key generations, %d encapsulations, %d refused keys, %d+%d decapsulations, %d key checks\n",
+                counts[0], counts[1], counts[2], counts[3], counts[4], counts[5]);
+    CHECK(counts[0] >= 25 && counts[1] >= 25 && counts[2] >= 10 && counts[3] >= 10 && counts[4] >= 10 && counts[5] >= 10);
+    CHECK(bad == 0);
+}
+
+static void TestCurve25519()
+{
+    std::printf("X25519 (RFC 7748, against Crypto++) and Elligator 2\n");
+    // RFC 7748 section 6.1.
+    const auto a = FromHex("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a");
+    const auto b = FromHex("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb");
+    uint8_t apub[32], bpub[32], s1[32], s2[32];
+    crypto_x25519_public_key(apub, a.data());
+    crypto_x25519_public_key(bpub, b.data());
+    CHECK(std::vector<uint8_t>(apub, apub + 32) == FromHex("8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"));
+    CHECK(std::vector<uint8_t>(bpub, bpub + 32) == FromHex("de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"));
+    crypto_x25519(s1, a.data(), bpub);
+    crypto_x25519(s2, b.data(), apub);
+    CHECK(std::vector<uint8_t>(s1, s1 + 32) == FromHex("4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742"));
+    CHECK(std::memcmp(s1, s2, 32) == 0);
+
+    // Against an independent implementation (Crypto++ / curve25519-donna), random keys.
+    CryptoPP::AutoSeededRandomPool rng;
+    int same = 0, roundTrips = 0, agree = 0;
+    unsigned topBits[4] = {};
+    for (int i = 0; i < 200; ++i) {
+        uint8_t x[32], y[32], xp[32], yp[32], k1[32], k2[32];
+        rng.GenerateBlock(x, 32);
+        rng.GenerateBlock(y, 32);
+        crypto_x25519_public_key(xp, x);
+        CryptoPP::x25519 cx(x);
+        uint8_t cxp[32];
+        cx.GeneratePublicKey(rng, x, cxp);
+        crypto_x25519_public_key(yp, y);
+        crypto_x25519(k1, x, yp);
+        CryptoPP::x25519 dummy;
+        const bool agreed = dummy.Agree(k2, y, xp, false);
+        if (agreed && std::memcmp(k1, k2, 32) == 0 && std::memcmp(xp, cxp, 32) == 0) ++same;
+
+        // Elligator 2: the representative maps back to a key whose shared secret is the same.
+        uint8_t seed[32], hidden[32], esk[32], curve[32], e1[32], e2[32];
+        rng.GenerateBlock(seed, 32);
+        crypto_elligator_key_pair(hidden, esk, seed);
+        crypto_elligator_map(curve, hidden);
+        crypto_x25519(e1, esk, yp);
+        crypto_x25519(e2, y, curve);
+        if (std::memcmp(e1, e2, 32) == 0) ++agree;
+        uint8_t back[32];
+        if (crypto_elligator_rev(back, curve, hidden[31] & 0xC0) == 0) {
+            uint8_t again[32];
+            crypto_elligator_map(again, back);
+            if (std::memcmp(again, curve, 32) == 0) ++roundTrips;
+        }
+        ++topBits[hidden[31] >> 6];
+    }
+    CHECK(same == 200);
+    CHECK(agree == 200);
+    CHECK(roundTrips == 200);
+    // The two top bits of a representative are random too (raw X25519 keys always have bit 255 clear).
+    for (unsigned t : topBits) CHECK(t > 20);
+}
+
+static std::vector<uint8_t> LockFor(const std::vector<uint8_t>& data, const std::vector<PublicKey>& to, int noise = 3)
+{
+    VectorSource src(data);
+    VectorSink sink;
+    LockForRecipients(src, sink, to, Opt(noise));
+    return sink.bytes;
+}
+
+static bool UnlockFor(const std::vector<uint8_t>& locked, const PrivateKey& key, std::vector<uint8_t>& out,
+                      UnlockInfo* info = nullptr, std::string* error = nullptr)
+{
+    try {
+        VectorSource src(locked);
+        VectorSink sink;
+        const UnlockInfo i = UnlockWithKey(src, sink, key);
+        if (info) *info = i;
+        out = sink.bytes;
+        return true;
+    } catch (const Error& e) {
+        if (error) *error = e.what();
+        return false;
+    }
+}
+
+static const uint8_t* GoldenSeed()
+{
+    static uint8_t seed[kPrivateSeedSize];
+    for (size_t i = 0; i < kPrivateSeedSize; ++i) seed[i] = (uint8_t)(0xC7 ^ (i * 29));
+    return seed;
+}
+
+static void TestRecipients()
+{
+    std::printf("[public keys: hybrid X25519 + ML-KEM-768 recipients]\n");
+    const PrivateKey alice = PrivateKey::Generate("Alice");
+    const PrivateKey bob = PrivateKey::Generate("  Bob\r\n the Builder ");
+    const PrivateKey carol = PrivateKey::Generate("");
+    const PrivateKey eve = PrivateKey::Generate("Eve");
+    CHECK(bob.Name() == "Bob the Builder");
+    CHECK(!(alice.Public() == bob.Public()));
+
+    // Deterministic from the seed; the fingerprint of the golden key is frozen.
+    const PrivateKey g1(GoldenSeed(), "Golden"), g2(GoldenSeed(), "Other name");
+    CHECK(g1.Public() == g2.Public());
+    const std::string fpr = g1.Public().Fingerprint();
+    std::printf("  golden key fingerprint: %s\n", fpr.c_str());
+    CHECK(fpr == GOLDEN_FINGERPRINT);
+    CHECK(alice.Public().Fingerprint() != bob.Public().Fingerprint());
+
+    // Text form.
+    const std::string text = EncodePublicKey(alice.Public());
+    PublicKey back;
+    std::string why;
+    CHECK(DecodePublicKey(text, back, &why));
+    CHECK(back == alice.Public() && back.name == "Alice");
+    std::string crlf, quoted = "Here is my key:\n\n";
+    for (char c : text) { if (c == '\n') crlf += '\r'; crlf += c; }
+    for (size_t p = 0; p < text.size();) {
+        const size_t nl = text.find('\n', p);
+        quoted += "> " + text.substr(p, nl - p + 1);
+        p = nl + 1;
+    }
+    CHECK(DecodePublicKey("hello\r\n" + crlf + "bye", back, &why) && back == alice.Public());
+    CHECK(DecodePublicKey(quoted, back, &why) && back == alice.Public());
+    {
+        std::string broken = text;
+        const size_t at = broken.find('\n', broken.find("Name:")) + 10;
+        broken[at] = broken[at] == 'A' ? 'B' : 'A';
+        CHECK(!DecodePublicKey(broken, back, &why));
+        CHECK(!DecodePublicKey(text.substr(0, text.size() / 2), back, &why));
+        CHECK(!DecodePublicKey("no key here", back, &why));
+        std::string star = text;
+        star[star.find('\n', star.find("Name:")) + 5] = '*';
+        CHECK(!DecodePublicKey(star, back, &why));
+    }
+    {
+        // A low-order X25519 point is refused, when decoding and when locking.
+        PublicKey weak = alice.Public();
+        std::fill(weak.bytes.begin(), weak.bytes.begin() + 32, (uint8_t)0);
+        CHECK(!DecodePublicKey(EncodePublicKey(weak), back, &why));
+        bool threw = false;
+        try { (void)LockFor({ 1, 2, 3 }, { weak }); } catch (const Error&) { threw = true; }
+        CHECK(threw);
+        // An encapsulation key that is not reduced mod q is refused.
+        PublicKey badEk = alice.Public();
+        badEk.bytes[32] = 0xFF; badEk.bytes[33] |= 0x0F;
+        CHECK(!DecodePublicKey(EncodePublicKey(badEk), back, &why));
+        threw = false;
+        try { (void)LockFor({ 1, 2, 3 }, { badEk }); } catch (const Error&) { threw = true; }
+        CHECK(threw);
+    }
+
+    // One recipient.
+    const auto data = RandomBytes(5000, 11);
+    std::vector<uint8_t> out;
+    UnlockInfo info;
+    const auto one = LockFor(data, { alice.Public() });
+    CHECK(UnlockFor(one, alice, out, &info) && out == data);
+    CHECK(info.formatId == 7 && info.noiseIndex == 3);
+    CHECK(!UnlockFor(one, bob, out));
+    CHECK(one.size() >= RecipientsSize(1) + LockedBinarySize(data.size(), 3) &&
+          one.size() < RecipientsSize(1) + LockedBinarySizeMax(data.size(), 3) + 1);
+    // Not a password container, and a password container does not open with a key.
+    bool threw = false;
+    try { (void)Unlock(one, GoodMain()); } catch (const Error&) { threw = true; }
+    CHECK(threw);
+    const auto pw = Lock(data, GoodMain(), DecoyPasswords(), nullptr, Opt(3));
+    CHECK(!UnlockFor(pw, alice, out));
+
+    // Several recipients, duplicates removed, any of them opens it; others do not.
+    const auto three = LockFor(data, { alice.Public(), bob.Public(), carol.Public(), bob.Public() }, 0);
+    for (const PrivateKey* k : { &alice, &bob, &carol }) CHECK(UnlockFor(three, *k, out) && out == data);
+    std::string err;
+    CHECK(!UnlockFor(three, eve, out, nullptr, &err));
+    CHECK(err.find("not locked for this key") != std::string::npos);
+    CHECK(three.size() >= RecipientsSize(3) + LockedBinarySize(data.size(), 0));
+
+    // The order of the slots is random.
+    int aliceFirst = 0;
+    for (int i = 0; i < 16; ++i) {
+        const auto two = LockFor({ 1, 2, 3, 4 }, { alice.Public(), bob.Public() }, 8);
+        // Each key finds its slot wherever it is.
+        std::vector<uint8_t> swapped = two;
+        std::swap_ranges(swapped.begin(), swapped.begin() + kRecipientSlotSize, swapped.begin() + kRecipientSlotSize);
+        CHECK(UnlockFor(swapped, alice, out) && UnlockFor(swapped, bob, out));
+        // Count which slot is Alice's: with Bob's slot destroyed, only Alice's remains.
+        std::vector<uint8_t> noFirst = two;
+        for (size_t k = 0; k < kRecipientSlotSize; ++k) noFirst[k] ^= 0x5A;
+        if (!UnlockFor(noFirst, alice, out)) ++aliceFirst;
+    }
+    CHECK(aliceFirst > 0 && aliceFirst < 16);
+
+    // Limits.
+    std::vector<PublicKey> nine;
+    for (int i = 0; i < kMaxRecipients + 1; ++i) nine.push_back(PrivateKey::Generate("k").Public());
+    threw = false;
+    try { (void)LockFor(data, nine); } catch (const Error&) { threw = true; }
+    CHECK(threw);
+    nine.pop_back();
+    const auto eight = LockFor({ 9, 9, 9 }, nine, 8);
+    threw = false;
+    try { (void)LockFor(data, {}); } catch (const Error&) { threw = true; }
+    CHECK(threw);
+    CHECK(eight.size() >= RecipientsSize(8));
+
+    // Tampering: any changed byte of a slot, or of the salt after it, is detected (the container's own
+    // data is covered by its MACs, tested above; its noise bytes carry nothing).
+    for (size_t at : { (size_t)0, (size_t)31, (size_t)32, (size_t)40, (size_t)1119, (size_t)1120, (size_t)1199,
+                       (size_t)1200, kRecipientSlotSize - 1, kRecipientSlotSize + 10 }) {
+        std::vector<uint8_t> t = one;
+        t[at] ^= 0x01;
+        CHECK(!UnlockFor(t, alice, out));
+    }
+    CHECK(!UnlockFor(std::vector<uint8_t>(one.begin(), one.begin() + 2000), alice, out));
+
+    // The slots look like random bytes: byte histogram of 64 slots.
+    {
+        uint64_t hist[256] = {};
+        uint64_t total = 0;
+        for (int i = 0; i < 64; ++i) {
+            const auto f = LockFor({ 7 }, { alice.Public() }, 8);
+            for (size_t k = 0; k < kRecipientSlotSize; ++k) ++hist[f[k]];
+            total += kRecipientSlotSize;
+        }
+        const double chi = detail::ChiSquare(hist, total);
+        std::printf("  slot bytes: chi-squared %.1f (255 degrees of freedom)\n", chi);
+        CHECK(chi > 170 && chi < 350);
+    }
+
+    // Private key file.
+    MainPasswords keyPw;
+    keyPw.a = "private-key-passphrase";
+    const auto keyFile = LockPrivateKey(bob, keyPw);
+    const PrivateKey bob2 = UnlockPrivateKey(keyFile, keyPw);
+    CHECK(bob2.Public() == bob.Public() && bob2.Name() == bob.Name());
+    CHECK(UnlockFor(three, bob2, out) && out == data);
+    keyPw.a = "wrong-key-passphrase";
+    threw = false;
+    try { (void)UnlockPrivateKey(keyFile, keyPw); } catch (const Error&) { threw = true; }
+    CHECK(threw);
+    // A locked file that is not a key.
+    threw = false;
+    try { (void)UnlockPrivateKey(pw, GoodMain()); } catch (const Error& e) { threw = std::string(e.what()).find("not a private key") != std::string::npos; }
+    CHECK(threw);
+}
+
 static void TestHidden()
 {
     std::printf("[hidden shares]\n");
@@ -1431,6 +1795,9 @@ int main(int argc, char** argv)
         TestCompression();
         TestSharing();
         TestHidden();
+        TestMlKem((goldenDir.parent_path() / "vectors" / "mlkem768.txt").string());
+        TestCurve25519();
+        TestRecipients();
         TestStatistics();
         TestRealKdf();
         TestLockedMemory();

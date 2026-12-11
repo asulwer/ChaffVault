@@ -49,12 +49,24 @@
     <ClCompile Include="..\..\src\ChaffCore\Crypto.cpp" />
     <ClCompile Include="..\..\src\ChaffCore\Engine.cpp" />
     <ClCompile Include="..\..\src\ChaffCore\Passwords.cpp" />
+    <ClCompile Include="..\..\src\ChaffCore\Recipients.cpp" />
     <ClCompile Include="..\..\src\ChaffCore\SecureMemory.cpp" />
     <ClCompile Include="..\..\src\ChaffCore\Hidden.cpp" />
     <ClCompile Include="..\..\src\ChaffCore\Sharing.cpp" />
     <ClCompile Include="..\..\src\ChaffCore\Sizes.cpp" />
     <ClCompile Include="..\..\src\ChaffCore\Whitening.cpp" />
     <ClCompile Include="..\..\src\ChaffCore\Wordlist.cpp" />
+  </ItemGroup>
+  <ItemGroup Label="ML-KEM-768 (mlkem-native, Apache-2.0 / ISC / MIT) and X25519 with Elligator (Monocypher, CC0 / BSD-2)">
+    <ClCompile Include="..\..\src\ChaffCore\MlKem.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <SDLCheck>false</SDLCheck>
+      <AdditionalIncludeDirectories>$(MSBuildThisFileDirectory)..\..\src\ChaffCore;$(MSBuildThisFileDirectory)..\..\external\mlkem-native\mlkem;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <ClCompile Include="..\..\external\monocypher\src\monocypher.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <SDLCheck>false</SDLCheck>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup Label="Argon2 reference implementation (CC0 / Apache-2.0)">
     <ClCompile Include="..\..\external\argon2\src\argon2.c">

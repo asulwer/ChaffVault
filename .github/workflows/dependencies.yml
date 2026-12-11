@@ -80,4 +80,6 @@ jobs:
           external/cryptopp weidai11/cryptopp ^CRYPTOPP_[0-9_]+$ yes
           external/imgui ocornut/imgui ^v[0-9.]+$ no
           external/argon2 P-H-C/phc-winner-argon2 ^[0-9]{8}$ yes
+          external/mlkem-native pq-code-package/mlkem-native ^v[0-9.]+$ yes
+          external/monocypher LoupVaillant/Monocypher ^[0-9]+\.[0-9]+\.[0-9]+$ yes
           EOF

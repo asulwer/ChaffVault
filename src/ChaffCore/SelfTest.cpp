@@ -20,6 +20,10 @@
 //   Argon2id       RFC 9106 section 5.3
 //   scrypt         RFC 7914 section 12
 //   DEFLATE        a stream made by zlib (Python, raw DEFLATE, level 9)
+//   ML-KEM-768     NIST ACVP-Server (key generation and encapsulation test case 26), C2SP Wycheproof
+//                  mlkem_768_test case 194 (decapsulation of a modified ciphertext)
+//   X25519         RFC 7748 section 6.1
+//   Elligator 2    Monocypher's Python reference (tests/gen/elligator.py)
 // The fast paths (bulk CTR, multi-block ChaCha/Salsa) are checked against the one-block paths that
 // the vectors cover, over 4 KiB and at uneven offsets, plus the XChaCha20 counter carry of #1362.
 #include "Internal.h"
@@ -43,6 +47,10 @@
 #include "twofish.h"
 #include "zdeflate.h"
 #include "zinflate.h"
+
+extern "C" {
+#include "monocypher.h"
+}
 
 namespace chaff {
 
@@ -72,6 +80,8 @@ Bytes Sha512Of(const byte* p, size_t n)
     SHA512().CalculateDigest(d.data(), p, n);
     return d;
 }
+
+Bytes Sha512Of(const Bytes& v) { return Sha512Of(v.data(), v.size()); }
 
 class Runner {
 public:
@@ -326,6 +336,118 @@ bool DeflateRoundTrip()
 // ------------------------------------------------------------------------- random numbers
 
 // Not a statistical test: catches a generator that is stuck or returns zeros.
+// ML-KEM-768 (mlkem-native): FIPS 203 key generation, encapsulation and decapsulation.
+bool MlKemKeyGenKat()
+{
+    // NIST ACVP-Server ML-KEM-keyGen-FIPS203, ML-KEM-768 test case 26: seed d || z.
+    const Bytes coins = Hex("662f991d44c84d2580dd89393968ec2ddd33b905195c3596ec5293cd714f78cb"
+                            "c843f5583d31b7593c28859da3a127764d124352b6a7cc5b87d74ffc22894e05");
+    Bytes ek(1184), dk(2400);
+    if (chaff_mlkem_keypair_derand(ek.data(), dk.data(), coins.data()) != 0) return false;
+    return Sha512Of(ek) == Hex("f92421003d7de9f6437499996449964ddc69aff53351de02b65351c4f739ee40"
+                               "a47ea81c0509703fde54cea8230a4f6f5145f1d3e046d5822498a31190e27c78") &&
+           Sha512Of(dk) == Hex("1a2c14349b8f149fc9c5f677abda4b7e6ed9a12c2230e08eeb4050f912ced852"
+                               "f49b9bc0a47efd34d788558ea97748d873fe2a6d9f4a1873531d9e4683f45944");
+}
+
+bool MlKemEncapsKat()
+{
+    // NIST ACVP-Server ML-KEM-encapDecap-FIPS203, ML-KEM-768 encapsulation test case 26.
+    const Bytes ek = Hex(
+        "018a1fc1e2bd2c86099ca1558111661dfc88832419cbeb09e5353c0d210fe7b8460807938f694247b9ab59f302410884"
+        "8586ad27e376fc4abca36a300463015b470e819abd6da451a00ca1a4ca85fdab1c348b0640c03f64225e475957e515c2"
+        "091c4c7b7c0307662a734cc9c39a6dbf3085a7a671cbc45e4124560d4b9acef99bcbf4364fb59ef725bf7e68c41cc52d"
+        "df788ab70c08bcb8723442484bdb4ead3863a3ccc385c83d466aac1920a825c1208384059fac353516cd259cba5bb13f"
+        "8052ca89c4c8cf032906442d623c3fad02112a176576dc0af3c2b0f52cb33d69178d09ceba52a641c87b21338c66f1b0"
+        "f8c7a39ce46a4c33047f0a5d0f34b3857461dc073e3b4c8e73e453c8e09f9c2b283d349e304c8d1f4a73b45026b8477e"
+        "217a0ba28669410b913928ccdb03aefd0c8b4ae5c8c4165e1802c334d68f53f5bfd86aa1ef432e83b8ab34157a27e782"
+        "37c81ba70c8ed21827fe2849c5271f443218b112b4fec66095b74a64cba9a9c07713fcc646025787182d03589e209a5e"
+        "b671833bea59f6493fa4643393e34579e88aed44c5bb77c9fd6b8f4e214227f825f8e22135530d94c19ec309509da094"
+        "f9b3a9272117617132d0f16c7d78bb56145b3bd26be33ac68379a4ef81bf348bc6f4f9178c4a85411b5cebcc02de10c0"
+        "db133b2b64c96154b4ce48bb77acb130f3005f90810e4a8c02ca81a9178a19d81cd3a120920088b18322962980a0c376"
+        "7d49a5b29313e8c65875675774f5b34c2a2a03ac2ab11595eae43e1d2c3d5fc753da454cfbca3601aba7a130cff84a6e"
+        "a82526fda8c2e267a39e054ce43167e3b7a90b6088646c786e0a3c0d4a4e0d24279ca857f0539ede0a2536acbd1fe25d"
+        "b105a174babb2f5b462ef05b4b61818db60d261a95737b0659c376d2589f787a1f5187cea0d44578192829ac8cb9089d"
+        "d5d95e03388e86600294869a88b8583c49c3013a7a9012997aa31441409a64c611541c3e70b55d28fa83dd4b6d02ab33"
+        "14724fb2b60b38f5cdb6f647ec067c80697b8bf1b7f0ab8753919d90b24966497d2e46b6952966cfbca43296ba4ed215"
+        "14f991aef705a39a02efe86d1dc547622c48176716565036ff54923758218ec0872fa0643382a3fe5392cb326b47bcc1"
+        "3d5a16956c93330b44f4345314b5c80adc00e3427ba3a62b39e5579781591f71925c7bbe246a0aae119b1865751feb27"
+        "d280bd316013002496b9f7929869b308f76cc5590a96f54bb0dac28a323831a251b2e65da3415272e91bb03453b71275"
+        "beec997318b08c327248208a9d7ba3d8e94d5f31c1f4f0476dc48ad5473fb6662243d71c9939926d6783f774bd723718"
+        "8b0b585b4315fa209b2e78980ff8586372cb926a0ed97a018ad1c3e0820abbb05d97e6cf7f42b160d874e27037163a62"
+        "9d2b1e84851cee2793720113faf8b79fa3abf232448b71cba6e931120bceaa1363fb678985a20802bc6fb5a2c846ba1c"
+        "404cbe0a1b9da6c482b00a288df11d47c906aec63281b170e775bc7555a50f49c8cae3698bb372a447242ac22a836cc4"
+        "519b7b53ba1ec02b583a4320f39a4ee2ac80da994e989c8c88891c22c720c2e700d8a43d859a1c302b58ba31a8c0e0ab"
+        "cbbbb57626cb6aea0f9898c3d99d7754bdaea7c07b21f23b899db09539e4a021");
+    const Bytes m = Hex("e6fdbf2bfa64beeac0fc8b546bdf79004a222e0aa372258f1f403246603258de");
+    Bytes ct(1088), ss(32);
+    if (ek.size() != 1184 || chaff_mlkem_enc_derand(ct.data(), ss.data(), ek.data(), m.data()) != 0) return false;
+    return ss == Hex("35ef26ba6059871449db4367b76aac203869e75362f6e6af7864af6e0de22c88") &&
+           Sha512Of(ct) == Hex("9208f0225ef8d1fac686c290e896931bd826286d196bfeedddbbe90ca198d1ea"
+                               "13be8d0cc7acf75ee29a61bfc8d227fa718bafddde4e29b047afd00790e20e58");
+}
+
+bool MlKemDecapsKat()
+{
+    // C2SP Wycheproof mlkem_768_test.json test case 194: a modified ciphertext, which must give the
+    // implicit-rejection secret (the decapsulation key comes from the seed).
+    const Bytes seed = Hex("7c9935a0b07694aa0c6d10e4db6b1add2fd81a25ccb148032dcd739936737f2d"
+                           "8626ed79d451140800e03b59b956f8210e556067407d13dc90fa9e8b872bfb8f");
+    const Bytes ct = Hex(
+        "c9391085b8d3ea9794212541b2914f08964d33521d3f67ad66096ebfb1f706424b49558f755b5625bae236f2e0079601"
+        "c766f7d960808f7e2bb0c7a5e066ed346de628f8c57eebabbb0c22d911548463693ef3ce52a53f7ff415f00e657ae1c5"
+        "a48fa5ec6e4be5cf462daffc84d2f6d5ff55dc9bbe8bb0d725ec64fd4cd4bd8dba0a844e8b5ce4b6a28934d7f7a05099"
+        "1fe185b506b451dabfad52d52cb2114ca7d9a5cf986c8fdc1bc10ec0c1869e50c03c55a76192a1049aca636ba9020bda"
+        "a8d0f58c763b0b89845ca06d4c4ddc21433e16b9c62e44871fdbc05ba218af871fdd7dcfa464e60faa5265264ce1391b"
+        "d9a8c5faa7626d5f159b9805b975710a3503a0b858a11c6a647cc0e19ac88b1be9056c95b4d2087d0951d1d2f4992491"
+        "117e6347794ba54571ec49bba71af3413d38a30bf5872248d1f6d07c86baf782e73d2637f043d341a00921857d8b21dd"
+        "f3e1d6310036ed27af49e5de1b900fe4de79808ff29f9570859612b15adc01fbb265b305b1e3a12ae419da5b74261fa2"
+        "84c101da3d8dca8b2e4521aca571ef44a058e844ff32b16d5aaea05f7f3af8e2ab16222e347662eddfb891d0ecc2a55c"
+        "5638f9dde92d9a3d544a5f901ac501acd1ea6a010201fcb10ad702c425a94bdf5890d500a2a147eee1d1fcba8c3abe7c"
+        "2dfe70f346f033d816a0b2791b4f0b2d956d9ee5971715399a5688302495e2e07c1c8c01527184bcd0c208bc159f2e13"
+        "318c0bb3dd24a6a7fc849f83385ed4dba07fe1d7bd5640cc9ed5ccfdd68763cb0d0edf61b292177fc1d2d3c11dd04950"
+        "56bcb12558aebcfddef9feb4aebc57afd9023c65cfe65a24e33f1b00111e92e63e011eaf0b212cf95743cd07f5189ece"
+        "1f205b7f6fcb2e6b1961b5404cebe47c8cd13b8599d5b49e6d87eeda36e9b8fc4c00635896aa2b75896e336d1b612ee1"
+        "3db811e1f07e61748d920f4865f3f11741399dc6162c91ca168a02329dff821d58198712dd558abb099b3a0baf9da1b7"
+        "30b2aa73bcf58d74f357b06f7211c804b6c8af16ff3509fad1d35b14bfdced7db8a6a25c48e5956480724daa057cd660"
+        "b67ee3e472574182679d485838a6476eac02141075c812af7967ba7c9185cc2abd2a4545b80f3d3104d58d654a57792d"
+        "cfabbe9c0715e8de2ef81ef404c8168fd7a43efab3d448e686a088efd26a26159948926723d7eccc39e3c1b719cf8bec"
+        "b7be7e964f22cd8cb1b7e25e800ea97d60a64cc0bbd9cb407a3ab9f88f5e29169eeafd4e0322fde6590ae093ce8feeae"
+        "98b622caa7556ff426c9e7a404ce69355830a7a67767a76c7d9a97b84bfcf50a02f75c235d2f9c671138049ffc7c8055"
+        "926c03eb3fb87f9695185a42eca9a41655873d30a6b3bf428b246223484a8ff61ee3eeafff10e99c2c13a76284d063e5"
+        "6ab711a35a85b5383df81da23490f66e8ea3fcba067f5530c6541c2b8f74717c35023e7b9b3956c3ee2ff84ba03ccf4b"
+        "4b5321b9240895481bc6d63c1693c1847852f8e97f50a133532ac3ee1e52d464");
+    Bytes ek(1184), dk(2400), ss(32);
+    if (ct.size() != 1088 || chaff_mlkem_keypair_derand(ek.data(), dk.data(), seed.data()) != 0) return false;
+    if (chaff_mlkem_dec(ss.data(), ct.data(), dk.data()) != 0) return false;
+    return ss == Hex("d8f24fa38430a171f93f27d46c52e0bc636d0a1fd5b9571951afbf1ad0b895a5");
+}
+
+// X25519 (Monocypher): RFC 7748 section 6.1.
+bool X25519Kat()
+{
+    const Bytes a = Hex("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a");
+    const Bytes bPub = Hex("de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f");
+    Bytes aPub(32), shared(32);
+    crypto_x25519_public_key(aPub.data(), a.data());
+    crypto_x25519(shared.data(), a.data(), bPub.data());
+    return aPub == Hex("8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a") &&
+           shared == Hex("4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742");
+}
+
+// Elligator 2 (Monocypher): representative -> point, from Monocypher's Python reference
+// (tests/gen/elligator.py, big-integer arithmetic), and the inverse map back.
+bool ElligatorKat()
+{
+    const Bytes r = Hex("673a505e107189ee54ca93310ac42e4545e9e59050aaac6f8b5f64292e47e057");
+    Bytes u(32), back(32), again(32);
+    crypto_elligator_map(u.data(), r.data());
+    if (u != Hex("fe565f4fb81417f1d3b31e6940b34e40ca0ffad817d042e634316babd8027104")) return false;
+    if (crypto_elligator_rev(back.data(), u.data(), r[31] & 0xC0) != 0) return false;
+    crypto_elligator_map(again.data(), back.data());
+    return again == u;
+}
+
 bool RandomLooksAlive()
 {
     AutoSeededRandomPool pool;
@@ -393,6 +515,11 @@ SelfTestResult RunSelfTest()
     t.Run("scrypt", ScryptKats);
     t.Run("DEFLATE decoder", InflateKnownStream);
     t.Run("DEFLATE round trip", DeflateRoundTrip);
+    t.Run("ML-KEM-768 key generation", MlKemKeyGenKat);
+    t.Run("ML-KEM-768 encapsulation", MlKemEncapsKat);
+    t.Run("ML-KEM-768 decapsulation", MlKemDecapsKat);
+    t.Run("X25519", X25519Kat);
+    t.Run("Elligator 2", ElligatorKat);
     t.Run("Random generator", RandomLooksAlive);
 
     SelfTestResult r = t.Result();

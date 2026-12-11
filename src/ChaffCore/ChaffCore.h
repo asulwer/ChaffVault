@@ -176,7 +176,7 @@ std::vector<uint8_t> GenerateKeyfile();
 // Self test (SelfTest.cpp)
 // ---------------------------------------------------------------------------------------------
 // Known-answer tests of every algorithm the engine uses (the eight ciphers, SHA-512, HMAC, HKDF,
-// BLAKE2b, Argon2id, scrypt, DEFLATE) and checks that the fast code paths this processor selects
+// BLAKE2b, Argon2id, scrypt, DEFLATE, ML-KEM-768, X25519, Elligator 2) and checks that the fast code paths this processor selects
 // (AES-NI, SSE2, AVX2...) give the same output as the plain ones, which the known answers cover.
 // The expected values come from the algorithms' published test vectors. Takes well under a second;
 // the app runs it at startup and refuses to lock or unlock if anything fails.
@@ -424,6 +424,72 @@ std::vector<uint8_t> Gather(const std::vector<HiddenPiece>& pieces);
 void HidePiece(Cover& cover, const HiddenKey& key, const HiddenPiece& piece, Progress* progress = nullptr);
 // Looks for a piece hidden with `key`. False if there is none (or it is damaged).
 bool FindPiece(const Cover& cover, const HiddenKey& key, HiddenPiece& out);
+
+// ---------------------------------------------------------------------------------------------
+// Public keys: lock a file for people, unlock it with your private key
+// ---------------------------------------------------------------------------------------------
+// Each key pair is two key pairs used together (hybrid): X25519 and ML-KEM-768 (FIPS 203). Opening
+// the file takes breaking both, so it stays protected if one of them falls (ML-KEM against future
+// quantum computers, X25519 against a flaw in the newer ML-KEM).
+//
+// A locked file = recipient slots (one per recipient, kRecipientSlotSize bytes each, in random
+// order) || a format 7 container keyed by a random file key. Each slot carries the file key for
+// one recipient and, like the rest of the file, looks like random bytes: the X25519 part is an
+// Elligator 2 representative and the ML-KEM ciphertext is encrypted under the X25519 secret.
+constexpr size_t kPublicKeySize     = 32 + 1184;   // X25519 public key || ML-KEM-768 encapsulation key
+constexpr size_t kPrivateSeedSize   = 64;          // both key pairs are derived from this seed
+constexpr size_t kRecipientSlotSize = 32 + 1088 + 80 + 32;
+constexpr int    kMaxRecipients     = 8;
+constexpr size_t kMaxKeyNameLen     = 64;          // bytes of UTF-8
+
+struct PublicKey {
+    std::array<uint8_t, kPublicKeySize> bytes{};
+    std::string name;               // label chosen by its owner; not checked by anything
+    bool operator==(const PublicKey& o) const { return bytes == o.bytes; }
+    // Six words from the passphrase list (77 bits): compare them with the owner's over another
+    // channel (phone, in person) before trusting a public key received by email.
+    std::string Fingerprint() const;
+};
+
+// Text form, safe to paste in an email:
+//   -----BEGIN CHAFFVAULT PUBLIC KEY-----
+//   Name: <name>                          (optional)
+//   <base64 of "CVpk" 01 || key || 4-byte checksum, 64 characters per line>
+//   -----END CHAFFVAULT PUBLIC KEY-----
+std::string EncodePublicKey(const PublicKey& key);
+// False (with the reason) if the text holds no valid public key. Extra text around it is ignored.
+bool DecodePublicKey(const std::string& text, PublicKey& out, std::string* why = nullptr);
+
+class PrivateKey {
+public:
+    static PrivateKey Generate(const std::string& name);
+    PrivateKey(const uint8_t seed[kPrivateSeedSize], const std::string& name);
+    ~PrivateKey();
+    PrivateKey(const PrivateKey&);
+    PrivateKey& operator=(const PrivateKey&);
+    const PublicKey& Public() const;
+    const std::string& Name() const;
+    struct Impl;
+    std::unique_ptr<Impl> m;
+};
+
+// The private key file: a ChaffVault container (indistinguishable from random bytes like any
+// other) locked with `passwords`, holding "CVkey" 01 00 00 || seed || name length || name.
+std::vector<uint8_t> LockPrivateKey(const PrivateKey& key, const MainPasswords& passwords, Kdf kdf = Kdf::Argon2id);
+// Throws an Error if the passwords are wrong or the file is not a private key.
+PrivateKey UnlockPrivateKey(const std::vector<uint8_t>& file, const MainPasswords& passwords);
+
+// Locks `data` for 1..kMaxRecipients public keys (duplicates are removed). Uses the noise level,
+// cipher selection and compression of `opt`; no decoy and no lean form.
+void LockForRecipients(ByteSource& data, ByteSink& out, const std::vector<PublicKey>& recipients,
+                       const LockOptions& opt, Progress* progress = nullptr);
+// Random bytes from the engine's generator (fake containers of files locked for public keys).
+std::vector<uint8_t> NoiseBytes(size_t n);
+// Bytes the recipient slots add to the locked file.
+inline uint64_t RecipientsSize(int count) { return (uint64_t)count * kRecipientSlotSize; }
+// Unlocks a file locked for `key`'s public key. Same contract as Unlock.
+UnlockInfo UnlockWithKey(ByteSource& locked, ByteSink& out, const PrivateKey& key,
+                         int noiseHint = -1, Progress* progress = nullptr);
 
 // Parameters of the KDF used for new containers with `k`.
 std::string KdfDescription(Kdf k);
