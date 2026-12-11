@@ -49,11 +49,15 @@ configure_file("${CMAKE_BINARY_DIR}/generated/BuildInfo.h.in" "${CMAKE_BINARY_DI
 # ---------------------------------------------------------------------------------------------
 set(HARDEN_FLAGS
   -fstack-protector-strong -fstack-clash-protection -fcf-protection
-  -D_FORTIFY_SOURCE=2 -D_GLIBCXX_ASSERTIONS
+  -D_FORTIFY_SOURCE=2 -D_GLIBCXX_ASSERTIONS)
+set(PATH_MAP_FLAGS
   "-ffile-prefix-map=${CMAKE_SOURCE_DIR}=."
   "-ffile-prefix-map=${CMAKE_BINARY_DIR}=build")
-add_compile_options(-O2 -g0 ${HARDEN_FLAGS})
+add_compile_options(-O2 -g0 ${HARDEN_FLAGS} ${PATH_MAP_FLAGS})
 add_link_options(-Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack -Wl,--as-needed -Wl,--build-id=sha1)
+# Crypto++'s makefile gets its flags as one string, which a path with a space would break, so it gets
+# no path maps: it compiles its files by relative name, without debug info, so no path reaches the
+# objects anyway (CI checks this by building in "second/build copy").
 string(REPLACE ";" " " CRYPTOPP_FLAGS_STR "-DNDEBUG -O2 -g0 -fPIC ${HARDEN_FLAGS}")
 
 # ---------------------------------------------------------------------------------------------

@@ -48,7 +48,12 @@ jobs:
           $vs = & $vswhere -latest -property catalog_productDisplayVersion
           $path = & $vswhere -latest -property installationPath
           $tools = (Get-Content "$path\VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt").Trim()
-          "value=Visual Studio $vs (MSVC tools $tools)" >> $env:GITHUB_OUTPUT
+          # The SDK's full build number (rc.exe's), so a rebuild can use the same headers and libraries:
+          # every 10.0.26100 update installs into the same folder.
+          $kits = (Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Microsoft SDKs\Windows\v10.0').InstallationFolder
+          $rc = Get-ChildItem "$kits\bin\10.*\x64\rc.exe" | Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1
+          $sdk = $rc.VersionInfo.FileVersion.Split(' ')[0]
+          "value=Visual Studio $vs (MSVC tools $tools, Windows SDK $sdk)" >> $env:GITHUB_OUTPUT
 
       - name: Build (Release x64)
         run: msbuild ChaffVault.slnx /m /nologo /v:minimal /p:Configuration=Release /p:Platform=x64 /p:ChaffVaultVersion=${{ steps.version.outputs.value }}

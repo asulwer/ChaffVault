@@ -2,6 +2,12 @@
 <!-- Picked up automatically by every project under this folder, including the Crypto++ submodule.
      It only adjusts the third-party build, so the submodules stay unmodified. -->
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!-- Reproducible builds: always use the 64-bit-hosted compiler and linker. Otherwise the 32-bit
+       MSBuild (what setup-msbuild puts on PATH in CI) picks the x86-hosted ones and the 64-bit MSBuild
+       the x64-hosted ones, and the two generate different code from the same source. -->
+  <PropertyGroup>
+    <PreferredToolArchitecture>x64</PreferredToolArchitecture>
+  </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(MSBuildProjectName)'=='cryptlib'">
     <ClCompile>
       <ForcedIncludeFiles>$(MSBuildThisFileDirectory)build\cryptopp_msvc_shim.h;%(ForcedIncludeFiles)</ForcedIncludeFiles>

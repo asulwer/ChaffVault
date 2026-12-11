@@ -115,23 +115,51 @@ day).
 
 ## Reproducible builds
 
-Builds are deterministic (`Directory.Build.targets`: `/Brepro`, `/experimental:deterministic`,
-`/pathmap`, `/PDBALTPATH`): no timestamps and no build folder paths end up in the executable. Building the
-same commit with the same version and the same Visual Studio toolset gives the same `ChaffVault.exe`,
-byte for byte, whatever folder it is built in.
+Builds are deterministic, so anyone can rebuild a release and check that it is exactly the published
+one, byte for byte:
 
-To check an official release yourself, build its tag with the toolset named in the release notes
-(here for a hypothetical version 2026.12.15):
+* **Windows** (`Directory.Build.targets`: `/Brepro`, `/experimental:deterministic`, `/pathmap`,
+  `/PDBALTPATH`): no timestamps and no build folder paths end up in `ChaffVault.exe` and
+  `chaffvault-cli.exe`. The zip is made with fixed order and timestamps and no compression.
+* **Linux** (`-ffile-prefix-map`, no debug info, `--build-id=sha1`): no build paths in the binaries. The
+  `.deb` has fixed file order, owners, permissions and timestamps (`SOURCE_DATE_EPOCH`, the commit time).
+
+CI checks this on every change: it builds each commit twice, in two folders with different names, on
+Windows and on Linux, and fails if any byte of the app, the command-line tool, the zip or the `.deb`
+differs (`packaging/compare_builds.py`).
+
+To check an official release yourself, build its tag with the toolset named in the release notes, then
+run `packaging/verify_release.py`, which downloads the release's `SHA256SUMS.txt` and compares (here
+for a hypothetical version 2026.12.15):
 
 ```powershell
 git clone --recurse-submodules --branch v2026.12.15 https://github.com/asulwer/ChaffVault.git
 cd ChaffVault
 msbuild ChaffVault.slnx -p:Configuration=Release -p:Platform=x64 -p:ChaffVaultVersion=2026.12.15 -m
-Get-FileHash .\bin\x64\Release\ChaffVault.exe   # compare with SHA256SUMS.txt of the release
+python packaging/verify_release.py 2026.12.15
 ```
 
-`python packaging/make_release.py 2026.12.15` packages the zip the same way the release does (fixed
-order and timestamps, no compression), so the zip checksum matches too.
+On Linux (Ubuntu 22.04, like the release):
+
+```sh
+git clone --recurse-submodules --branch v2026.12.15 https://github.com/asulwer/ChaffVault.git
+cd ChaffVault
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DCHAFFVAULT_VERSION=2026.12.15 && cmake --build build -j"$(nproc)"
+packaging/linux/make_deb.sh 2026.12.15 build dist
+python3 packaging/verify_release.py 2026.12.15
+```
+
+On Windows the release notes name the Visual Studio version, the MSVC tools version and the Windows SDK
+build; use the same ones. The compiler's own architecture matters too: the x86-hosted and the
+x64-hosted MSVC compilers generate different code from the same source. From 2026.12.11 on,
+`Directory.Build.props` always picks the x64-hosted one, so it doesn't matter which `msbuild` you run
+(CI checks this by building one copy with each). Releases up to 2026.12.06.3 were built with the
+x86-hosted compiler: to rebuild one of those, run the 32-bit MSBuild,
+`"C:\Program Files\Microsoft Visual Studio\18\<edition>\MSBuild\Current\Bin\MSBuild.exe"`, not the one
+in `Bin\amd64`.
+
+`verify_release.py` is in releases after 2026.12.06.3; for older tags, run it from a newer checkout's
+`packaging` folder copied into the old one.
 
 {: .note }
 In 2026.12.02 the exe is reproducible, but the zip was still compressed, and compressed bytes depend on

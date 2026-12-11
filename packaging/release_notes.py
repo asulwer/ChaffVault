@@ -79,8 +79,10 @@ gh attestation verify {zip_name} --repo {REPO}
 gh attestation verify ChaffVault.exe --repo {REPO}
 {deb_verify}```
 
-The build is reproducible: building tag `v{v}` with the same toolset gives the same `ChaffVault.exe`,
-byte for byte (see [Building from source](https://asulwer.github.io/ChaffVault/building.html)).
+The build is reproducible: building tag `v{v}` with the same toolset gives the same files, byte for
+byte, and `python packaging/verify_release.py {v}` compares your build with this release (see
+[Reproducible builds](https://asulwer.github.io/ChaffVault/building.html#reproducible-builds)). CI builds
+every change twice and checks that the bytes match.
 
 Built with {args.toolset}{linux_built}; all core tests pass.
 """
