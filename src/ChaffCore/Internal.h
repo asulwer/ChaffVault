@@ -164,6 +164,9 @@ SecByteBlock DeriveSetMaster(const FormatSpec& f, const byte* salt,
                              const std::string& a, const std::string& b, const std::string& c,
                              const std::string& d, const std::vector<uint8_t>& keyfile);
 SecByteBlock DeriveWhiteMaster(const FormatSpec& f, const byte* salt, const std::string& d);
+// The keyfile part of the key: the keyfile digest, the hardware key digest, or both combined.
+// Throws if a hardware key is given but was not read (all zeros).
+std::vector<uint8_t> KeyMaterial(const MainPasswords& m);
 
 constexpr size_t kDescriptorSize = 16;
 

@@ -16,6 +16,7 @@
 #include "filters.h"
 #include "zlib.h"
 #include "cpu.h"
+#include "hmac.h"
 #include "osrng.h"
 #include "sha.h"
 #include "xed25519.h"
@@ -1768,6 +1769,80 @@ static void TestLarge()
                 std::chrono::duration<double>(t1 - t0).count(), std::chrono::duration<double>(t2 - t1).count());
 }
 
+// A simulated FIDO2 security key: hmac-secret answers HMAC-SHA-256(the key's own secret, salt).
+static std::vector<uint8_t> SimulatedKeyAnswer(uint8_t keyId, const std::vector<uint8_t>& salt)
+{
+    uint8_t credRandom[32];
+    for (int i = 0; i < 32; ++i) credRandom[i] = (uint8_t)(i + keyId * 32);
+    CryptoPP::HMAC<CryptoPP::SHA256> mac(credRandom, sizeof(credRandom));
+    std::vector<uint8_t> out(32);
+    mac.CalculateDigest(out.data(), salt.data(), salt.size());
+    return out;
+}
+
+static void TestHardwareKey()
+{
+    std::printf("[hardware key]\n");
+    // Frozen values (computed independently in Python): changing any would lock people out.
+    const auto prf = HardwareKeyPrfInput();
+    CHECK(prf == FromHex("3b509b7b0151ba8a9fed3266c75971ae982c779b46a46f861f276ef1c27cb3cf"));
+    const auto salt = HardwareKeySalt(prf);
+    CHECK(salt == FromHex("8e124107296e5ff538ee7cef22e13dbdc3b12f89641d51b3b0846c1aa53b67fb"));
+    const auto answer = SimulatedKeyAnswer(0, salt);
+    CHECK(answer == FromHex("92c5fc90963a5868bb0727ca795cabbfb7849ed45e2775a6b8eea3fb2feb9611"));
+    const auto digest = HardwareKeyDigest(answer.data());
+    CHECK(digest == FromHex("f6b0765aebbb10018c3460458d39e43c7ee07e4ff9845d831fb234257531c7b8"
+                            "914f8c29e144f5b7f064e025db738e74160de470442a35bc35c8e6a895d035ac"));
+    MainPasswords both;
+    both.keyfile = KeyfileDigest({ 1, 2, 3 });
+    both.hardwareKey = digest;
+    CHECK(detail::KeyMaterial(both) == FromHex("5f91d053f92fb805171239b2564daa373151f587d7f8a99c5688f64524a5d6a4"
+                                               "a414e7e0682da38915d75b5799648ecaac1db68c04603492a24527bf46cf4c7d"));
+    // Alone, each is used as is: files locked with a keyfile only are unchanged.
+    MainPasswords kfOnly; kfOnly.keyfile = both.keyfile;
+    CHECK(detail::KeyMaterial(kfOnly) == both.keyfile);
+    MainPasswords hwOnly; hwOnly.hardwareKey = digest;
+    CHECK(detail::KeyMaterial(hwOnly) == digest);
+
+    // Lock and unlock with the key; another key, no key, or the key without the keyfile fail.
+    MainPasswords main = GoodMain();
+    main.hardwareKey = digest;
+    const auto data = RandomBytes(2000, 41);
+    auto locked = Lock(data, main, DecoyPasswords(), nullptr, Opt(3));
+    CHECK(Unlock(locked, main, 3) == data);
+    MainPasswords w = main; w.hardwareKey = HardwareKeyDigest(SimulatedKeyAnswer(1, salt).data());
+    CHECK(UnlockFails(locked, w, 3));
+    w = main; w.hardwareKey.clear(); CHECK(UnlockFails(locked, w, 3));
+    main.keyfile = both.keyfile;
+    locked = Lock(data, main, DecoyPasswords(), nullptr, Opt(3));
+    CHECK(Unlock(locked, main, 3) == data);
+    w = main; w.keyfile.clear(); CHECK(UnlockFails(locked, w, 3));
+    w = main; w.hardwareKey.clear(); CHECK(UnlockFails(locked, w, 3));
+
+    // A key that was not read (the app's placeholder) is refused, to lock and to unlock.
+    w = main; w.hardwareKey.assign(64, 0);
+    bool threw = false;
+    try { (void)Lock(data, w, DecoyPasswords(), nullptr, Opt(3)); } catch (const Error& e) { threw = std::string(e.what()).find("security key") != std::string::npos; }
+    CHECK(threw);
+    CHECK(UnlockFails(locked, w, 3));
+
+    // It counts like a keyfile toward the strength rule.
+    MainPasswords weak; weak.a = "short passphrase x";
+    const double before = CheckMainPasswords(weak).setBits;
+    weak.hardwareKey = digest;
+    CHECK(CheckMainPasswords(weak).setBits == before + kKeyfileBits);
+
+    // A private key file that also needs the security key.
+    const PrivateKey key = PrivateKey::Generate("Hardware");
+    MainPasswords keyPw; keyPw.a = "private-key-passphrase"; keyPw.hardwareKey = digest;
+    const auto keyFile = LockPrivateKey(key, keyPw);
+    CHECK(UnlockPrivateKey(keyFile, keyPw).Public() == key.Public());
+    keyPw.hardwareKey.clear();
+    threw = false;
+    try { (void)UnlockPrivateKey(keyFile, keyPw); } catch (const Error&) { threw = true; }
+    CHECK(threw);
+}
+
 int main(int argc, char** argv)
 {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -1807,6 +1882,7 @@ int main(int argc, char** argv)
         TestMlKem((goldenDir.parent_path() / "vectors" / "mlkem768.txt").string());
         TestCurve25519();
         TestRecipients();
+        TestHardwareKey();
         TestStatistics();
         TestRealKdf();
         TestLockedMemory();

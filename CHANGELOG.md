@@ -8,7 +8,8 @@ day). Every version opens files locked by all older versions; see
 
 Hidden shares: the shares of a locked file can be hidden inside copies of your own photos (PNG, BMP) or
 recordings (WAV), so that nothing shows they exist. Public keys: a file can be locked for people's public
-keys, with no passphrase to share, and stays safe against future quantum computers. Files locked by
+keys, with no passphrase to share, and stays safe against future quantum computers. Security keys: a
+YubiKey or another FIDO2 key can be required to unlock a file or a private key. Files locked by
 earlier versions open unchanged. Hidden shares and files locked for public keys need this version or later
 to unlock; other files locked by this version open in 2026.12.02.1 and later.
 
@@ -28,10 +29,18 @@ to unlock; other files locked by this version open in 2026.12.02.1 and later.
   X25519 and ML-KEM-768 (FIPS 203): a file stays locked unless both are broken. Like every ChaffVault file,
   it looks like random bytes: nothing shows who it is for, or that public keys were used. See
   [Public keys](https://asulwer.github.io/ChaffVault/public-keys.html).
+- **Security keys.** A FIDO2 security key (YubiKey, Nitrokey, SoloKey, Titan...) can be required, with
+  the passphrase, to unlock a file (Advanced options, under the keyfile) or a private key. Set it up once
+  on the Keys page; it needs a PIN. The key's hmac-secret answer acts like a keyfile that cannot be copied,
+  nothing about the key is stored in the file, and a file locked on Windows opens on Linux with the same
+  key. Without the key the file cannot be opened. See
+  [Security keys](https://asulwer.github.io/ChaffVault/hardware-key.html).
 - **Startup self test** also checks ML-KEM-768 (NIST and Wycheproof vectors), X25519 (RFC 7748) and
   Elligator 2.
 - New libraries, for public keys only: [mlkem-native](https://github.com/pq-code-package/mlkem-native)
-  v2.1.0 (ML-KEM-768) and [Monocypher](https://monocypher.org) 4.0.3 (X25519 and Elligator 2).
+  v2.1.0 (ML-KEM-768) and [Monocypher](https://monocypher.org) 4.0.3 (X25519 and Elligator 2). On Linux,
+  the system's [libfido2](https://developers.yubico.com/libfido2/) for security keys (Windows uses its own
+  support).
 
 ## 2026.12.06.3
 

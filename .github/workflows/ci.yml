@@ -52,7 +52,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential cmake libsdl2-dev dpkg-dev lintian             desktop-file-utils appstream xvfb xauth imagemagick libgl1-mesa-dri fonts-noto-core fontconfig
+          sudo apt-get install -y --no-install-recommends build-essential cmake libsdl2-dev libfido2-dev dpkg-dev lintian             desktop-file-utils appstream xvfb xauth imagemagick libgl1-mesa-dri fonts-noto-core fontconfig
 
       - name: Build (Release)
         run: |
