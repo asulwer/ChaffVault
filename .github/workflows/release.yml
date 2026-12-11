@@ -56,6 +56,9 @@ jobs:
       - name: Core tests
         run: bin\x64\Release\CoreTests.exe
 
+      - name: Command-line tests
+        run: python tests/cli_test.py bin\x64\Release\chaffvault-cli.exe
+
       - name: Package
         run: python packaging/make_release.py ${{ steps.version.outputs.value }} --out dist
 
@@ -112,6 +115,7 @@ jobs:
         run: |
           build/CoreTests
           build/PlatformTests
+          python3 tests/cli_test.py build/chaffvault-cli
 
       - name: Package (.deb)
         run: packaging/linux/make_deb.sh ${{ steps.version.outputs.value }} build dist

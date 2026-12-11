@@ -163,7 +163,8 @@ private:
     bool m_committed = false;
 };
 
-UnlockOutput::UnlockOutput(std::string outUtf8) : m_out(std::move(outUtf8)), m_final(m_out) {}
+UnlockOutput::UnlockOutput(std::string outUtf8, bool replaceFile)
+    : m_out(std::move(outUtf8)), m_final(m_out), m_replaceFile(replaceFile) {}
 
 UnlockOutput::~UnlockOutput()
 {
@@ -180,6 +181,7 @@ void UnlockOutput::Decide()
         m_extract = std::make_unique<chaff::FolderExtractor>(*m_writer);
         m_extract->Write(m_probe.data(), m_probe.size());
     } else {
+        if (!m_replaceFile && platform::FileExists(m_out)) throw chaff::Error(m_out + " already exists.");
         m_file = std::make_unique<platform::FileSink>(m_out);
         m_file->Write(m_probe.data(), m_probe.size());
     }

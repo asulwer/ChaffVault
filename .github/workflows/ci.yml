@@ -33,11 +33,16 @@ jobs:
       - name: Core tests
         run: bin\x64\Release\CoreTests.exe
 
+      - name: Command-line tests
+        run: python tests/cli_test.py bin\x64\Release\chaffvault-cli.exe
+
       - name: Upload build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ChaffVault-${{ github.sha }}
-          path: bin/x64/Release/ChaffVault.exe
+          path: |
+            bin/x64/Release/ChaffVault.exe
+            bin/x64/Release/chaffvault-cli.exe
           retention-days: 14
 
   linux:
@@ -65,6 +70,9 @@ jobs:
       - name: Platform tests
         run: build/PlatformTests
 
+      - name: Command-line tests
+        run: python3 tests/cli_test.py build/chaffvault-cli
+
       - name: Package (.deb)
         run: |
           packaging/linux/make_deb.sh "$(date -u +%Y.%m.%d)" build dist
@@ -73,6 +81,8 @@ jobs:
           lintian --info --display-info dist/*.deb || true
           sudo apt-get install -y ./dist/chaffvault_*.deb
           test -x /usr/bin/chaffvault
+          chaffvault-cli selftest
+          test -f /usr/share/man/man1/chaffvault-cli.1.gz
           dpkg -s chaffvault | sed -n 's/^Depends: //p'
 
       - name: Start the app on a virtual display

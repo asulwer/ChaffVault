@@ -45,11 +45,12 @@ Outputs go to `bin\x64\Release\`:
 | Project | Output | What |
 |---|---|---|
 | `src/ChaffVault` | `ChaffVault.exe` | The application (Win32 + Direct3D 11 + Dear ImGui) |
+| `src/ChaffCli` | `chaffvault-cli.exe` | The command-line tool |
 | `src/ChaffCore` | `ChaffCore.lib` | The engine: key derivation, ciphers, noise, formats |
 | `tests/CoreTests` | `CoreTests.exe` | Self tests |
 | `external/cryptopp/cryptlib.vcxproj` | `cryptlib.lib` | Crypto++ |
 
-The executable is statically linked (`/MT`): it needs no Visual C++ runtime on the target computer.
+The executables are statically linked (`/MT`): it needs no Visual C++ runtime on the target computer.
 
 ## Build on Linux
 
@@ -65,6 +66,7 @@ Argon2, the engine, Dear ImGui with its SDL2 and OpenGL 3 backends, and:
 | Output | What |
 |---|---|
 | `build/chaffvault` | The application (SDL2 + OpenGL 3 + Dear ImGui) |
+| `build/chaffvault-cli` | The command-line tool |
 | `build/CoreTests` | Engine self tests (run from the repository root, for the golden files) |
 | `build/PlatformTests` | Tests of the Linux platform layer (output files, paths) |
 
@@ -78,6 +80,7 @@ default is today's date). `packaging/linux/make_deb.sh <version> build dist` pac
 ```powershell
 .\bin\x64\Release\CoreTests.exe          # everything (includes a 40 MB file)
 .\bin\x64\Release\CoreTests.exe --quick  # skips the large file test
+python tests\cli_test.py .\bin\x64\Release\chaffvault-cli.exe   # the command-line tool, end to end
 ```
 
 The tests cover every cipher and noise level, decoys, keyfiles, wrong passwords, tampering, streaming,

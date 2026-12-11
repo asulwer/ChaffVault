@@ -10,7 +10,8 @@ Hidden shares: the shares of a locked file can be hidden inside copies of your o
 recordings (WAV), so that nothing shows they exist. Public keys: a file can be locked for people's public
 keys, with no passphrase to share, and stays safe against future quantum computers. Security keys: a
 YubiKey or another FIDO2 key can be required to unlock a file or a private key. Three more ciphers can be
-chosen for the cascade. Whole folders can be locked. Files locked by earlier versions open unchanged. Hidden shares, files locked for
+chosen for the cascade. Whole folders can be locked, and a command-line tool locks and unlocks from
+scripts. Files locked by earlier versions open unchanged. Hidden shares, files locked for
 public keys and files using a new cipher need this version or later to unlock; other files locked by this
 version open in 2026.12.02.1 and later.
 
@@ -47,6 +48,11 @@ version open in 2026.12.02.1 and later.
   shares. Names and contents are kept, not dates or permissions; links are skipped, never followed. Older
   versions unlock a locked folder as a tar archive. See
   [Lock a file](https://asulwer.github.io/ChaffVault/lock.html).
+- **Command-line tool**, `chaffvault-cli` (in the Windows zip, and `/usr/bin/chaffvault-cli` in the
+  .deb): lock and unlock files and folders, with a passphrase, a keyfile, public keys or shares, and
+  create key pairs. Same engine and formats as the app. Passphrases are typed at a hidden prompt or read
+  from a file or standard input, never from the command line. See
+  [Command line](https://asulwer.github.io/ChaffVault/cli.html).
 - **Startup self test** also checks ML-KEM-768 (NIST and Wycheproof vectors), X25519 (RFC 7748) and
   Elligator 2, and Threefish-512, LEA-256 and Kalyna-256/512 (reference vectors, one block and CTR).
 - New libraries, for public keys only: [mlkem-native](https://github.com/pq-code-package/mlkem-native)

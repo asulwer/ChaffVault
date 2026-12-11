@@ -29,9 +29,11 @@ bool IsInside(const std::string& pathUtf8, const std::string& folderUtf8);
 // a folder named `out` (or "out (2)" and so on if that name is taken: nothing is merged or replaced).
 // Nothing is left behind unless Commit() succeeds: the file is a platform::FileSink, the folder is
 // built under a temporary name next to `out` and renamed at the end.
+// With `replaceFile` false, a file result refuses an existing `out` (an Error, before anything is
+// written); a folder result always takes a new name.
 class UnlockOutput : public chaff::ByteSink {
 public:
-    explicit UnlockOutput(std::string outUtf8);
+    explicit UnlockOutput(std::string outUtf8, bool replaceFile = true);
     ~UnlockOutput() override;
     void Write(const uint8_t* data, size_t len) override;
     void Commit();
@@ -44,7 +46,7 @@ private:
     void Decide();
     std::string m_out, m_final;
     std::vector<uint8_t> m_probe;
-    bool m_decided = false, m_folder = false;
+    bool m_decided = false, m_folder = false, m_replaceFile = true;
     std::unique_ptr<platform::FileSink> m_file;
     std::unique_ptr<Writer> m_writer;
     std::unique_ptr<chaff::FolderExtractor> m_extract;
