@@ -182,7 +182,7 @@ The source code is public: [github.com/asulwer/ChaffVault](https://github.com/as
 
 The libraries are used as published, at pinned commits, not as modified copies: upstream fixes can be
 taken as they appear. At every start ChaffVault checks them on your computer with known-answer tests:
-each of the eight ciphers (one block, and CTR over 4 KiB in one call and in uneven pieces), XChaCha20
+each of the nine block ciphers (one block, and CTR over 4 KiB in one call and in uneven pieces), XChaCha20
 and XSalsa20 (including the counter carry of the ChaCha fault), SHA-512, HMAC-SHA512, HKDF-SHA512,
 keyed BLAKE2b, Argon2id (RFC 9106), scrypt (RFC 7914) and DEFLATE. It takes about 50 ms.
 

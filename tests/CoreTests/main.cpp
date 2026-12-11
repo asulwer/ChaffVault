@@ -153,6 +153,36 @@ static void TestLayers()
         CHECK(p != q);
     }
 
+    // Frozen keystreams of every cipher (first 16 bytes of the SHA-512 of 4 KiB of zeros): a change
+    // to a cipher's key or IV size, or to its mode, would make the files locked with it unreadable.
+    {
+        std::string got;
+        for (const CipherInfo& c : AvailableCiphers()) {
+            std::vector<byte> z(4096, 0);
+            Cascade e(Suite(c.id), k, salt, Formats().front());
+            e.Process(z.data(), z.size());
+            byte h[64];
+            CryptoPP::SHA512().CalculateDigest(h, z.data(), z.size());
+            char hex[33];
+            for (int i = 0; i < 16; ++i) std::snprintf(hex + 2 * i, 3, "%02x", h[i]);
+            got += std::to_string(c.id) + ":" + hex + "\n";
+        }
+        static const char kFrozen[] =
+            "1:332d77c24d5690ac6584751ee0f7337e\n"
+            "2:a7da4c8ac0122dec3aaea573e9d5d6c5\n"
+            "3:72f6cc73fad73a2b03f950a86853af6b\n"
+            "4:45ea7bd147582a15a2d82fe27f86a77f\n"
+            "5:4ca183db1fe40a501aabed3d118da4d0\n"
+            "6:5d96f20febb1a9d3aa0c6cd6b844aa3e\n"
+            "7:2028f8a899e3a2000b1eaf1c3671ff57\n"
+            "8:2818a942945eddd71441e534380fded4\n"
+            "9:8efbf04c7dde58e81bd6f763b0712355\n"
+            "10:4f18c42e7da27a8c4872782db25b3591\n"
+            "11:84938b7b63e1009e313e37d18bdf6d52\n";
+        if (got != kFrozen) std::printf("  keystreams:\n%s", got.c_str());
+        CHECK(got == kFrozen);
+    }
+
     // Descriptor
     byte desc[kDescriptorSize];
     const CipherSuite s3 = Suite(3, 8, 4);
@@ -191,12 +221,13 @@ static void TestSuites()
     CHECK(!IsValidSuite(Suite(1, 0, 2), &why));
     CHECK(!IsValidSuite(Suite(1, 1), &why));
     CHECK(!IsValidSuite(Suite(1, 99), &why));
-    CHECK(AvailableCiphers().size() == 8);
+    CHECK(AvailableCiphers().size() == 11);
 
     const MainPasswords main = GoodMain();
     const auto data = RandomBytes(4000, 77);
     const std::vector<CipherSuite> suites = {
         Suite(1), Suite(2), Suite(3), Suite(4), Suite(5), Suite(6), Suite(7), Suite(8),
+        Suite(9), Suite(10), Suite(11), Suite(9, 11, 10), Suite(11, 7), Suite(10, 1, 9),
         Suite(3, 7), Suite(8, 5, 6), Suite(4, 2, 1), CipherSuite(),
     };
     for (const CipherSuite& s : suites) {
@@ -773,7 +804,7 @@ static void TestSelfTest()
     if (!r.Passed()) std::printf("  failed: %s\n", r.failed.c_str());
     std::printf("  %d checks in %.0f ms\n", r.checks, r.milliseconds);
     CHECK(r.Passed());
-    CHECK(r.checks >= 30);
+    CHECK(r.checks >= 38);
 
     struct Profile { const char* name; size_t keep; };   // keep the first `keep` flags of `flags`
     for (const Profile& p : { Profile{ "without AVX", 6 }, Profile{ "SSE2 only", 1 }, Profile{ "plain C", 0 } }) {

@@ -51,7 +51,9 @@ with the current version.
 
 Not necessarily. If a newer version introduces a new format (for example to raise the security settings),
 older versions do not know it and report *wrong passwords or keyfile, or not a locked container. The file
-may also have been locked by a newer version of ChaffVault.* Update ChaffVault to open such files.
+may also have been locked by a newer version of ChaffVault.* Update ChaffVault to open such files. The
+same happens with a file whose cipher selection uses a cipher added later (Threefish-512, LEA-256 or
+Kalyna-256/512).
 
 ## Updating
 

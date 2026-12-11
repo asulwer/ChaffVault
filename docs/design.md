@@ -33,7 +33,7 @@ for confidentiality.
 |---|---|
 | Password hashing | Argon2id (m = 256 MiB, t = 4, p = 4) — or Argon2id (m = 1 GiB, t = 3, p = 4), or scrypt (N = 2^17, r = 8, p = 1) |
 | Key expansion | HKDF-SHA512 |
-| Encryption | Cascade of 1–3 keystreams: AES-256, Serpent-256, Twofish-256, Camellia-256, ARIA-256, CAST-256 in CTR mode; XChaCha20, XSalsa20 |
+| Encryption | Cascade of 1–3 keystreams: AES-256, Serpent-256, Twofish-256, Camellia-256, ARIA-256, CAST-256, Threefish-512, LEA-256, Kalyna-256/512 in CTR mode; XChaCha20, XSalsa20 |
 | Authentication | HMAC-SHA512 and keyed BLAKE2b-512, each truncated to 256 bits (formats 4–6); HMAC-SHA512 alone (formats 1–3) |
 | Compression | DEFLATE (formats 4–6), only when it removes blocks |
 | Shares (optional) | Shamir over GF(2^8), byte-wise over the container, with a SHA-512 check |
@@ -77,7 +77,9 @@ Disabled passwords B, C, D are replaced by A. `label` and `id` identify the cont
 [formats](#formats)); `kdfLabel` and `kdfId` are the format's own, except for formats 4–6, which reuse those
 of formats 2, 1 and 3 so that one derivation tries both formats of a pair. From `setKey`, HKDF-SHA512
 (salt = container salt, info = **this format's** label/id/purpose) derives: the layer seed (and from it one
-256-bit key and IV per cascade layer, bound to the layer slot and cipher id), a 16-byte descriptor mask, the
+key and IV per cascade layer, bound to the layer slot and cipher id: a 256-bit key and a 24-byte IV, of
+which CTR uses one 16-byte block; Threefish-512 takes a 512-bit key and a 64-byte IV, Kalyna-256/512 a
+512-bit key and a 32-byte IV, with a zero Threefish tweak), a 16-byte descriptor mask, the
 64-byte HMAC key, the 64-byte BLAKE2b key (formats 4–6), and the scrambling key and IV. From `whiteKey`:
 the whitening key and IV. Every key of format 4 is therefore independent of the keys of format 2, although
 the memory-hard part is shared.

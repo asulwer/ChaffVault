@@ -50,11 +50,18 @@ key. With several layers, the data stays safe unless **every** chosen cipher is 
 | CAST-256 | Feistel, counter mode (AES candidate) |
 | XChaCha20 | ARX stream cipher (modern, fast) |
 | XSalsa20 | ARX stream cipher |
+| Threefish-512 | ARX, counter mode (the block cipher of Skein, SHA-3 finalist; 512-bit key and block) |
+| LEA-256 | ARX, counter mode (Korean standard, ISO/IEC 29192-2) |
+| Kalyna-256/512 | SPN, counter mode (Ukrainian standard DSTU 7624; 256-bit block, 512-bit key) |
 
 * Layer 1 is required; layers 2 and 3 can be set to **(none)**.
 * A cipher can be used only once (ciphers already used in another layer are greyed out).
 * Mixing different designs (for example an SPN, a Feistel and an ARX cipher) gives the most independence.
 * The choice does not need to be remembered: it is stored inside the locked file, hidden and authenticated.
+* Every cipher offered has a key of at least 256 bits, a block of at least 128 bits and no known practical
+  attack. As each layer has its own key, adding a cipher to the cascade never weakens it.
+* Threefish-512, LEA-256 and Kalyna-256/512 arrived in a later version: files that use them need that
+  version or later to unlock.
 
 Whatever the choice, every locked file is also authenticated with HMAC-SHA512 and BLAKE2b: any modification is detected.
 
