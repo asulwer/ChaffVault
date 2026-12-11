@@ -19,6 +19,7 @@
 #include <array>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -362,6 +363,93 @@ extern const char* const kSharesDoNotMatch;
 // data (the caller must then discard what was written).
 void SplitShares(ByteSource& data, int threshold, const std::vector<ByteSink*>& shares, Progress* progress = nullptr);
 void JoinShares(const std::vector<ByteSource*>& shares, ByteSink& out, Progress* progress = nullptr);
+
+// ---------------------------------------------------------------------------------------------
+// Folders (Folder.cpp): a folder is locked as one stream, a POSIX tar archive (pax format) that starts
+// with a global header marking it as ChaffVault's. The container format does not change: the stream
+// is ordinary data to the engine, so passphrases, public keys, decoys, shares and hidden shares all
+// work with folders. Only names, sizes and contents are kept: no dates, owners or permissions.
+// ---------------------------------------------------------------------------------------------
+struct FolderEntry {
+    std::string path;     // relative, '/'-separated, UTF-8 (IsSafeFolderPath)
+    bool isDir = false;
+    uint64_t size = 0;    // files only
+};
+
+// A path read from a stream is safe to create under a folder: relative, '/'-separated, no empty,
+// "." or ".." parts, no control characters or \ : * ? " < > |, no Windows device names (CON, NUL,
+// COM1...), no part ending in a dot or a space, at most 4096 bytes. `why` says what is wrong.
+bool IsSafeFolderPath(const std::string& path, std::string* why = nullptr);
+
+// Size of the stream for these entries (directories first-listed before their contents).
+uint64_t FolderStreamSize(const std::vector<FolderEntry>& entries);
+
+// The stream of a folder. `open(i)` gives the content of file entry i; a size that differs from the
+// entry's (the file changed meanwhile) throws an Error naming the file.
+class FolderSource : public ByteSource {
+public:
+    using Opener = std::function<std::unique_ptr<ByteSource>(size_t index)>;
+    FolderSource(std::vector<FolderEntry> entries, Opener open);
+    ~FolderSource() override;
+    uint64_t Size() const override { return m_size; }
+    void Read(uint8_t* out, size_t len) override;
+    bool Rewind() override;
+private:
+    void NextPart();
+    std::vector<FolderEntry> m_entries;
+    Opener m_open;
+    uint64_t m_size = 0;
+    size_t m_next = 0;                    // next entry to emit
+    std::vector<uint8_t> m_head;          // headers (and padding) waiting to be read
+    size_t m_headPos = 0;
+    std::unique_ptr<ByteSource> m_file;   // content being read
+    uint64_t m_fileLeft = 0, m_padLeft = 0;
+    bool m_ended = false;
+};
+
+// Bytes needed to tell whether unlocked data is a folder stream.
+constexpr size_t kFolderProbeSize = 1024;
+// Whether the data starts like a ChaffVault folder stream (give min(size, kFolderProbeSize) bytes).
+bool IsFolderStream(const uint8_t* first, size_t len);
+
+// Where an extracted folder goes. Paths are checked with IsSafeFolderPath first; directories come
+// before their contents. CreateFile must refuse a name that already exists (never overwrite).
+class FolderTarget {
+public:
+    virtual ~FolderTarget() = default;
+    virtual void MakeDir(const std::string& path) = 0;
+    virtual ByteSink& BeginFile(const std::string& path, uint64_t size) = 0;
+    virtual void EndFile() = 0;
+};
+
+// Rebuilds a folder from its stream, as the stream is written. Throws an Error on anything a
+// ChaffVault folder stream does not contain (unsafe paths, links, a name twice, a damaged header).
+class FolderExtractor : public ByteSink {
+public:
+    explicit FolderExtractor(FolderTarget& target);
+    void Write(const uint8_t* data, size_t len) override;
+    // After the last byte: throws if the stream ended early.
+    void Finish();
+    uint64_t Files() const { return m_files; }
+    uint64_t Dirs() const { return m_dirs; }
+private:
+    void Header();
+    FolderTarget& m_t;
+    uint8_t m_block[512] = {};
+    size_t m_have = 0;
+    enum class State { Header, PaxData, FileData, Padding, Ended } m_state = State::Header;
+    bool m_sawMarker = false;
+    uint64_t m_left = 0, m_pad = 0;
+    std::string m_pax;                    // extended header being read
+    bool m_paxGlobal = false;             // it is a global header (skipped)
+    std::string m_paxPath;
+    bool m_paxHasSize = false;
+    uint64_t m_paxSize = 0;
+    ByteSink* m_sink = nullptr;
+    int m_zeroBlocks = 0;
+    uint64_t m_files = 0, m_dirs = 0;
+    std::vector<std::string> m_seen;      // sorted, for duplicate names
+};
 
 // ---------------------------------------------------------------------------------------------
 // Hidden shares (Hidden.cpp): a lean container is dispersed into N pieces, any K of which rebuild

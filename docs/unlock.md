@@ -38,6 +38,11 @@ Type the passphrase used when locking.
 ChaffVault suggests the original name: `report.pdf.locked` becomes `report.pdf`. If a file with that name
 already exists, a number is added (`report (2).pdf`). You can type another name or click **Change…**.
 
+A locked folder comes back as a folder with that name (`Photos.locked` becomes `Photos`), with everything
+that was in it. If a file or folder with that name already exists, a number is added (`Photos (2)`):
+nothing is merged into or replaces an existing folder. The folder is built under a temporary name next
+to it and appears only when unlocking succeeds.
+
 If the folder is synced by a cloud service (OneDrive, iCloud, Dropbox, Google Drive and others), an amber
 note says so: the unlocked copy would be uploaded as soon as it is written. Choose a folder that is not
 synced, such as one outside your OneDrive or Dropbox folder.

@@ -1,5 +1,6 @@
 // Linux platform layer tests (Platform_linux.cpp, Hardening_linux.cpp): crash-safe output files,
 // streaming input, paths. Run under the same process hardening as the app.
+#include "FolderIO.h"
 #include "Hardening.h"
 #include "HiddenFolder.h"
 #include "Internal.h"
@@ -200,6 +201,69 @@ int main()
         try { hidden::HideInFolder(src2, nullptr, main, chaff::DecoyPasswords(), chaff::LockOptions(), 2, 7, covers.string(), out.string(), nullptr); }
         catch (const chaff::Error&) { refused = true; }
         CHECK(refused && EntriesIn(out) == 0);
+    }
+
+    std::printf("[folders on disk]\n");
+    {
+        const fs::path src = dir / "Photos é", place = dir / "unlocked here";
+        fs::create_directories(src / "2025" / "summer");
+        fs::create_directories(src / "empty folder");
+        fs::create_directories(place);
+        platform::WriteFileBytes((src / "a.txt").string(), Bytes(10, 1));
+        platform::WriteFileBytes((src / "2025" / "big.bin").string(), Bytes(200000, 2));
+        platform::WriteFileBytes((src / "2025" / "summer" / "beach é.jpg").string(), Bytes(5000, 3));
+        platform::WriteFileBytes((src / "zero").string(), {});
+        fs::create_symlink(src / "a.txt", src / "link to a");
+        fs::create_directory_symlink(dir, src / "link to outside");   // never followed
+        const folderio::Listing l = folderio::ListFolder(src.string());
+        CHECK(l.files == 4 && l.dirs == 3 && l.skipped == 2 && l.bytes == 205010);
+        CHECK(l.entries.front().path == "2025" && l.entries.front().isDir);
+        CHECK(l.streamSize == chaff::FolderStreamSize(l.entries));
+
+        // Lock-side stream into the unlock-side output: the folder comes back.
+        auto stream = folderio::OpenInput(src.string());
+        CHECK(stream->Size() == l.streamSize);
+        std::vector<uint8_t> bytes((size_t)stream->Size());
+        stream->Read(bytes.data(), bytes.size());
+        const std::string out = (place / "Photos é").string();
+        auto unlockTo = [&](const std::string& o, size_t step) {
+            folderio::UnlockOutput sink(o);
+            for (size_t i = 0; i < bytes.size(); i += step) sink.Write(bytes.data() + i, std::min(step, bytes.size() - i));
+            sink.Commit();
+            return sink.FinalPath();
+        };
+        CHECK(unlockTo(out, 1000) == out);
+        CHECK(platform::ReadFileBytes((place / "Photos é" / "2025" / "big.bin").string(), 1 << 20) == Bytes(200000, 2));
+        CHECK(platform::ReadFileBytes((place / "Photos é" / "2025" / "summer" / "beach é.jpg").string(), 1 << 20) == Bytes(5000, 3));
+        CHECK(platform::FileSize((place / "Photos é" / "zero").string()) == 0);
+        CHECK(fs::is_directory(place / "Photos é" / "empty folder"));
+        CHECK(!fs::exists(place / "Photos é" / "link to a") && !fs::exists(place / "Photos é" / "link to outside"));
+        // The name is taken: a new name, nothing merged.
+        CHECK(unlockTo(out, 4096) == out + " (2)");
+        CHECK(EntriesIn(place) == 2);
+        // Cut short: nothing is left behind.
+        {
+            folderio::UnlockOutput sink(out);
+            sink.Write(bytes.data(), bytes.size() / 2);
+            CHECK(sink.IsFolder() && EntriesIn(place) == 3);
+        }
+        CHECK(EntriesIn(place) == 2);
+        // Ordinary data is a file.
+        {
+            const auto data = Bytes(5000, 9);
+            folderio::UnlockOutput sink((place / "plain.bin").string());
+            sink.Write(data.data(), data.size());
+            sink.Commit();
+            CHECK(!sink.IsFolder() && platform::ReadFileBytes((place / "plain.bin").string(), 1 << 20) == data);
+        }
+        // A name Windows could not create is refused when locking, with its path.
+        platform::WriteFileBytes((src / "a:b").string(), Bytes(3, 4));
+        std::string why;
+        try { folderio::ListFolder(src.string()); } catch (const chaff::Error& e) { why = e.what(); }
+        CHECK(why.find("a:b") != std::string::npos);
+        CHECK(folderio::IsInside((src / "x" / "y.locked").string(), src.string()));
+        CHECK(folderio::IsInside(src.string(), src.string()));
+        CHECK(!folderio::IsInside((dir / "Photos é.locked").string(), src.string()));
     }
 
     fs::remove_all(dir);

@@ -118,7 +118,7 @@ set(APP "${CMAKE_SOURCE_DIR}/src/ChaffVault")
 # Security keys (FIDO2 hmac-secret): libfido2, from the distribution (libfido2-dev to build).
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(FIDO2 REQUIRED IMPORTED_TARGET libfido2)
-add_library(chaffplatform STATIC ${APP}/Platform_linux.cpp ${APP}/Hardening_linux.cpp ${APP}/HiddenFolder.cpp
+add_library(chaffplatform STATIC ${APP}/Platform_linux.cpp ${APP}/Hardening_linux.cpp ${APP}/HiddenFolder.cpp ${APP}/FolderIO.cpp
   ${APP}/HardwareKey_linux.cpp)
 target_include_directories(chaffplatform PUBLIC ${APP})
 target_link_libraries(chaffplatform PUBLIC chaffcore PkgConfig::FIDO2)

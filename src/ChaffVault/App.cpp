@@ -1,5 +1,6 @@
 #include "App.h"
 #include "BuildInfo.h"
+#include "FolderIO.h"
 #include "Hardening.h"
 #include "HardwareKey.h"
 
@@ -276,21 +277,40 @@ bool BigButton(const char* label, bool enabled = true, float widthEm = 9.0f)
 }
 
 // Browse row: read-only path + Browse. Returns true when a file was picked.
-bool FileRow(const char* id, FilePick& pick, platform::WindowHandle hwnd, const char* title)
+// `folderTitle`: also offer a folder (Folder... button), picked with that dialog title.
+bool FileRow(const char* id, FilePick& pick, platform::WindowHandle hwnd, const char* title, const char* folderTitle = nullptr)
 {
     ImGui::PushID(id);
     const float buttonW = ImGui::GetFontSize() * 6.0f;
+    const float spacing = ImGui::GetStyle().ItemSpacing.x;
     std::string shown = pick.path;
-    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - buttonW - ImGui::GetStyle().ItemSpacing.x);
-    ImGui::InputTextWithHint("##path", "Click Browse, or drop a file on this window", &shown, ImGuiInputTextFlags_ReadOnly);
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - (buttonW + spacing) * (folderTitle ? 2 : 1));
+    ImGui::InputTextWithHint("##path", folderTitle ? "Click File or Folder, or drop a file or folder on this window"
+                                                   : "Click Browse, or drop a file on this window",
+                             &shown, ImGuiInputTextFlags_ReadOnly);
     ImGui::SameLine();
     bool changed = false;
     std::string picked;
-    if (ImGui::Button("Browse...", ImVec2(buttonW, 0)) && platform::OpenFileDialog(hwnd, title, picked)) {
+    if (ImGui::Button(folderTitle ? "File..." : "Browse...", ImVec2(buttonW, 0)) && platform::OpenFileDialog(hwnd, title, picked)) {
         pick.Set(picked);
         changed = true;
     }
-    if (pick.size >= 0) ImGui::TextDisabled("Size: %s bytes", FormatBytes((uint64_t)pick.size).c_str());
+    if (folderTitle) {
+        ImGui::SameLine();
+        if (ImGui::Button("Folder...", ImVec2(buttonW, 0)) && platform::OpenFolderDialog(hwnd, folderTitle, picked)) {
+            pick.Set(picked);
+            changed = true;
+        }
+    }
+    if (pick.folder && pick.size >= 0) {
+        std::string what = "Folder: " + std::to_string(pick.files) + (pick.files == 1 ? " file" : " files");
+        if (pick.dirs) what += " in " + std::to_string(pick.dirs) + (pick.dirs == 1 ? " folder" : " folders");
+        what += ", " + FormatBytes((uint64_t)pick.size) + " bytes to lock";
+        if (pick.skipped) what += " (" + std::to_string(pick.skipped) + " links or special files skipped)";
+        ImGui::TextDisabled("%s", what.c_str());
+    }
+    else if (pick.size >= 0) ImGui::TextDisabled("Size: %s bytes", FormatBytes((uint64_t)pick.size).c_str());
+    else if (pick.folder) ColoredText(kRed, pick.error.empty() ? "This folder cannot be read." : pick.error);
     else if (!pick.path.empty()) ColoredText(kRed, "This file cannot be opened.");
     ImGui::PopID();
     return changed;
@@ -534,7 +554,21 @@ void FilePick::Set(const std::string& p)
 
 void FilePick::Refresh()
 {
-    size = platform::FileSize(path);
+    folder = IsFolder(path);
+    files = dirs = skipped = 0;
+    error.clear();
+    if (!folder) {
+        size = platform::FileSize(path);
+        return;
+    }
+    try {
+        const folderio::Listing l = folderio::ListFolder(path);
+        size = (int64_t)l.streamSize;
+        files = l.files; dirs = l.dirs; skipped = l.skipped;
+    } catch (const chaff::Error& e) {
+        size = -1;
+        error = e.what();
+    }
 }
 
 // =============================================================================================
@@ -681,7 +715,7 @@ void App::DrawHome()
         ImGui::Spacing();
         return clicked;
     };
-    if (entry("Lock a file", "Encrypt a copy of any file, of any size.", "Your original stays untouched."))
+    if (entry("Lock a file", "Encrypt a copy of any file or folder, of any size.", "Your original stays untouched."))
         m_screen = Screen::Lock;
     if (entry("Unlock a file", "Get the original back with your passphrase.", "Encryption and noise level are detected."))
         m_screen = Screen::Unlock;
@@ -698,7 +732,7 @@ void App::DrawHome()
         ColoredText(kRed, "Self test failed: " + m_selfTest.failed + " gives wrong results on this computer, so "
                     "locking and unlocking are turned off. Please report it (About, Project).");
     else
-        CenteredText("Tip: drop a file on this window to lock it (or a .locked file to unlock it).");
+        CenteredText("Tip: drop a file or folder on this window to lock it (or a .locked file to unlock it).");
     ImGui::Spacing();
     if (left > 0) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + left);
     ImGui::Checkbox("Advanced options", &m_advanced);
@@ -987,7 +1021,7 @@ void App::DrawOutput(const char* id, std::string& out, bool& edited, const std::
 // ---------------------------------------------------------------------------------------------
 void App::DrawLock()
 {
-    if (!PageHeader("Lock a file", "Encrypts a copy of a file and hides it in noise. The original is not changed.")) {
+    if (!PageHeader("Lock a file", "Encrypts a copy of a file or folder and hides it in noise. The original is not changed.")) {
         m_screen = Screen::Home;
         return;
     }
@@ -996,8 +1030,9 @@ void App::DrawLock()
     const float footer = ImGui::GetFrameHeight() * 1.6f + ImGui::GetStyle().ItemSpacing.y * 3;
 
     BeginPage("##lock", footer);
-    Section("1. File to lock", "Any file, any size. To lock several files, put them in a zip archive first.");
-    FileRow("##file", p.file, m_hwnd, "Select the file to lock");
+    Section("1. File or folder to lock", "Any file or folder, any size. A folder is locked as one file holding "
+                                         "everything in it: names and contents, not dates or permissions.");
+    FileRow("##file", p.file, m_hwnd, "Select the file to lock", "Select the folder to lock");
 
     Section("2. Lock with", "A passphrase: anyone who knows it can unlock the file. Public keys: only the people whose "
                             "public keys you add can unlock it, each with their own private key; no passphrase is shared.");
@@ -1020,7 +1055,7 @@ void App::DrawLock()
         if (s.decoyOn) {
             if (!s.enD)
                 ColoredText(kRed, "A decoy needs password D (shared by the secret and the decoy): turn on \"Use D\" above.");
-            FileRow("##decoy", p.decoyFile, m_hwnd, "Select the decoy file");
+            FileRow("##decoy", p.decoyFile, m_hwnd, "Select the decoy file", "Select the decoy folder");
             if (p.file.size > 0 && p.decoyFile.size > 0) {
                 const chaff::Range r = chaff::DecoySizeRange((uint64_t)p.file.size, s.noise);
                 const uint64_t ds = (uint64_t)p.decoyFile.size;
@@ -1239,8 +1274,8 @@ std::string App::LockBlocker() const
     const LockPage& p = m_lock;
     const SetupState& s = p.setup;
     if (!m_selfTest.Passed()) return "The startup self test failed (" + m_selfTest.failed + ").";
-    if (p.file.path.empty()) return "Choose the file to lock.";
-    if (p.file.size < 0) return "The file cannot be opened.";
+    if (p.file.path.empty()) return "Choose the file or folder to lock.";
+    if (p.file.size < 0) return p.file.folder ? "The folder cannot be locked (see above)." : "The file cannot be opened.";
     if (p.file.size == 0) return "The file is empty.";
     if (p.useKeys) {
         if (p.recipients.empty()) return "Add the public key of at least one person.";
@@ -1258,7 +1293,7 @@ std::string App::LockBlocker() const
                 const std::string m = Friendly(dc.message, false);
                 return m.find("ecoy") != std::string::npos ? m : "Decoy: " + m;
             }
-            if (p.decoyFile.size <= 0) return "Choose the decoy file.";
+            if (p.decoyFile.size <= 0) return "Choose the decoy file or folder.";
             if ((uint64_t)p.decoyFile.size > chaff::DecoySizeRange((uint64_t)p.file.size, s.noise).sup)
                 return "The decoy is too large.";
             if (!chaff::IsValidSuite(s.decoySuite)) return "Check the decoy encryption layers.";
@@ -1271,10 +1306,12 @@ std::string App::LockBlocker() const
         if (p.hideOut.empty()) return "Choose where to save the pictures and sounds.";
         if (!IsFolder(p.hideOut)) return "The folder to save in cannot be opened.";
         if (platform::SamePath(p.hideOut, p.coverFolder)) return "Save the copies in another folder.";
+        if (p.file.folder && folderio::IsInside(p.hideOut, p.file.path)) return "Save the copies outside the folder being locked.";
         return {};
     }
     if (p.out.empty()) return "Choose where to save the locked file.";
     if (platform::SamePath(p.out, p.file.path)) return "Save under a different name (the original is never overwritten).";
+    if (p.file.folder && folderio::IsInside(p.out, p.file.path)) return "Save outside the folder being locked.";
     if (m_advanced && p.split)
         for (int i = 1; i <= p.shares; ++i)
             if (platform::SamePath(SharePath(p.out, i), p.file.path) ||
@@ -1328,15 +1365,18 @@ void App::StartLock()
     const std::string hwPin = s.hw.pin.Str();
     const chaff::DecoyPasswords decoy = recipients.empty() ? s.Decoy(adv) : chaff::DecoyPasswords{};
     const uint64_t size = (uint64_t)p.file.size;
+    const std::string what = p.file.folder ? "folder" : "file";
 
-    auto go = [this, in, decoyIn, out, mainIn, hwPin, decoy, opt, size, split, k, outputs, fakePaths, recipients, slots] {
+    auto go = [this, in, decoyIn, out, mainIn, hwPin, decoy, opt, size, what, split, k, outputs, fakePaths, recipients, slots] {
         auto lockedSize = std::make_shared<uint64_t>(0);
         m_job.Start("Locking",
             [=](Job& job) {
                 const chaff::MainPasswords main = WithHardwareKey(job, m_hwnd, hwPin, mainIn);
-                platform::FileSource src(in);
-                std::unique_ptr<platform::FileSource> decoySrc;
-                if (decoy.enabled) decoySrc = std::make_unique<platform::FileSource>(decoyIn);
+                job.Report("Reading", 0.0);
+                const std::unique_ptr<chaff::ByteSource> srcPtr = folderio::OpenInput(in);
+                chaff::ByteSource& src = *srcPtr;
+                std::unique_ptr<chaff::ByteSource> decoySrc;
+                if (decoy.enabled) decoySrc = folderio::OpenInput(decoyIn);
                 // Each sink is deleted automatically unless committed at the very end.
                 std::vector<std::unique_ptr<platform::FileSink>> sinks;
                 for (const std::string& o : outputs) sinks.push_back(std::make_unique<platform::FileSink>(o));
@@ -1367,15 +1407,15 @@ void App::StartLock()
                 }
                 for (auto& x : sinks) x->Commit();
             },
-            [this, out, lockedSize, opt, decoy, size, split, k, outputs, fakePaths, recipients, slots] {
+            [this, out, lockedSize, opt, decoy, size, what, split, k, outputs, fakePaths, recipients, slots] {
                 const std::string key = recipients.empty() ? "the passphrase" : "a private key";
                 std::string msg;
                 if (split)
-                    msg = "Your file is locked, as " + std::to_string(outputs.size()) + " shares:\n" + outputs.front() +
+                    msg = "Your " + what + " is locked, as " + std::to_string(outputs.size()) + " shares:\n" + outputs.front() +
                           "\n...\n" + outputs.back() + "\n\nAny " + std::to_string(k) + " of them, with " + key + ", unlock "
                           "it. Keep them in different places and remember that " + std::to_string(k) + " are needed.\n\n";
                 else
-                    msg = "Your file is locked:\n" + out + "\n\n";
+                    msg = "Your " + what + " is locked:\n" + out + "\n\n";
                 if (!recipients.empty()) {
                     msg += "Only these people can unlock it, each with their own private key:\n";
                     for (const chaff::PublicKey& r : recipients) msg += "  " + KeyLabel(r) + "  (" + r.Fingerprint() + ")\n";
@@ -1392,8 +1432,8 @@ void App::StartLock()
                     if (fakePaths.size() > 1) msg += " ... " + platform::FileName(fakePaths.back());
                     msg += ".";
                 }
-                msg += recipients.empty() ? "\n\nThe original file was not changed. Keep your passphrase safe."
-                                          : "\n\nThe original file was not changed.";
+                msg += "\n\nThe original " + what + " was not changed." +
+                       (recipients.empty() ? std::string(" Keep your passphrase safe.") : std::string());
                 ShowMessage("Locked", msg, outputs.front());
                 m_lock.outEdited = false;
             });
@@ -1410,25 +1450,28 @@ void App::StartHiddenLock(const chaff::LockOptions& opt)
     const LockPage& p = m_lock;
     const SetupState& s = p.setup;
     const std::string in = p.file.path, decoyIn = p.decoyFile.path, covers = p.coverFolder, outFolder = p.hideOut;
+    const std::string what = p.file.folder ? "folder" : "file";
     const chaff::MainPasswords mainIn = s.Main(true);
     const std::string hwPin = s.hw.pin.Str();
     const chaff::DecoyPasswords decoy = s.Decoy(true);
     const int n = p.shares, k = p.needed;
 
-    auto go = [this, in, decoyIn, covers, outFolder, mainIn, hwPin, decoy, opt, n, k] {
+    auto go = [this, in, decoyIn, covers, outFolder, mainIn, hwPin, decoy, opt, what, n, k] {
         auto result = std::make_shared<hidden::HideResult>();
         m_job.Start("Locking",
             [=](Job& job) {
                 const chaff::MainPasswords main = WithHardwareKey(job, m_hwnd, hwPin, mainIn);
-                platform::FileSource src(in);
-                std::unique_ptr<platform::FileSource> decoySrc;
-                if (decoy.enabled) decoySrc = std::make_unique<platform::FileSource>(decoyIn);
+                job.Report("Reading", 0.0);
+                const std::unique_ptr<chaff::ByteSource> srcPtr = folderio::OpenInput(in);
+                chaff::ByteSource& src = *srcPtr;
+                std::unique_ptr<chaff::ByteSource> decoySrc;
+                if (decoy.enabled) decoySrc = folderio::OpenInput(decoyIn);
                 *result = hidden::HideInFolder(src, decoySrc.get(), main, decoy, opt, k, n, covers, outFolder, &job);
             },
-            [this, result, outFolder, covers, opt, decoy, k] {
+            [this, result, outFolder, covers, opt, decoy, what, k] {
                 std::string names;
                 for (const std::string& w : result->written) names += "\n" + platform::FileName(w);
-                std::string msg = "Your file is locked and hidden, as " + std::to_string(result->written.size()) +
+                std::string msg = "Your " + what + " is locked and hidden, as " + std::to_string(result->written.size()) +
                     " shares in these copies, in " + outFolder + ":" + names + "\n\nAny " + std::to_string(k) + " of them, "
                     "with the passphrase, unlock it: on the Unlock page, choose \"Shares hidden in pictures or sounds\" and "
                     "a folder holding them (other files may be there too). Remember that " + std::to_string(k) + " are "
@@ -1584,6 +1627,21 @@ std::string App::UnlockBlocker() const
     return {};
 }
 
+// What an unlock produced, for its message.
+struct UnlockedAs {
+    std::string path;
+    bool folder = false;
+    uint64_t files = 0, dirs = 0;
+    static UnlockedAs Of(const folderio::UnlockOutput& o) { return { o.FinalPath(), o.IsFolder(), o.Files(), o.Dirs() }; }
+    std::string Describe() const
+    {
+        if (!folder) return "Your file is unlocked:\n" + path + "\n\n";
+        std::string s = "Your folder is unlocked:\n" + path + "\n\n" + std::to_string(files) + (files == 1 ? " file" : " files");
+        if (dirs) s += " in " + std::to_string(dirs) + (dirs == 1 ? " folder" : " folders");
+        return s + ", ";
+    }
+};
+
 void App::StartUnlock()
 {
     if (!m_selfTest.Passed()) return;   // the button is disabled too
@@ -1613,6 +1671,7 @@ void App::StartUnlock()
 
     auto go = [this, in, shares, out, mainIn, withKey, keyPath, keyPassIn, hwPin] {
         auto info = std::make_shared<chaff::UnlockInfo>();
+        auto result = std::make_shared<UnlockedAs>();
         m_job.Start("Unlocking",
             [=](Job& job) {
                 std::unique_ptr<chaff::PrivateKey> key;
@@ -1636,7 +1695,7 @@ void App::StartUnlock()
                 auto open = [&](chaff::ByteSource& src, chaff::ByteSink& to) {
                     return key ? chaff::UnlockWithKey(src, to, *key, -1, &job) : chaff::Unlock(src, to, main, -1, &job);
                 };
-                platform::FileSink sink(out);   // deleted if the check fails or on cancel
+                folderio::UnlockOutput sink(out);   // nothing is kept if the check fails or on cancel
                 if (shares.empty()) {
                     platform::FileSource src(in);
                     *info = open(src, sink);
@@ -1660,15 +1719,16 @@ void App::StartUnlock()
                     if (!join.Verify()) throw chaff::Error(chaff::kSharesDoNotMatch);
                 }
                 sink.Commit();
+                *result = UnlockedAs::Of(sink);
             },
-            [this, out, info] {
+            [this, info, result] {
                 ShowMessage("Unlocked",
-                    "Your file is unlocked:\n" + out + "\n\n" + FormatBytes(info->plainSize) + " bytes" +
+                    result->Describe() + FormatBytes(info->plainSize) + " bytes" +
                     (info->compressed ? " (stored compressed: " + FormatBytes(info->storedSize) + " bytes)" : std::string()) +
                     "\n\nDetected: " + chaff::SuiteName(info->suite) + ", noise " +
                     std::to_string(chaff::GetNoiseLevel(info->noiseIndex).percent) + "%, " +
                     chaff::FormatName(info->formatId) + ".",
-                    out);
+                    result->path);
                 m_unlock.outEdited = false;
             });
     };
@@ -1684,22 +1744,24 @@ void App::StartHiddenUnlock()
     const std::string hwPin = p.setup.hw.pin.Str();
     auto go = [this, folder, out, mainIn, hwPin] {
         auto found = std::make_shared<hidden::FoundInfo>();
+        auto result = std::make_shared<UnlockedAs>();
         m_job.Start("Unlocking",
             [=](Job& job) {
                 const chaff::MainPasswords main = WithHardwareKey(job, m_hwnd, hwPin, mainIn);
-                platform::FileSink sink(out);   // deleted unless everything succeeds
+                folderio::UnlockOutput sink(out);   // nothing is kept unless everything succeeds
                 *found = hidden::UnlockFromFolder(folder, sink, main, &job);
                 sink.Commit();
+                *result = UnlockedAs::Of(sink);
             },
-            [this, out, found] {
+            [this, found, result] {
                 const chaff::UnlockInfo& info = found->info;
                 ShowMessage("Unlocked",
-                    "Your file is unlocked:\n" + out + "\n\n" + FormatBytes(info.plainSize) + " bytes" +
+                    result->Describe() + FormatBytes(info.plainSize) + " bytes" +
                     (info.compressed ? " (stored compressed: " + FormatBytes(info.storedSize) + " bytes)" : std::string()) +
                     "\n\nRebuilt from " + std::to_string(found->found) + " hidden shares (any " + std::to_string(found->threshold) +
                     " of " + std::to_string(found->shares) + "), found among " + std::to_string(found->examined) + " files.\n"
                     "Detected: " + chaff::SuiteName(info.suite) + ", " + chaff::FormatName(info.formatId) + ".",
-                    out);
+                    result->path);
                 m_unlock.outEdited = false;
             });
     };

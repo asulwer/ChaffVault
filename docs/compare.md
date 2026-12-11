@@ -56,8 +56,8 @@ popular alternatives. Corrections are welcome through
   "what is the password?". ChaffVault containers and [fake containers]({% link fake-containers.md %}) look
   like random data; VeraCrypt containers also have no signature.
 * **Compression before encryption.** ChaffVault compresses data that compresses (text, documents,
-  databases) before locking it, and stores already compressed data (photos, videos, archives) as it is. To
-  lock several files, put them in a `.zip` archive first.
+  databases) before locking it, and stores already compressed data (photos, videos, archives) as it is. A
+  folder is locked as one file, compressed the same way.
 * **Combining tools** is possible: for example, keep ChaffVault-locked files inside a VeraCrypt volume or
   a Cryptomator vault.
 

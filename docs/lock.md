@@ -13,12 +13,14 @@ Locking creates a **new, encrypted copy** of a file. The original file is never 
 
 ![Lock a file]({{ '/images/lock.jpg' | relative_url }})
 
-## Step 1: choose the file
+## Step 1: choose the file or folder
 
-Click **Browse…** or drop the file on the window. Any file type and any size works.
+Click **File…** or **Folder…**, or drop a file or folder on the window. Any file type and any size works.
 
-{: .tip }
-To lock several files or a folder, put them in a `.zip` archive first and lock the archive.
+A folder is locked as one file holding everything in it, subfolders included: names and contents, not
+dates, owners or permissions. Links and shortcuts to other places (symbolic links, junctions) are skipped,
+never followed; the line under the field says how many. The folder must not change while it is locked.
+Every option works with folders: public keys, decoys, shares, hidden shares.
 
 ## Step 2: choose a passphrase
 

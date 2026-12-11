@@ -60,7 +60,8 @@ There is no limit other than disk space. Files are processed piece by piece with
 
 ## Can I lock a folder?
 
-Put the folder in a `.zip` archive and lock the archive.
+Yes: click **Folder…** on the Lock page, or drop the folder on the window. It is locked as one file and
+comes back as a folder when unlocked. See [Lock a file]({% link lock.md %}).
 
 ## Does it work on Linux or macOS?
 
