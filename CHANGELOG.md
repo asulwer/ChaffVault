@@ -11,6 +11,11 @@ day). Every version opens files locked by all older versions; see
   own build attestation (`gh attestation verify chaffvault-cli.exe --repo asulwer/ChaffVault`). It is still
   in the zip too. `packaging/verify_release.py` checks it.
 
+### Fixed
+- **Security key messages on Windows**: a cancelled prompt, or a key that is not set up for ChaffVault yet,
+  showed a raw error ("NotAllowedError, 0x800704C7") on some Windows versions; it now says what happened
+  and to set the key up first on the Keys page. A key not touched in time says so.
+
 ### Development
 - The fuzzer runs for 5 minutes on every pull request that changes the engine, before it is merged, and
   for 30 minutes every night (it ran after merging and weekly).
