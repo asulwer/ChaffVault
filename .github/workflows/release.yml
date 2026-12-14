@@ -73,6 +73,7 @@ jobs:
           subject-path: |
             dist/ChaffVault-*.zip
             dist/ChaffVault.exe
+            dist/chaffvault-cli.exe
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -171,4 +172,4 @@ jobs:
         run: |
           gh release create "$TAG" --repo "${{ github.repository }}" --draft --verify-tag \
             --title "ChaffVault $V" --notes-file notes.md \
-            "dist/ChaffVault-$V-win-x64.zip" dist/ChaffVault.exe "dist/chaffvault_${V}_amd64.deb" dist/SHA256SUMS.txt
+            "dist/ChaffVault-$V-win-x64.zip" dist/ChaffVault.exe dist/chaffvault-cli.exe "dist/chaffvault_${V}_amd64.deb" dist/SHA256SUMS.txt

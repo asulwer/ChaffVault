@@ -3,9 +3,10 @@
     python packaging/make_release.py 2026.12.01 [--exe bin/x64/Release/ChaffVault.exe] [--out dist]
 
 Writes into the output folder:
-    ChaffVault-<version>-win-x64.zip   the exe, LICENSE, README.md and third-party licenses
-    ChaffVault.exe                     the exe alone
-    SHA256SUMS.txt                     checksums of both
+    ChaffVault-<version>-win-x64.zip   the app, the command-line tool, LICENSE, README.md and third-party licenses
+    ChaffVault.exe                     the app alone
+    chaffvault-cli.exe                 the command-line tool alone
+    SHA256SUMS.txt                     checksums of all three
 
 The zip is reproducible: entries are sorted, every timestamp is the release date, text files use CRLF
 line endings, permissions are fixed and nothing is compressed (deflate output differs between zlib
@@ -78,13 +79,16 @@ def main() -> int:
         for name, data in entries:
             add(zf, name, data, date_time)
 
-    exe_copy = out / "ChaffVault.exe"
-    if exe.resolve() != exe_copy.resolve():
-        shutil.copyfile(exe, exe_copy)
+    copies = []
+    for src, name in ((exe, "ChaffVault.exe"), (cli, "chaffvault-cli.exe")):
+        dst = out / name
+        if src.resolve() != dst.resolve():
+            shutil.copyfile(src, dst)
+        copies.append(dst)
 
     sums = out / "SHA256SUMS.txt"
     sums.write_text(
-        "".join(f"{sha256(p)}  {p.name}\n" for p in (zip_path, exe_copy)), encoding="ascii", newline="\n"
+        "".join(f"{sha256(p)}  {p.name}\n" for p in (zip_path, *copies)), encoding="ascii", newline="\n"
     )
     print(sums.read_text(), end="")
     return 0

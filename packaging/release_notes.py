@@ -56,8 +56,10 @@ def main() -> int:
 
 * **{zip_name}**: the app with its license files (recommended).
 * **ChaffVault.exe**: the app alone.
+* **chaffvault-cli.exe**: the [command-line tool](https://asulwer.github.io/ChaffVault/cli.html) alone, to
+  lock and unlock from scripts. It is also in the zip.
 
-Portable single executable: no installer, no registry keys or settings files.
+Portable executables: no installer, no registry keys or settings files.
 
 > The executable is not code-signed, so Windows SmartScreen may show "Windows protected your PC".
 > Choose *More info* → *Run anyway*, or verify it as described below.
@@ -77,6 +79,7 @@ a build provenance attestation that ties each file to that commit and workflow. 
 ```
 gh attestation verify {zip_name} --repo {REPO}
 gh attestation verify ChaffVault.exe --repo {REPO}
+gh attestation verify chaffvault-cli.exe --repo {REPO}
 {deb_verify}```
 
 The build is reproducible: building tag `v{v}` with the same toolset gives the same files, byte for

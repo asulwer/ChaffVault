@@ -12,7 +12,8 @@ nav_order: 7.9
 `chaffvault-cli` locks and unlocks files and folders from a terminal or a script. It uses the same engine,
 formats and rules as the app: a file locked with one opens with the other.
 
-* **Windows**: `chaffvault-cli.exe` is in the zip, next to `ChaffVault.exe`.
+* **Windows**: `chaffvault-cli.exe` is in the zip, next to `ChaffVault.exe`. Releases after 2026.12.11
+  also offer it as a separate download, with its own checksum and build attestation.
 * **Linux**: the `.deb` installs it as `/usr/bin/chaffvault-cli` (manual page: `man chaffvault-cli`).
 
 ## Lock and unlock

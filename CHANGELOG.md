@@ -4,6 +4,17 @@ Versions are named after their build date (`yyyy.MM.dd`, with `.N` for a further
 day). Every version opens files locked by all older versions; see
 [Versions and compatibility](https://asulwer.github.io/ChaffVault/versions.html).
 
+## Unreleased
+
+### Added
+- **`chaffvault-cli.exe` is a separate download** on the release page, listed in `SHA256SUMS.txt` with its
+  own build attestation (`gh attestation verify chaffvault-cli.exe --repo asulwer/ChaffVault`). It is still
+  in the zip too. `packaging/verify_release.py` checks it.
+
+### Development
+- The fuzzer runs for 5 minutes on every pull request that changes the engine, before it is merged, and
+  for 30 minutes every night (it ran after merging and weekly).
+
 ## 2026.12.11
 
 Hidden shares: the shares of a locked file can be hidden inside copies of your own photos (PNG, BMP) or
