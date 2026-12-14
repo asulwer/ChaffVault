@@ -186,7 +186,7 @@ This confirms that the file was built by this repository's release workflow, and
 
 Every push and pull request is built and tested (`ci.yml`), and the code is scanned by CodeQL
 (`codeql.yml`). The Linux job builds on Ubuntu 22.04, runs both test programs, builds the `.deb`,
-checks it with `lintian`, installs it and starts the app on a virtual display. `fuzz.yml` fuzzes the engine on every engine change and weekly. Dependabot keeps the workflow actions current, and `dependencies.yml` opens an issue when
+checks it with `lintian`, installs it and starts the app on a virtual display. `fuzz.yml` fuzzes the engine for 5 minutes on every pull request that changes it (before merging), for 15 minutes after each such change reaches main, and for 30 minutes every night. Dependabot keeps the workflow actions current, and `dependencies.yml` opens an issue when
 Crypto++, Dear ImGui or Argon2 publish a new release, and when a commit after the pinned one in Crypto++ or
 Argon2 looks like a fix.
 

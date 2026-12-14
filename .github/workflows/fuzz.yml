@@ -1,13 +1,20 @@
 # Fuzzes the engine (tests/Fuzz) with libFuzzer and AddressSanitizer: damaged and random
 # containers must fail cleanly, round trips must be exact. The corpus is kept between runs.
+#
+#   pull request changing the engine   5 minutes, before it is merged (starts from main's corpus)
+#   push to main changing the engine   15 minutes
+#   every night                        30 minutes
+#   by hand (Actions, Run workflow)    any number of minutes
 name: Fuzz
 
 on:
+  pull_request:
+    paths: ['src/ChaffCore/**', 'tests/Fuzz/**', '.github/workflows/fuzz.yml']
   push:
     branches: [main]
     paths: ['src/ChaffCore/**', 'tests/Fuzz/**', '.github/workflows/fuzz.yml']
   schedule:
-    - cron: '17 3 * * 3'   # weekly, Wednesday 03:17 UTC
+    - cron: '17 3 * * *'   # nightly, 03:17 UTC
   workflow_dispatch:
     inputs:
       minutes:
@@ -22,7 +29,7 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 120
     env:
-      MINUTES: ${{ inputs.minutes || '15' }}
+      MINUTES: ${{ inputs.minutes || (github.event_name == 'pull_request' && '5') || (github.event_name == 'schedule' && '30') || '15' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -56,8 +63,9 @@ jobs:
             -print_final_stats=1 -artifact_prefix=artifacts\ corpus
           if ($LASTEXITCODE -ne 0) { throw "the fuzzer found a problem (exit code $LASTEXITCODE)" }
 
+      # Only main's runs save the corpus: a pull request's cache would only be visible to that pull request.
       - name: Save corpus
-        if: always()
+        if: always() && github.event_name != 'pull_request'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: corpus

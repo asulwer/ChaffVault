@@ -6,7 +6,7 @@ Build the release tag first (see docs/building.md, "Reproducible builds"), then,
     python3 packaging/verify_release.py 2026.12.15               (Linux: after cmake and make_deb.sh)
 
 It downloads SHA256SUMS.txt of release v<version> from GitHub and compares it with the SHA-256 of
-your files: on Windows ChaffVault.exe and the zip (made here with make_release.py, as the release
+your files: on Windows ChaffVault.exe, chaffvault-cli.exe (releases that list it) and the zip (made here with make_release.py, as the release
 does), on Linux the .deb in dist/. Exits with status 1 if any file differs.
 
 Only SHA256SUMS.txt is downloaded; nothing is uploaded. Uses only the standard library.
@@ -68,6 +68,9 @@ def main() -> int:
     tmp = None
     if exe.is_file():
         mine["ChaffVault.exe"] = exe
+        cli = exe.with_name("chaffvault-cli.exe")
+        if cli.is_file() and "chaffvault-cli.exe" in sums:   # releases after 2026.12.11 list it
+            mine["chaffvault-cli.exe"] = cli
         tmp = tempfile.TemporaryDirectory()
         subprocess.run([sys.executable, str(ROOT / "packaging/make_release.py"), v, "--exe", str(exe), "--out", tmp.name],
                        check=True, stdout=subprocess.DEVNULL)
