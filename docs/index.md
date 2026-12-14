@@ -15,18 +15,22 @@ Layered file encryption hidden in noise, with deniable decoys.
 
 ---
 
-ChaffVault locks a copy of any file with a passphrase. The locked file has no header, no name and no
-visible structure: it looks like random bytes. You can hide a second, harmless **decoy** file in the
-same locked file, create **fake containers** that nobody can tell apart from real ones, and write the
-locked file as **shares**, any few of which unlock it.
+ChaffVault locks a copy of any file or folder with a passphrase, or for someone's public key. The locked
+file has no header, no name and no visible structure: it looks like random bytes. You can hide a second,
+harmless **decoy** file in the same locked file, create **fake containers** that nobody can tell apart from
+real ones, and write the locked file as **shares**, any few of which unlock it, even hidden inside your
+own photos. Free and open source, for Windows and Linux.
 
 ![ChaffVault home screen]({{ '/images/home.jpg' | relative_url }})
 
 ## What it does
 
-* **Lock a file**: choose a file, type or generate a passphrase, save. Your original is never changed.
-* **Unlock a file**: choose the locked file, type the passphrase. Everything else is detected.
-* **Optionally, while locking**: hide a decoy, write the locked file as shares, create fake containers.
+* **Lock a file or a folder**: choose it, type or generate a passphrase, save. Your original is never
+  changed.
+* **Unlock**: choose the locked file, type the passphrase. Everything else is detected.
+* **Optionally, while locking**: hide a decoy, require a security key, write the locked file as shares,
+  create fake containers.
+* **From a script**: `chaffvault-cli` locks and unlocks from a terminal.
 
 ## Why it is different
 
@@ -36,8 +40,28 @@ locked file as **shares**, any few of which unlock it.
   randomness tests like pure noise.
 * **Deniable**: a decoy file can live in the same container, opened by different passwords.
 * **Any size**: files are streamed with constant memory, with no size limit.
-* **Easy**: one passphrase is enough; a button generates six memorable random words.
-* **Portable**: a single executable, no installation, no registry keys, no settings files.
+* **Public keys, safe against quantum computers**: lock a file for someone with no passphrase to share.
+  The key exchange combines X25519 and ML-KEM-768 (the NIST post-quantum standard).
+* **Security keys**: a YubiKey or another FIDO2 key can be required, as well as the passphrase.
+* **Hidden shares**: the shares of a locked file can be hidden inside copies of your own photos (PNG, BMP)
+  or recordings (WAV).
+* **Easy**: one passphrase is enough; a button generates memorable random words.
+* **Portable on Windows**: nothing to install, no registry keys, no settings files. On Linux: a `.deb` and
+  a signed APT repository.
+
+## Can I trust it?
+
+* **Open source** ([MIT](https://github.com/asulwer/ChaffVault/blob/main/LICENSE)), built only from
+  well-known libraries: Crypto++, Argon2, Monocypher, mlkem-native.
+* **Reproducible builds**: anyone can rebuild a release and check that it is the published one, byte for
+  byte (`packaging/verify_release.py`). Every change is built twice in CI to make sure.
+* **Signed build provenance**: each release file is attested by GitHub to the exact commit and workflow
+  that built it.
+* **Tested hard**: hundreds of checks of the engine, known-answer tests of every algorithm at every start,
+  and fuzzing (libFuzzer, AddressSanitizer) on every engine change and every night.
+* **Honest about limits**: ChaffVault **has not been independently audited**. Read
+  [Security]({% link security.md %}) for its weak points and [Design and threat model]({% link design.md %})
+  for the full construction.
 
 ## Where to go next
 

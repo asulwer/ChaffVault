@@ -24,6 +24,8 @@ stays safe as long as either one holds.
 
 ## Create your keys
 
+![The Keys page]({{ '/images/keys.jpg' | relative_url }})
+
 1. On the Home page, choose **Keys**.
 2. Under **Create your keys**, type a **Name** (optional: it is shown to the people who add your public key)
    and a **Passphrase** for your private key, or press **Words**.

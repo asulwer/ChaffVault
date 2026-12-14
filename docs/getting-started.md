@@ -26,7 +26,7 @@ On Linux, see [Install on Linux]({% link linux.md %}). On Windows, go to the [la
 * **ChaffVault-…-win-x64.zip**: the app with its license files (recommended), or
 * **ChaffVault.exe**: the app alone.
 
-There is no installer. Put `ChaffVault.exe` anywhere (a folder, a USB stick) and run it.
+The zip also holds `chaffvault-cli.exe`, the [command-line tool]({% link cli.md %}). There is no installer. Put `ChaffVault.exe` anywhere (a folder, a USB stick) and run it.
 
 ### Check the download (optional)
 

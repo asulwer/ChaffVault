@@ -3,20 +3,50 @@
 # ChaffVault
 
 Layered file encryption hidden in noise, with deniable decoys. Windows and Linux (Debian, Ubuntu,
-Kubuntu), any file, any size.
+Kubuntu), any file or folder, any size. Free and open source.
 
 **[Download](https://github.com/asulwer/ChaffVault/releases/latest)** ·
-**[Documentation](https://asulwer.github.io/ChaffVault/)**
+**[Documentation](https://asulwer.github.io/ChaffVault/)** ·
+**[Can I trust it?](#can-i-trust-it)**
+
+<img src="docs/images/home.jpg" alt="ChaffVault home screen" width="640">
+
+## What it does
+
+* **Locks any file or folder** with a passphrase. The locked file has no header, no name and no visible
+  structure: it looks like random bytes. Files are streamed, so there is no size limit.
+* **Strong by default**: Argon2id (256 MiB per guess), then a cascade of three ciphers with independent keys
+  (AES-256, Serpent-256, XChaCha20), authenticated twice (HMAC-SHA512 and BLAKE2b).
+* **Deniable**: a harmless decoy file can live in the same locked file, opened by other passwords, and fake
+  containers cannot be told apart from real ones.
+* **Public keys, safe against quantum computers**: lock a file for someone without sharing a passphrase
+  (X25519 + ML-KEM-768).
+* **Security keys**: require a YubiKey or another FIDO2 key as well as the passphrase.
+* **Shares**: write a locked file as n shares, any k of which unlock it, even hidden inside copies of your
+  photos or recordings.
+* **Command line**: `chaffvault-cli` locks and unlocks from scripts.
+
+## Can I trust it?
+
+* Open source, built from well-known libraries (Crypto++, Argon2, Monocypher, mlkem-native).
+* **Reproducible builds**: rebuild a release and check that it is byte for byte the published one with
+  `python packaging/verify_release.py <version>`. CI builds every change twice to make sure.
+* **Signed build provenance**: `gh attestation verify <file> --repo asulwer/ChaffVault` ties each release file
+  to the commit and workflow that built it.
+* Known-answer tests of every algorithm at every start, hundreds of engine tests, and fuzzing on every
+  engine change and every night.
+* **Not independently audited.** The weak points are listed in
+  [Security](https://asulwer.github.io/ChaffVault/security.html) and the full construction in
+  [Design and threat model](https://asulwer.github.io/ChaffVault/design.html).
 
 ## Use
 
 1. Windows: run `ChaffVault.exe` (portable, nothing to install). Linux: install the `.deb` or use the
    [APT repository](https://asulwer.github.io/ChaffVault/linux.html), then start *ChaffVault* from the menu.
-2. **Lock a file**: choose a file, type a passphrase (or press *Words*), press *Lock*.
+2. **Lock a file**: choose a file or folder, type a passphrase (or press *Words*), press *Lock*.
 3. **Unlock a file**: choose the locked file, type the passphrase, press *Unlock*.
 
-Public keys, security keys, decoys, fake containers, keyfiles, locking a file as shares (also hidden in
-pictures) and advanced settings are described in the [documentation](https://asulwer.github.io/ChaffVault/).
+Everything else is described in the [documentation](https://asulwer.github.io/ChaffVault/).
 
 ## Install on Linux
 
