@@ -57,7 +57,12 @@ const Api& RequireApi()
 
 [[noreturn]] void Fail(const Api& api, HRESULT hr, const char* what)
 {
-    if (hr == NTE_USER_CANCELLED)
+    // Windows reports a cancelled prompt, and a key without ChaffVault's entry ("this security key
+    // doesn't look familiar"), as NTE_USER_CANCELLED or as ERROR_CANCELLED ("NotAllowedError"),
+    // depending on the Windows version.
+    if (hr == HRESULT_FROM_WIN32(ERROR_TIMEOUT))
+        throw std::runtime_error(std::string(what) + " timed out: the security key was not touched in time.");
+    if (hr == NTE_USER_CANCELLED || hr == HRESULT_FROM_WIN32(ERROR_CANCELLED))
         throw std::runtime_error(std::string(what) + " was cancelled, or the security key was not accepted.\n\n"
                                  "If Windows said it does not recognize the key, set it up first on the Keys page.");
     if (hr == NTE_NOT_FOUND)
