@@ -9,10 +9,10 @@ name: Fuzz
 
 on:
   pull_request:
-    paths: ['src/ChaffCore/**', 'tests/Fuzz/**', '.github/workflows/fuzz.yml']
+    paths: ['src/ChaffCore/**', 'external/**', 'tests/Fuzz/**', '.github/workflows/fuzz.yml']
   push:
     branches: [main]
-    paths: ['src/ChaffCore/**', 'tests/Fuzz/**', '.github/workflows/fuzz.yml']
+    paths: ['src/ChaffCore/**', 'external/**', 'tests/Fuzz/**', '.github/workflows/fuzz.yml']
   schedule:
     - cron: '17 3 * * *'   # nightly, 03:17 UTC
   workflow_dispatch:

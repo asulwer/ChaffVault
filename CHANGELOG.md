@@ -4,6 +4,12 @@ Versions are named after their build date (`yyyy.MM.dd`, with `.N` for a further
 day). Every version opens files locked by all older versions; see
 [Versions and compatibility](https://asulwer.github.io/ChaffVault/versions.html).
 
+## Unreleased
+
+### Development
+- The fuzzer also runs on pull requests that update a library under `external/` (such as a
+  Monocypher update), not only on engine changes.
+
 ## 2026.12.15
 
 Clearer security key messages on Windows, the command-line tool as its own download, and a Monocypher
