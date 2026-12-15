@@ -4,7 +4,9 @@ Versions are named after their build date (`yyyy.MM.dd`, with `.N` for a further
 day). Every version opens files locked by all older versions; see
 [Versions and compatibility](https://asulwer.github.io/ChaffVault/versions.html).
 
-## Unreleased
+## 2026.12.15.1
+
+No changes to the app or its file formats; library updates are now fuzzed before they are merged.
 
 ### Development
 - The fuzzer also runs on pull requests that update a library under `external/` (such as a
