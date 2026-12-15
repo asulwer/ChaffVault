@@ -15,6 +15,8 @@ day). Every version opens files locked by all older versions; see
 - **Security key messages on Windows**: a cancelled prompt, or a key that is not set up for ChaffVault yet,
   showed a raw error ("NotAllowedError, 0x800704C7") on some Windows versions; it now says what happened
   and to set the key up first on the Keys page. A key not touched in time says so.
+- **Monocypher updated** to upstream commit `55158d3`, which removes a possible timing leak in its
+  constant-time comparison (used by the Elligator code that hides public keys). File format unchanged.
 
 ### Development
 - The fuzzer runs for 5 minutes on every pull request that changes the engine, before it is merged, and
