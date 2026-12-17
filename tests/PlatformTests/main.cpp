@@ -110,6 +110,14 @@ int main()
         CHECK(src.Rewind());
         src.Read(b.data(), b.size());
         CHECK(b == replacement);
+        // ReadAt does not move the position of Read.
+        CHECK(src.Rewind() && replacement.size() >= 4);
+        uint8_t first = 0, at[2] = {};
+        CHECK(src.ReadAt(replacement.size() - 2, at, 2));
+        CHECK(at[0] == replacement[replacement.size() - 2] && at[1] == replacement.back());
+        src.Read(&first, 1);
+        CHECK(first == replacement[0]);
+        CHECK(!src.ReadAt(replacement.size() - 1, at, 2));
     }
     bool threw = false;
     try { platform::FileSource missing((dir / "missing").string()); } catch (const std::exception&) { threw = true; }

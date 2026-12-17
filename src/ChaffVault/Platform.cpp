@@ -297,6 +297,20 @@ bool FileSource::Rewind()
     return ::SetFilePointerEx(m_h, zero, nullptr, FILE_BEGIN) != 0;
 }
 
+bool FileSource::ReadAt(uint64_t pos, uint8_t* out, size_t len)
+{
+    if (pos > m_size || len > m_size - pos || len > (1u << 30)) return false;
+    // A read at an offset moves the file pointer of a synchronous handle: put it back.
+    LARGE_INTEGER zero{}, here{};
+    if (!::SetFilePointerEx(m_h, zero, &here, FILE_CURRENT)) return false;
+    OVERLAPPED ov{};
+    ov.Offset = (DWORD)pos;
+    ov.OffsetHigh = (DWORD)(pos >> 32);
+    DWORD got = 0;
+    const bool ok = ::ReadFile(m_h, out, (DWORD)len, &got, &ov) && got == len;
+    return ::SetFilePointerEx(m_h, here, nullptr, FILE_BEGIN) && ok;
+}
+
 FileSink::FileSink(const std::string& pathUtf8) : m_final(Utf8ToWide(pathUtf8)), m_pathUtf8(pathUtf8)
 {
     // Hidden temporary file in the same folder, so that the final rename never copies data.

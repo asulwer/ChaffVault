@@ -25,6 +25,9 @@ struct PasswordBuf {
 struct HwKeyUse {
     bool on = false;
     PasswordBuf pin;
+    // Lock only: a second (backup) key can open the file too; its PIN where the app asks for it.
+    bool backup = false;
+    PasswordBuf backupPin;
     // Puts a placeholder in `m` (read on the worker thread, before locking or unlocking).
     void Apply(chaff::MainPasswords& m) const;
     void Wipe();

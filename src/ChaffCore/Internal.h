@@ -165,8 +165,15 @@ SecByteBlock DeriveSetMaster(const FormatSpec& f, const byte* salt,
                              const std::string& d, const std::vector<uint8_t>& keyfile);
 SecByteBlock DeriveWhiteMaster(const FormatSpec& f, const byte* salt, const std::string& d);
 // The keyfile part of the key: the keyfile digest, the hardware key digest, or both combined.
-// Throws if a hardware key is given but was not read (all zeros).
-std::vector<uint8_t> KeyMaterial(const MainPasswords& m);
+// Throws if a hardware key is given but was not read (all zeros). `fileSecret` (a file locked with a
+// backup key) takes the place of the hardware key digest.
+std::vector<uint8_t> KeyMaterial(const MainPasswords& m, const SecByteBlock* fileSecret = nullptr);
+// Backup key (see kKeySlotSize). Lock: a random file secret, and in `slots` the kKeySlots slots that
+// carry it for m.hardwareKey and m.backupHardwareKey. Throws if either was not read or they are one key.
+SecByteBlock MakeKeySlots(const MainPasswords& m, KeyStream& rng, std::vector<byte>& slots);
+// Unlock: the file secret, if one of the slots at the end of `locked` opens with the key `digest`.
+bool OpenKeySlots(ByteSource& locked, const std::vector<uint8_t>& digest, SecByteBlock& fileSecret);
+extern const char* const kSameBackupKey;
 
 constexpr size_t kDescriptorSize = 16;
 

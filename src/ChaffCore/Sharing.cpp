@@ -244,6 +244,20 @@ void JoinSource::Read(uint8_t* out, size_t len)
     }
 }
 
+bool JoinSource::ReadAt(uint64_t pos, uint8_t* out, size_t len)
+{
+    if (pos > m->dataSize || len > m->dataSize - pos) return false;
+    std::vector<byte> y(len);
+    std::memset(out, 0, len);
+    for (size_t i = 0; i < m->shares.size(); ++i) {
+        if (!m->shares[i]->ReadAt(1 + pos, y.data(), len)) return false;   // after the x coordinate
+        const byte* mul = m->mulL[i].data();
+        for (size_t t = 0; t < len; ++t) out[t] ^= mul[y[t]];
+    }
+    CryptoPP::SecureWipeBuffer(y.data(), y.size());
+    return true;
+}
+
 bool JoinSource::Verify()
 {
     if (m->verified >= 0) return m->verified == 1;

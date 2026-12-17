@@ -299,7 +299,14 @@ void LockImpl(ByteSource& data, ByteSource* decoyData, ByteSink& out,
         const CheckResult mainCheck = CheckMainPasswords(main);
         if (!mainCheck.ok) throw Error(mainCheck.message);
     }
-    const std::vector<uint8_t> keyMaterial = preset ? std::vector<uint8_t>{} : KeyMaterial(main);
+    auto noise = NewNoiseStream();
+    // With a backup key, a random file secret takes the place of the key's digest; the two key slots
+    // that carry it end the tail.
+    std::vector<byte> keySlots;
+    SecByteBlock fileSecret;
+    if (!preset && !main.backupHardwareKey.empty()) fileSecret = MakeKeySlots(main, *noise, keySlots);
+    const std::vector<uint8_t> keyMaterial =
+        preset ? std::vector<uint8_t>{} : KeyMaterial(main, keySlots.empty() ? nullptr : &fileSecret);
     std::string why;
     if (!IsValidSuite(opt.mainSuite, &why)) throw Error("Main encryption: " + why);
 
@@ -336,8 +343,9 @@ void LockImpl(ByteSource& data, ByteSource* decoyData, ByteSink& out,
     if (useDecoy) blocks = std::max(blocks, BlocksFor(decoyPayload->Size(), d));
     const uint64_t total = blocks * d;
 
-    auto noise = NewNoiseStream();
-    const size_t tail = lean ? 0 : (size_t)(noise->Next32() % (uint32_t)(kMaxTail + 1));
+    // The key slots (if any) are the last bytes of the tail, which stays under one block.
+    const size_t tail = keySlots.size() +
+        (lean ? 0 : (size_t)(noise->Next32() % (uint32_t)(kMaxTail + 1 - keySlots.size())));
     byte salt[kSaltSize];
     noise->Generate(salt, kSaltSize);
 
@@ -408,7 +416,8 @@ void LockImpl(ByteSource& data, ByteSource* decoyData, ByteSink& out,
         }
         const bool last = (i + 1 == segs.count);
         if (last) {
-            noise->Generate(tailBytes.data(), tail);   // the tail hides the "48 + 960 n" pattern
+            noise->Generate(tailBytes.data(), tail - keySlots.size());   // the tail hides the "48 + 960 n" pattern
+            if (!keySlots.empty()) std::memcpy(tailBytes.data() + (tail - keySlots.size()), keySlots.data(), keySlots.size());
             for (byte v : tailBytes) ++hist[v];
         }
         if (adjSlot >= 0) {
@@ -464,7 +473,12 @@ UnlockInfo UnlockImpl(ByteSource& locked, ByteSink& out, const MainPasswords& pa
         const CheckResult check = CheckUnlockPasswords(passwords);
         if (!check.ok) throw Error(check.message);
     }
-    const std::vector<uint8_t> keyMaterial = preset ? std::vector<uint8_t>{} : KeyMaterial(passwords);
+    // A file locked with a backup key carries its secret in two key slots at its end; any other file
+    // uses the key's digest itself.
+    SecByteBlock fileSecret;
+    const bool slotOpened = !preset && OpenKeySlots(locked, passwords.hardwareKey, fileSecret);
+    const std::vector<uint8_t> keyMaterial =
+        preset ? std::vector<uint8_t>{} : KeyMaterial(passwords, slotOpened ? &fileSecret : nullptr);
 
     const uint64_t blocks = (size - kSaltSize) / kBlockSize;   // the tail is ignored
 

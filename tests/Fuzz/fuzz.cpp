@@ -4,8 +4,8 @@
 //
 // The first input byte picks a mode:
 //   0  arbitrary bytes as a container: Unlock must fail cleanly (an Error), never crash or hang.
-//   1  round trip: the input chooses the noise level, ciphers, decoy and data; Lock then Unlock
-//      must give back exactly the data and the decoy. Then one byte of the container is changed:
+//   1  round trip: the input chooses the noise level, ciphers, decoy, backup key and data; Lock then
+//      Unlock must give back exactly the data and the decoy (with either key, for a backup key). Then one byte of the container is changed:
 //      Unlock must either fail or still give back exactly the data (bytes outside the
 //      authenticated stream, such as noise, may change without effect). It must never return
 //      anything else.
@@ -52,6 +52,15 @@ DecoyPasswords Decoy()
     d.enabled = true;
     d.a = "fuzzing-decoy-password-A2";
     return d;
+}
+
+// Main() with a (simulated) security key's digest: key 0 or 1.
+MainPasswords WithKey(int key)
+{
+    MainPasswords m = Main();
+    m.hardwareKey.assign(64, 0);
+    for (size_t i = 0; i < m.hardwareKey.size(); ++i) m.hardwareKey[i] = (uint8_t)(i * 7 + 1 + key * 101);
+    return m;
 }
 
 MainPasswords DecoyAsMain()
@@ -220,6 +229,10 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
             Unlock(std::vector<uint8_t>(data, data + size), Main());
         } catch (const Error&) {
         }
+        try {   // with a security key: the key slots at the end are read too
+            Unlock(std::vector<uint8_t>(data, data + size), WithKey(0));
+        } catch (const Error&) {
+        }
         return 0;
     }
 
@@ -233,6 +246,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
         o.kdf = kdfs[data[3] % 3];
         const bool useDecoy = (data[4] & 1) != 0;
         o.compress = (data[4] & 2) == 0;
+        const bool backup = (data[4] & 4) != 0;
+        MainPasswords main = backup ? WithKey(0) : Main();
+        if (backup) main.backupHardwareKey = WithKey(1).hardwareKey;
         const size_t flipAt = data[5];
         data += 6;
         size -= 6;
@@ -247,15 +263,17 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
 
         std::vector<uint8_t> container;
         try {
-            container = Lock(plain, Main(), useDecoy ? Decoy() : DecoyPasswords(), useDecoy ? &decoyData : nullptr, o);
+            container = Lock(plain, main, useDecoy ? Decoy() : DecoyPasswords(), useDecoy ? &decoyData : nullptr, o);
         } catch (const Error&) {
             return 0;   // input the engine rejects on purpose (e.g. empty data)
         }
-        Require(Unlock(container, Main()) == plain, "round trip lost the data");
+        const MainPasswords open = backup ? WithKey(flipAt & 1) : Main();
+        Require(Unlock(container, backup ? WithKey(0) : Main()) == plain, "round trip lost the data");
+        if (backup) Require(Unlock(container, WithKey(1)) == plain, "the backup key does not open it");
         if (useDecoy) Require(Unlock(container, DecoyAsMain()) == decoyData, "round trip lost the decoy");
 
         container[(flipAt * 2654435761u) % container.size()] ^= 0x5A;
-        FailOrExact(container, Main(), plain);
+        FailOrExact(container, open, plain);
         return 0;
     }
 

@@ -120,6 +120,10 @@ struct MainPasswords {
     // HardwareKeyDigest() of the security key's answer, empty if none. Counts like a keyfile of
     // kKeyfileBits; with a keyfile too, both are needed.
     std::vector<uint8_t> hardwareKey;
+    // Lock only: HardwareKeyDigest() of a second (backup) security key, empty if none. Either key then
+    // opens the file: see kKeySlotSize. Needs hardwareKey, and must be another key. Unlock ignores it:
+    // give the key at hand in hardwareKey.
+    std::vector<uint8_t> backupHardwareKey;
 
     // Disabled passwords are replaced by password A.
     const std::string& EffA() const { return a; }
@@ -186,6 +190,13 @@ std::vector<uint8_t> HardwareKeyPrfInput();
 std::vector<uint8_t> HardwareKeySalt(const std::vector<uint8_t>& prfInput);
 // What goes into MainPasswords::hardwareKey for the key's answer.
 std::vector<uint8_t> HardwareKeyDigest(const uint8_t secret[kHardwareSecretSize]);
+// Backup key: a file locked with two security keys (MainPasswords::backupHardwareKey) uses a random
+// 64-byte secret in place of the key's digest, and carries it twice at the end of its random tail, in
+// two key slots of kKeySlotSize bytes (random order), one for each key: nonce[32] || secret XOR
+// AES-256-CTR[64] || BLAKE2b-256 tag[32], keyed by HKDF-SHA512 of the key's digest. They look like the
+// random tail they replace. Unlock tries both slots with the key it is given, then the key alone.
+constexpr size_t kKeySlotSize = 128;
+constexpr int    kKeySlots    = 2;
 
 // ---------------------------------------------------------------------------------------------
 // Self test (SelfTest.cpp)
@@ -235,6 +246,9 @@ public:
     // Back to the first byte. Sources that cannot rewind return false; data is then never
     // compressed (measuring the compressed size takes a first pass over the data).
     virtual bool Rewind() { return false; }
+    // Reads `len` bytes at `pos` without moving the position of Read(). Sources that cannot return
+    // false; a file locked with a backup key then opens only with the first key (see kKeySlotSize).
+    virtual bool ReadAt(uint64_t pos, uint8_t* out, size_t len) { (void)pos; (void)out; (void)len; return false; }
 };
 
 class ByteSink {
@@ -248,6 +262,12 @@ public:
     explicit VectorSource(const std::vector<uint8_t>& v) : m_v(v) {}
     uint64_t Size() const override { return m_v.size(); }
     bool Rewind() override { m_pos = 0; return true; }
+    bool ReadAt(uint64_t pos, uint8_t* out, size_t len) override
+    {
+        if (pos > m_v.size() || len > m_v.size() - pos) return false;
+        if (len) std::memcpy(out, m_v.data() + pos, len);
+        return true;
+    }
     void Read(uint8_t* out, size_t len) override
     {
         if (len > m_v.size() - m_pos) throw Error("Unexpected end of data.");
@@ -351,6 +371,8 @@ public:
     ~JoinSource() override;
     uint64_t Size() const override;
     void Read(uint8_t* out, size_t len) override;
+    // Works when every share can (FileSource, VectorSource); not counted by Verify().
+    bool ReadAt(uint64_t pos, uint8_t* out, size_t len) override;
     bool Verify();
 private:
     struct Impl;
