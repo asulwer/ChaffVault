@@ -197,6 +197,8 @@ std::vector<uint8_t> HardwareKeyDigest(const uint8_t secret[kHardwareSecretSize]
 // random tail they replace. Unlock tries both slots with the key it is given, then the key alone.
 constexpr size_t kKeySlotSize = 128;
 constexpr int    kKeySlots    = 2;
+// The error Lock gives when the backup key is the main key.
+extern const char* const kSameBackupKeyMessage;
 
 // ---------------------------------------------------------------------------------------------
 // Self test (SelfTest.cpp)

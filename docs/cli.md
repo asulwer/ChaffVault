@@ -52,6 +52,8 @@ everything locked with it.
 |---|---|
 | `-o OUT` | Output file (or folder, when unlocking a folder) |
 | `--keyfile F` | A keyfile too: both are needed to unlock |
+| `--security-key` | Also require (lock) or use (unlock) your [security key]({% link hardware-key.md %}) |
+| `--backup-key` | Lock or keygen: a second security key can open it too (implies `--security-key`) |
 | `--to PUBLIC_KEY` | Lock for a public key instead of a passphrase (repeat, up to 8) |
 | `--key PRIVATE_KEY` | Unlock with your private key (asks for its passphrase) |
 | `--noise PERCENT` | 300 (default), 400, 500, 900, 1100, 1400, 1900, 2900 or 5900 |
@@ -75,6 +77,23 @@ chaffvault-cli unlock plan.odt.locked --key alex.key
 The keys are the same as the app's [public keys]({% link public-keys.md %}): `keygen` shows the six
 words to check a public key by phone.
 
+## Security keys
+
+The same security keys as the app, set up once here or on the app's Keys page:
+
+```sh
+chaffvault-cli key-setup                                   # once per key; key-test checks it
+chaffvault-cli lock vault.vhdx --security-key
+chaffvault-cli lock vault.vhdx --backup-key                # either of two keys opens it
+chaffvault-cli unlock vault.vhdx.locked --security-key     # with either key
+```
+
+On Windows, Windows asks for the key's PIN and a touch, as in the app. On Linux the PIN is typed at a
+hidden prompt, then you touch the key. With `--backup-key`, you are asked for the security key, then for
+the backup key. With `--key`, `--security-key` is for the private key file; `keygen --security-key` makes a
+private key file that needs it. `key-setup` asks before replacing the key's ChaffVault entry (files locked
+with the old entry no longer open); `--force` skips the question.
+
 ## Other commands
 
 * `chaffvault-cli selftest` runs the startup self test (known-answer tests of every cipher and hash on
@@ -83,5 +102,5 @@ words to check a public key by phone.
 
 ## In the app only
 
-Passwords B, C and D, decoys, fake containers, hidden shares and security keys are in the app. A file
-that needs them unlocks there.
+Passwords B, C and D, decoys, fake containers and hidden shares are in the app. A file that needs them
+unlocks there.

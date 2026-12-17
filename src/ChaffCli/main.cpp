@@ -3,6 +3,7 @@
 //   chaffvault-cli lock   <file or folder> [-o out] [options]
 //   chaffvault-cli unlock <locked file, or its shares> [-o out] [options]
 //   chaffvault-cli keygen --name <name> -o <base>
+//   chaffvault-cli key-setup | key-test
 //   chaffvault-cli selftest | version | help
 //
 // The same engine, formats and rules as the app: a file locked here unlocks in the app and the other
@@ -12,6 +13,7 @@
 #include "ChaffCore.h"
 #include "FolderIO.h"
 #include "Hardening.h"
+#include "HardwareKey.h"
 #include "Platform.h"
 
 #include <algorithm>
@@ -46,6 +48,7 @@ const char kHelp[] =
 "  chaffvault-cli unlock <locked file> [-o OUT] [options]\n"
 "  chaffvault-cli unlock <share> <share>... [-o OUT] [options]\n"
 "  chaffvault-cli keygen --name NAME -o BASE     (writes BASE.key and BASE.pub)\n"
+"  chaffvault-cli key-setup | key-test           (set up or test a security key)\n"
 "  chaffvault-cli selftest | version | help\n"
 "\n"
 "Passphrase (lock, unlock, keygen; default: typed twice at a hidden prompt, once to unlock):\n"
@@ -53,6 +56,12 @@ const char kHelp[] =
 "  --passphrase-stdin    first line of standard input\n"
 "  --generate            lock or keygen with a new 7-word passphrase, shown on standard error\n"
 "  --keyfile F           a keyfile too (both are needed to unlock)\n"
+"\n"
+"Security key (lock, unlock, keygen; a FIDO2 key set up with key-setup or in the app):\n"
+"  --security-key        also require (or use) the security key; you enter its PIN and touch it\n"
+"  --backup-key          lock or keygen: a second key can open it too (you touch both keys).\n"
+"                        To unlock, --security-key with either key.\n"
+"  With --key, --security-key is for the private key file.\n"
 "\n"
 "Lock options:\n"
 "  -o OUT                the locked file (default: <input>.locked)\n"
@@ -71,7 +80,8 @@ const char kHelp[] =
 "  --key PRIVATE_KEY     unlock with your private key (asks for its passphrase)\n"
 "\n"
 "Common:\n"
-"  --force               replace an existing output file (use it to unlock over an existing file)\n"
+"  --force               replace an existing output file (use it to unlock over an existing file);\n"
+"                        key-setup: replace the key's ChaffVault entry without asking\n"
 "  --quiet               no progress or summary\n"
 "\n"
 "Passwords B, C and D, decoys and hidden shares are in the app only. Exit status: 0 done, 1 failed\n"
@@ -141,6 +151,7 @@ struct Options {
     std::string out, passFile, keyfile, key, name, kdf = "argon2id", ciphers;
     std::vector<std::string> to;
     bool passStdin = false, generate = false, noCompress = false, force = false, quiet = false;
+    bool securityKey = false, backupKey = false;
     int noise = -1, shares = 0, needed = 0;
 };
 
@@ -263,6 +274,8 @@ Options Parse(int argc, char** argv)
         else if (a == "--passphrase-stdin") o.passStdin = true;
         else if (a == "--generate") o.generate = true;
         else if (a == "--keyfile") o.keyfile = value();
+        else if (a == "--security-key") o.securityKey = true;
+        else if (a == "--backup-key") o.securityKey = o.backupKey = true;
         else if (a == "--key") o.key = value();
         else if (a == "--to") o.to.push_back(value());
         else if (a == "--name") o.name = value();
@@ -299,7 +312,58 @@ void RefuseExisting(const Options& o, const std::string& path)
     if (!o.force && platform::FileExists(path)) throw chaff::Error(path + " exists (use --force to replace it).");
 }
 
-// Passphrase and keyfile into MainPasswords, checked like the app does when locking.
+// ---------------------------------------------------------------------------------------------
+// Security keys
+// ---------------------------------------------------------------------------------------------
+// The window Windows' security key prompts belong to: the terminal in front.
+platform::WindowHandle PromptOwner()
+{
+#ifdef _WIN32
+    HWND h = GetForegroundWindow();
+    return h ? h : GetConsoleWindow();
+#else
+    return nullptr;
+#endif
+}
+
+void RequireSecurityKeys()
+{
+    std::string why;
+    if (!hwkey::Available(why)) throw chaff::Error(why);
+}
+
+// The digest of a security key's answer. `which` names it in the prompts ("security key", "backup key").
+std::vector<uint8_t> AskSecurityKey(const char* which)
+{
+    std::string pin;
+    if (hwkey::kAppAsksPin) pin = PromptHidden((std::string("PIN of the ") + which + ": ").c_str());
+    std::fprintf(stderr, hwkey::kAppAsksPin ? "Touch the %s.\n" : "Use the %s: Windows asks for its PIN and a touch.\n", which);
+    uint8_t answer[chaff::kHardwareSecretSize];
+    try {
+        hwkey::Answer(PromptOwner(), pin, answer);
+    } catch (...) {
+        platform::SecureWipe(pin.data(), pin.size());
+        throw;
+    }
+    platform::SecureWipe(pin.data(), pin.size());
+    std::vector<uint8_t> d = chaff::HardwareKeyDigest(answer);
+    platform::SecureWipe(answer, sizeof(answer));
+    return d;
+}
+
+// Puts the security key's (and the backup key's) answer in `m`, after the passphrase was checked.
+void ReadSecurityKeys(const Options& o, bool locking, chaff::MainPasswords& m)
+{
+    if (!o.securityKey) return;
+    m.hardwareKey = AskSecurityKey("security key");
+    if (locking && o.backupKey) {
+        m.backupHardwareKey = AskSecurityKey("backup key");
+        if (m.backupHardwareKey == m.hardwareKey) throw chaff::Error(chaff::kSameBackupKeyMessage);
+    }
+}
+
+// Passphrase and keyfile into MainPasswords, checked like the app does when locking. The security
+// keys are not read yet (placeholders): ReadSecurityKeys, once nothing else can fail early.
 chaff::MainPasswords Passwords(const Options& o, bool locking, std::string& generated)
 {
     chaff::MainPasswords m;
@@ -315,10 +379,15 @@ chaff::MainPasswords Passwords(const Options& o, bool locking, std::string& gene
         m.keyfileSize = kf.Size();
         m.keyfile = chaff::KeyfileDigest(kf);
     }
+    if (o.securityKey) {
+        RequireSecurityKeys();
+        m.hardwareKey.assign(64, 0);
+        if (locking && o.backupKey) m.backupHardwareKey.assign(64, 0);
+    }
     if (locking) {
         const chaff::CheckResult r = chaff::CheckMainPasswords(m);
         if (!r.ok) throw chaff::Error(r.message + " Use --generate for a strong passphrase.");
-    } else if (m.a.empty() && m.keyfile.empty()) {
+    } else if (m.a.empty() && m.keyfile.empty() && !o.securityKey) {
         throw chaff::Error("No passphrase.");
     }
     return m;
@@ -379,10 +448,11 @@ int Lock(const Options& o)
     std::string generated;
     chaff::MainPasswords main;
     if (recipients.empty()) main = Passwords(o, true, generated);
-    else if (!o.passFile.empty() || o.passStdin || o.generate || !o.keyfile.empty())
-        throw UsageError("--to locks for public keys: no passphrase or keyfile.");
+    else if (!o.passFile.empty() || o.passStdin || o.generate || !o.keyfile.empty() || o.securityKey)
+        throw UsageError("--to locks for public keys: no passphrase, keyfile or security key.");
 
     RequireSelfTest();
+    ReadSecurityKeys(o, true, main);
     ConsoleProgress progress(!o.quiet);
     const std::unique_ptr<chaff::ByteSource> src = folderio::OpenInput(in);
     const bool folder = dynamic_cast<platform::FileSource*>(src.get()) == nullptr;
@@ -420,6 +490,7 @@ int Unlock(const Options& o)
     if (o.inputs.empty()) throw UsageError("unlock takes a locked file, or two or more shares.");
     if (o.generate || !o.to.empty() || o.shares || o.needed || !o.ciphers.empty() || o.noise >= 0)
         throw UsageError("Lock options given to unlock (the settings are detected).");
+    if (o.backupKey) throw UsageError("--backup-key is for lock and keygen: to unlock, --security-key with either key.");
     const bool fromShares = o.inputs.size() > 1;
     const std::string out = o.out.empty() ? DefaultUnlockName(fromShares ? StripShareNumber(o.inputs[0]) : o.inputs[0]) : o.out;
     for (const std::string& in : o.inputs)
@@ -434,13 +505,17 @@ int Unlock(const Options& o)
         chaff::MainPasswords kp;
         kp.a = GetPassphrase(o, false, "Private key passphrase");
         if (!o.keyfile.empty()) { platform::FileSource kf(o.keyfile); kp.keyfile = chaff::KeyfileDigest(kf); }
+        if (o.securityKey) { RequireSecurityKeys(); ReadSecurityKeys(o, false, kp); }
         try {
             key = std::make_unique<chaff::PrivateKey>(chaff::UnlockPrivateKey(file, kp));
         } catch (const chaff::Error&) {
-            throw chaff::Error("The private key does not open: wrong passphrase, or not a private key file.");
+            throw chaff::Error(o.securityKey
+                ? "The private key does not open: wrong passphrase or security key, or not a private key file."
+                : "The private key does not open: wrong passphrase, or not a private key file.");
         }
     } else {
         main = Passwords(o, false, unused);
+        ReadSecurityKeys(o, false, main);
     }
 
     RequireSelfTest();
@@ -487,8 +562,9 @@ int Keygen(const Options& o)
     RefuseExisting(o, priv);
     RefuseExisting(o, pub);
     std::string generated;
-    const chaff::MainPasswords pw = Passwords(o, true, generated);
+    chaff::MainPasswords pw = Passwords(o, true, generated);
     RequireSelfTest();
+    ReadSecurityKeys(o, true, pw);
     const chaff::PrivateKey key = chaff::PrivateKey::Generate(o.name);
     const std::vector<uint8_t> locked = chaff::LockPrivateKey(key, pw, KdfFrom(o.kdf));
     const std::string text = chaff::EncodePublicKey(key.Public());
@@ -500,6 +576,39 @@ int Keygen(const Options& o)
     if (!generated.empty()) std::fprintf(stderr, "Passphrase of the private key: %s\n", generated.c_str());
     Say(o, "Private key: " + priv + " (keep it and its passphrase safe)\nPublic key:  " + pub +
            " (give it to people who will lock files for you)\nIts six words: " + key.Public().Fingerprint());
+    return kExitOk;
+}
+
+int KeySetup(const Options& o)
+{
+    if (!o.inputs.empty()) throw UsageError("key-setup takes no file.");
+    RequireSecurityKeys();
+    if (!o.force) {
+        std::fprintf(stderr,
+            "This makes ChaffVault's entry on the security key plugged in now. If the key already has one, it is\n"
+            "replaced, and files locked with the old entry can no longer be opened.\n");
+        if (Lower(PromptHidden("Type yes to go on: ")) != "yes") throw chaff::Error("Nothing was changed.");
+    }
+    std::string pin;
+    if (hwkey::kAppAsksPin) pin = PromptHidden("PIN of the security key: ");
+    std::fprintf(stderr, hwkey::kAppAsksPin ? "Touch the security key.\n" : "Windows asks for the key's PIN and a touch.\n");
+    try {
+        hwkey::Setup(PromptOwner(), pin);
+    } catch (...) {
+        platform::SecureWipe(pin.data(), pin.size());
+        throw;
+    }
+    platform::SecureWipe(pin.data(), pin.size());
+    Say(o, "The security key is set up for ChaffVault. Use --security-key to lock or unlock with it.");
+    return kExitOk;
+}
+
+int KeyTest(const Options& o)
+{
+    if (!o.inputs.empty()) throw UsageError("key-test takes no file.");
+    RequireSecurityKeys();
+    (void)AskSecurityKey("security key");
+    Say(o, "The security key answered: it is set up for ChaffVault and works.");
     return kExitOk;
 }
 
@@ -545,6 +654,8 @@ int main(int argc, char** argv)
         if (o.command == "lock") return Lock(o);
         if (o.command == "unlock") return Unlock(o);
         if (o.command == "keygen") return Keygen(o);
+        if (o.command == "key-setup") return KeySetup(o);
+        if (o.command == "key-test") return KeyTest(o);
         if (o.command == "selftest") return SelfTest();
         if (o.command == "version" || o.command == "--version") return Version();
         if (o.command == "help" || o.command == "--help" || o.command == "-h") { std::printf("%s", kHelp); return kExitOk; }

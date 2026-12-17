@@ -54,6 +54,7 @@
     <ClCompile Include="main.cpp" />
     <ClCompile Include="..\ChaffVault\FolderIO.cpp" />
     <ClCompile Include="..\ChaffVault\Hardening.cpp" />
+    <ClCompile Include="..\ChaffVault\HardwareKey.cpp" />
     <ClCompile Include="..\ChaffVault\Platform.cpp" />
   </ItemGroup>
   <Target Name="GenerateBuildInfo" BeforeTargets="ClCompile;ResourceCompile">
