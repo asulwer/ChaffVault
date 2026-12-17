@@ -328,6 +328,7 @@ platform::WindowHandle PromptOwner()
 
 void RequireSecurityKeys()
 {
+    hwkey::g_setupWhere = "with 'chaffvault-cli key-setup' (or on the app's Keys page)";
     std::string why;
     if (!hwkey::Available(why)) throw chaff::Error(why);
 }

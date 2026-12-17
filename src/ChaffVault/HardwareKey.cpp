@@ -9,6 +9,9 @@
 #include <vector>
 
 namespace hwkey {
+
+std::string g_setupWhere = "on the Keys page";
+
 namespace {
 
 constexpr wchar_t kRpId[] = L"chaffvault";
@@ -64,9 +67,9 @@ const Api& RequireApi()
         throw std::runtime_error(std::string(what) + " timed out: the security key was not touched in time.");
     if (hr == NTE_USER_CANCELLED || hr == HRESULT_FROM_WIN32(ERROR_CANCELLED))
         throw std::runtime_error(std::string(what) + " was cancelled, or the security key was not accepted.\n\n"
-                                 "If Windows said it does not recognize the key, set it up first on the Keys page.");
+                                 "If Windows said it does not recognize the key, set it up first " + g_setupWhere + ".");
     if (hr == NTE_NOT_FOUND)
-        throw std::runtime_error("This security key is not set up for ChaffVault. Set it up first on the Keys page.");
+        throw std::runtime_error("This security key is not set up for ChaffVault. Set it up first " + g_setupWhere + ".");
     std::string name;
     if (api.errorName) name = platform::WideToUtf8(api.errorName(hr));
     char code[32];
