@@ -173,7 +173,6 @@ std::vector<uint8_t> KeyMaterial(const MainPasswords& m, const SecByteBlock* fil
 SecByteBlock MakeKeySlots(const MainPasswords& m, KeyStream& rng, std::vector<byte>& slots);
 // Unlock: the file secret, if one of the slots at the end of `locked` opens with the key `digest`.
 bool OpenKeySlots(ByteSource& locked, const std::vector<uint8_t>& digest, SecByteBlock& fileSecret);
-extern const char* const kSameBackupKey;
 
 constexpr size_t kDescriptorSize = 16;
 

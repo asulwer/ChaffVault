@@ -407,6 +407,9 @@ std::vector<uint8_t> HardwareKeyDigest(const uint8_t secret[kHardwareSecretSize]
     return Sha512Of({ { kHardwareDigestLabel, sizeof(kHardwareDigestLabel) - 1 }, { secret, kHardwareSecretSize } });
 }
 
+const char* const kSameBackupKeyMessage =
+    "The backup key is the same security key: touch your other key when asked for the backup key.";
+
 namespace detail {
 namespace {
 // Frozen label: changing it would make every file locked with a backup key unreadable.
@@ -447,9 +450,6 @@ void XorKeyStream(byte* p, size_t n, const SecByteBlock& keys)
 }
 } // namespace
 
-const char* const kSameBackupKey =
-    "The backup key is the same security key: touch your other key when asked for the backup key.";
-
 std::vector<uint8_t> KeyMaterial(const MainPasswords& m, const SecByteBlock* fileSecret)
 {
     if (m.hardwareKey.empty()) return m.keyfile;
@@ -466,7 +466,7 @@ SecByteBlock MakeKeySlots(const MainPasswords& m, KeyStream& rng, std::vector<by
     if (!IsKeyDigest(m.hardwareKey)) throw Error("The security key was not read.");
     if (!IsKeyDigest(m.backupHardwareKey)) throw Error("The backup security key was not read.");
     if (CryptoPP::VerifyBufsEqual(m.hardwareKey.data(), m.backupHardwareKey.data(), m.hardwareKey.size()))
-        throw Error(kSameBackupKey);
+        throw Error(kSameBackupKeyMessage);
     SecByteBlock secret(kSlotSecret);
     rng.Generate(secret.data(), secret.size());
     // Random order: a slot's position tells nothing about which key it is for.

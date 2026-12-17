@@ -40,6 +40,9 @@ locked with the old entry can no longer be opened.
 Windows shows its own window to insert the key, enter the PIN and touch it. On Linux, ChaffVault asks for
 the PIN, then shows *Touch your security key*.
 
+The [command-line tool]({% link cli.md %}#security-keys) works with the same keys: `--security-key`,
+`--backup-key`, `key-setup` and `key-test`.
+
 ## Backup key
 
 A file can be locked so that **either of two security keys** opens it: if one is lost or breaks, the other

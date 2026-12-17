@@ -55,6 +55,12 @@ def main():
         check(run("help")[0] == 0, "help")
         check(run("frobnicate")[0] == 2, "unknown command is a usage error")
         check(run("lock", "data.bin", "--noise", "42")[0] == 2, "bad noise level is a usage error")
+        # Security keys: usage only (a real key needs a person to touch it).
+        code, out = run("help")
+        check("--security-key" in out and "--backup-key" in out and "key-setup" in out, "help lists the security key options")
+        check(run("unlock", "x.locked", "--backup-key", "--passphrase-file", "pass.txt")[0] == 2,
+              "--backup-key to unlock is a usage error")
+        check(run("key-test", "data.bin")[0] == 2, "key-test takes no file")
 
         print("[file]")
         code, out = run("lock", "data.bin", "--passphrase-file", "pass.txt", "--quiet")
@@ -133,6 +139,8 @@ def main():
         check(code == 1, "a wrong private key passphrase fails")
         check(run("lock", "data.bin", "--to", "me.pub", "--passphrase-file", "pass.txt", "-o", "z")[0] == 2,
               "public keys and a passphrase together are a usage error")
+        check(run("lock", "data.bin", "--to", "me.pub", "--security-key", "-o", "z")[0] == 2,
+              "public keys and a security key together are a usage error")
     finally:
         os.chdir(os.path.dirname(root))
         shutil.rmtree(root, ignore_errors=True)

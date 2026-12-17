@@ -4,6 +4,13 @@ Versions are named after their build date (`yyyy.MM.dd`, with `.N` for a further
 day). Every version opens files locked by all older versions; see
 [Versions and compatibility](https://asulwer.github.io/ChaffVault/versions.html).
 
+## Unreleased
+
+### Added
+- **Security keys in the command-line tool**: `--security-key` to lock, unlock or create keys with a security
+  key, `--backup-key` to let a second key open it too, and the commands `key-setup` and `key-test`. Files
+  locked with a security key in the app now unlock from the command line too.
+
 ## 2026.12.17
 
 Backup security keys: a file can be locked so that either of two security keys opens it.
