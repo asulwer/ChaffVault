@@ -21,6 +21,9 @@ chaffvault-cli \- lock and unlock files and folders with ChaffVault from a termi
 .I base
 .br
 .B chaffvault-cli
+.RB { key\-setup | key\-test }
+.br
+.B chaffvault-cli
 .RB { selftest | version | help }
 .SH DESCRIPTION
 .B chaffvault-cli
@@ -47,7 +50,21 @@ Lock (or create a key) with a new seven-word passphrase, shown on standard error
 .BI \-\-keyfile " f"
 Use a keyfile too; both are then needed to unlock.
 .TP
-.BI \-o " out"
+.B \-\-security\-key
+Also require (lock, keygen) or use (unlock) a FIDO2 security key set up with
+.B key\-setup
+or in the app. The key's PIN is typed at a hidden prompt, then the key is
+touched. With
+.BR \-\-key ,
+it is for the private key file.
+.TP
+.B \-\-backup\-key
+Lock or keygen: a second security key can open it too. The security key, then
+the backup key, are asked for. To unlock, use
+.B \-\-security\-key
+with either key.
+.TP
+.BR \-o ", " \-\-out " \fIout\fR"
 Output file (lock: default
 .IR input .locked;
 unlock: the input without
@@ -83,10 +100,30 @@ shares, any
 of which unlock (2 <= k <= n <= 16).
 .TP
 .B \-\-force
-Replace an existing output file.
+Replace an existing output file;
+.BR key\-setup :
+replace the key's ChaffVault entry without asking.
 .TP
 .BR \-q ", " \-\-quiet
 No progress or summary.
+.SH COMMANDS
+.TP
+.B key\-setup
+Makes ChaffVault's entry on the security key plugged in (once per key). It asks
+before replacing an existing entry: files locked with the old entry can no
+longer be opened.
+.TP
+.B key\-test
+Checks that the security key is set up for ChaffVault and answers.
+.TP
+.B selftest
+Runs the startup self test (known answers of every cipher and hash).
+.TP
+.B version
+Shows the version, the cipher names and the noise levels.
+.TP
+.B help
+Shows the usage.
 .SH EXIT STATUS
 0 when done, 1 when it failed (wrong passphrase, damaged file, existing output),
 2 for wrong usage. On failure nothing is left behind.

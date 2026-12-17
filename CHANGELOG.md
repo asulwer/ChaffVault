@@ -4,6 +4,13 @@ Versions are named after their build date (`yyyy.MM.dd`, with `.N` for a further
 day). Every version opens files locked by all older versions; see
 [Versions and compatibility](https://asulwer.github.io/ChaffVault/versions.html).
 
+## Unreleased
+
+### Fixed
+- **Command-line documentation**: the Linux manual page covers security keys (`--security-key`,
+  `--backup-key`, `key-setup`, `key-test`) and the other commands; the guide and `help` mention `--out`,
+  `help` and exit status 2.
+
 ## 2026.12.17.2
 
 A clearer security key message in the command-line tool.
