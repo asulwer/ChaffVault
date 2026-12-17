@@ -31,7 +31,8 @@ app requires (75 bits; seven generated words have 90).
 
 An existing output file is never replaced unless you add `--force`. A folder whose name is taken comes
 back under a new name (`Trip photos (2)`); nothing is merged into an existing folder. If anything fails
-(a wrong passphrase, a damaged file), nothing is left behind and the exit status is 1.
+(a wrong passphrase, a damaged file), nothing is left behind and the exit status is 1; wrong usage
+(an unknown option, a missing value) exits with 2. Success is 0.
 
 ## Passphrases in scripts
 
@@ -50,7 +51,7 @@ everything locked with it.
 
 | Option | |
 |---|---|
-| `-o OUT` | Output file (or folder, when unlocking a folder) |
+| `-o OUT`, `--out OUT` | Output file (or folder, when unlocking a folder) |
 | `--keyfile F` | A keyfile too: both are needed to unlock |
 | `--security-key` | Also require (lock) or use (unlock) your [security key]({% link hardware-key.md %}) |
 | `--backup-key` | Lock or keygen: a second security key can open it too (implies `--security-key`) |
@@ -99,6 +100,7 @@ with the old entry no longer open); `--force` skips the question.
 * `chaffvault-cli selftest` runs the startup self test (known-answer tests of every cipher and hash on
   this processor). `lock`, `unlock` and `keygen` run it first and stop if it fails.
 * `chaffvault-cli version` shows the version, the cipher names and the noise levels.
+* `chaffvault-cli help` shows the usage and every option.
 
 ## In the app only
 
