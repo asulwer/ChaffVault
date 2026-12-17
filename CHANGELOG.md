@@ -4,6 +4,12 @@ Versions are named after their build date (`yyyy.MM.dd`, with `.N` for a further
 day). Every version opens files locked by all older versions; see
 [Versions and compatibility](https://asulwer.github.io/ChaffVault/versions.html).
 
+## Unreleased
+
+### Fixed
+- **Command-line tool**: a security key that is not set up for ChaffVault now says to run
+  `chaffvault-cli key-setup` (or use the app's Keys page), instead of only the app's Keys page.
+
 ## 2026.12.17.1
 
 Security keys and backup keys in the command-line tool.

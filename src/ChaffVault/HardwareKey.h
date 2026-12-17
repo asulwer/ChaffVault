@@ -18,6 +18,10 @@ namespace hwkey {
 // Whether security keys can be used on this computer; `why` says why not.
 bool Available(std::string& why);
 
+// Where error messages tell people to set a key up: "on the Keys page" in the app. The command-line
+// tool sets its own (key-setup) before using a key.
+extern std::string g_setupWhere;
+
 // True where the app asks for the key's PIN itself (Linux). On Windows, Windows asks.
 #ifdef _WIN32
 constexpr bool kAppAsksPin = false;

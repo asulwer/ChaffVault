@@ -10,6 +10,9 @@
 #include <vector>
 
 namespace hwkey {
+
+std::string g_setupWhere = "on the Keys page";
+
 namespace {
 
 constexpr char kRpId[] = "chaffvault";
@@ -32,7 +35,7 @@ using Dev = std::unique_ptr<fido_dev_t, DevDeleter>;
     case FIDO_ERR_PIN_NOT_SET:
         throw std::runtime_error("This security key has no PIN yet. Set one first (for example: fido2-token -S /dev/hidrawN).");
     case FIDO_ERR_NO_CREDENTIALS:
-        throw std::runtime_error("This security key is not set up for ChaffVault. Set it up first on the Keys page.");
+        throw std::runtime_error("This security key is not set up for ChaffVault. Set it up first " + g_setupWhere + ".");
     case FIDO_ERR_ACTION_TIMEOUT:
         throw std::runtime_error("The security key was not touched in time.");
     case FIDO_ERR_UNSUPPORTED_EXTENSION:
