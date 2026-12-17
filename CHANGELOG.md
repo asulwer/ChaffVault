@@ -4,7 +4,9 @@ Versions are named after their build date (`yyyy.MM.dd`, with `.N` for a further
 day). Every version opens files locked by all older versions; see
 [Versions and compatibility](https://asulwer.github.io/ChaffVault/versions.html).
 
-## Unreleased
+## 2026.12.17.1
+
+Security keys and backup keys in the command-line tool.
 
 ### Added
 - **Security keys in the command-line tool**: `--security-key` to lock, unlock or create keys with a security
