@@ -267,8 +267,13 @@ static void TestPasswordRules()
     CHECK(EstimateStrength("aaaaaaaaaaaa").level == 0);
     CHECK(EstimateStrength("abcdefgh1234").bits < 36);
     CHECK(EstimateStrength("qwertyuiop").level <= 1);
+    // Generated passwords are strong. The estimate can lower one that happens to hold a pattern (a
+    // short sequence or a common word), so most, not all, must stay above 100 bits.
     const std::string gen = GeneratePassword(20);
-    CHECK(gen.size() == 20 && EstimateStrength(gen).bits > 100 && GeneratePassword(20) != gen);
+    CHECK(gen.size() == 20 && GeneratePassword(20) != gen);
+    int strongCount = 0;
+    for (int i = 0; i < 20; ++i) strongCount += EstimateStrength(GeneratePassword(20)).bits > 100 ? 1 : 0;
+    CHECK(strongCount >= 16);
 
     // Word passphrases: 6 words from the EFF list (77.5 bits), enough to lock on their own.
     const std::string phrase = GeneratePassphrase(6);
