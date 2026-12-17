@@ -503,18 +503,21 @@ void HwKeyUse::Apply(chaff::MainPasswords& m) const
     // 64 zero bytes: "read the security key". The engine refuses it if it is still there when locking.
     if (on) m.hardwareKey.assign(64, 0);
     else m.hardwareKey.clear();
+    if (on && backup) m.backupHardwareKey.assign(64, 0);
+    else m.backupHardwareKey.clear();
 }
 
 void HwKeyUse::Wipe()
 {
     platform::SecureWipe(pin.s, sizeof(pin.s));
+    platform::SecureWipe(backupPin.s, sizeof(backupPin.s));
 }
 
 namespace {
 // Worker thread: if `m` asks for the security key, asks the key (Windows shows its own prompts) and
-// puts the key's answer in place of the placeholder.
+// puts the key's answer in place of the placeholder; then the backup key's, if it is asked for too.
 chaff::MainPasswords WithHardwareKey(Job& job, platform::WindowHandle owner, const std::string& pin,
-                                     const chaff::MainPasswords& in)
+                                     const chaff::MainPasswords& in, const std::string& backupPin = {})
 {
     chaff::MainPasswords m = in;
     if (m.hardwareKey.empty()) return m;
@@ -522,6 +525,12 @@ chaff::MainPasswords WithHardwareKey(Job& job, platform::WindowHandle owner, con
     uint8_t answer[chaff::kHardwareSecretSize];
     hwkey::Answer(owner, pin, answer);
     m.hardwareKey = chaff::HardwareKeyDigest(answer);
+    if (!m.backupHardwareKey.empty()) {
+        job.Report(hwkey::kAppAsksPin ? "Plug in your backup key and touch it"
+                                      : "Waiting for the backup key (plug it in and touch it)", 0.0);
+        hwkey::Answer(owner, backupPin, answer);
+        m.backupHardwareKey = chaff::HardwareKeyDigest(answer);
+    }
     platform::SecureWipe(answer, sizeof(answer));
     return m;
 }
@@ -860,7 +869,8 @@ void App::DrawHardwareKey(HwKeyUse& h, const char* id, bool forLock)
           "Set the key up once on the Keys page. It must have a PIN. Without this key the file cannot be opened: a "
           "second key does not replace it, and setting the key up again or resetting it locks you out."
         : "Tick this if the security key was required when the file (or the private key) was locked. Plug it in; "
-          "you will be asked for its PIN and to touch it.");
+          "you will be asked for its PIN and to touch it. If a backup key was added when locking, either key "
+          "works.");
     if (!available) {
         ImGui::SetCursorPosX(LabelWidth());
         ImGui::TextDisabled("%s", why.c_str());
@@ -872,9 +882,24 @@ void App::DrawHardwareKey(HwKeyUse& h, const char* id, bool forLock)
         }
         if (forLock) {
             ImGui::SetCursorPosX(LabelWidth());
+            ImGui::Checkbox("A backup key can open it too", &h.backup);
+            ImGui::SameLine();
+            HelpMarker("Either of two security keys then opens the file (with the passphrase): if one is lost or "
+                       "breaks, the other still works. Set both up once on the Keys page.\n\n"
+                       "When locking, you touch your security key, then your backup key. Nothing in the file "
+                       "shows that there are two keys.");
+            if (h.backup && hwkey::kAppAsksPin) {
+                ImGui::SetCursorPosX(LabelWidth());
+                ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10.0f);
+                ImGui::InputTextWithHint("##backuppin", "the backup key's PIN", h.backupPin.s, sizeof(h.backupPin.s),
+                                         ImGuiInputTextFlags_Password);
+            }
+            ImGui::SetCursorPosX(LabelWidth());
             ImGui::PushTextWrapPos(0.0f);
-            ImGui::TextColored(kAmber, "Without this security key the file cannot be opened. Keep a copy of the "
-                               "original somewhere safe.");
+            ImGui::TextColored(kAmber, h.backup
+                ? "Without one of these two security keys the file cannot be opened."
+                : "Without this security key the file cannot be opened. Keep a copy of the original somewhere "
+                  "safe, or add a backup key.");
             ImGui::PopTextWrapPos();
         }
     }
@@ -1284,6 +1309,8 @@ std::string App::LockBlocker() const
     const chaff::MainPasswords main = s.Main(m_advanced);
     const chaff::CheckResult mc = chaff::CheckMainPasswords(main);
     if (!p.useKeys && m_advanced && s.hw.on && hwkey::kAppAsksPin && !s.hw.pin.s[0]) return "Enter the security key's PIN.";
+    if (!p.useKeys && m_advanced && s.hw.on && s.hw.backup && hwkey::kAppAsksPin && !s.hw.backupPin.s[0])
+        return "Enter the backup key's PIN.";
     if (!p.useKeys && !mc.ok) return s.a.s[0] ? Friendly(mc.message, !m_advanced) : "Enter or generate a passphrase.";
     if (m_advanced && !p.useKeys) {
         if (!chaff::IsValidSuite(s.mainSuite)) return "Check the encryption layers.";
@@ -1362,16 +1389,16 @@ void App::StartLock()
 
     const std::string in = p.file.path, decoyIn = p.decoyFile.path, out = p.out;
     const chaff::MainPasswords mainIn = recipients.empty() ? s.Main(adv) : chaff::MainPasswords{};
-    const std::string hwPin = s.hw.pin.Str();
+    const std::string hwPin = s.hw.pin.Str(), hwPin2 = s.hw.backupPin.Str();
     const chaff::DecoyPasswords decoy = recipients.empty() ? s.Decoy(adv) : chaff::DecoyPasswords{};
     const uint64_t size = (uint64_t)p.file.size;
     const std::string what = p.file.folder ? "folder" : "file";
 
-    auto go = [this, in, decoyIn, out, mainIn, hwPin, decoy, opt, size, what, split, k, outputs, fakePaths, recipients, slots] {
+    auto go = [this, in, decoyIn, out, mainIn, hwPin, hwPin2, decoy, opt, size, what, split, k, outputs, fakePaths, recipients, slots] {
         auto lockedSize = std::make_shared<uint64_t>(0);
         m_job.Start("Locking",
             [=](Job& job) {
-                const chaff::MainPasswords main = WithHardwareKey(job, m_hwnd, hwPin, mainIn);
+                const chaff::MainPasswords main = WithHardwareKey(job, m_hwnd, hwPin, mainIn, hwPin2);
                 job.Report("Reading", 0.0);
                 const std::unique_ptr<chaff::ByteSource> srcPtr = folderio::OpenInput(in);
                 chaff::ByteSource& src = *srcPtr;
@@ -1452,15 +1479,15 @@ void App::StartHiddenLock(const chaff::LockOptions& opt)
     const std::string in = p.file.path, decoyIn = p.decoyFile.path, covers = p.coverFolder, outFolder = p.hideOut;
     const std::string what = p.file.folder ? "folder" : "file";
     const chaff::MainPasswords mainIn = s.Main(true);
-    const std::string hwPin = s.hw.pin.Str();
+    const std::string hwPin = s.hw.pin.Str(), hwPin2 = s.hw.backupPin.Str();
     const chaff::DecoyPasswords decoy = s.Decoy(true);
     const int n = p.shares, k = p.needed;
 
-    auto go = [this, in, decoyIn, covers, outFolder, mainIn, hwPin, decoy, opt, what, n, k] {
+    auto go = [this, in, decoyIn, covers, outFolder, mainIn, hwPin, hwPin2, decoy, opt, what, n, k] {
         auto result = std::make_shared<hidden::HideResult>();
         m_job.Start("Locking",
             [=](Job& job) {
-                const chaff::MainPasswords main = WithHardwareKey(job, m_hwnd, hwPin, mainIn);
+                const chaff::MainPasswords main = WithHardwareKey(job, m_hwnd, hwPin, mainIn, hwPin2);
                 job.Report("Reading", 0.0);
                 const std::unique_ptr<chaff::ByteSource> srcPtr = folderio::OpenInput(in);
                 chaff::ByteSource& src = *srcPtr;
@@ -1887,6 +1914,7 @@ void App::DrawKeys()
     if (!m_selfTest.Passed()) blocker = "The startup self test failed (" + m_selfTest.failed + ").";
     else if (!pc.ok) blocker = k.pass.s[0] ? "Choose a stronger passphrase." : "Enter or generate a passphrase.";
     else if (k.hw.on && hwkey::kAppAsksPin && !k.hw.pin.s[0]) blocker = "Enter the security key's PIN.";
+    else if (k.hw.on && k.hw.backup && hwkey::kAppAsksPin && !k.hw.backupPin.s[0]) blocker = "Enter the backup key's PIN.";
     else if (k.privOut.empty()) blocker = "Choose where to save the private key.";
     else if (k.pubOut.empty()) blocker = "Choose where to save the public key.";
     else if (platform::SamePath(k.privOut, k.pubOut) || k.privOut == k.pubOut) blocker = "Save the two keys under different names.";
@@ -1944,8 +1972,9 @@ void App::DrawKeys()
 
     Section("4. Security key",
             "A FIDO2 security key (YubiKey, Nitrokey, SoloKey, Titan...) can be required, with the passphrase, to "
-            "open a locked file or a private key: tick \"Security key\" when locking. Set the key up once here. "
-            "It needs a PIN, and keeps one ChaffVault entry (one of its passkey slots).");
+            "open a locked file or a private key: tick \"Security key\" when locking. Set the key up once here, "
+            "and a backup key too if you have one. It needs a PIN, and keeps one ChaffVault entry (one of its "
+            "passkey slots).");
     std::string hwWhy;
     const bool hwAvailable = hwkey::Available(hwWhy);
     if (!hwAvailable) {
@@ -1981,12 +2010,12 @@ void App::StartCreateKeys()
     chaff::MainPasswords pwIn;
     pwIn.a = k.pass.Str();
     k.hw.Apply(pwIn);
-    const std::string hwPin = k.hw.pin.Str();
-    auto go = [this, name, privOut, pubOut, pwIn, hwPin] {
+    const std::string hwPin = k.hw.pin.Str(), hwPin2 = k.hw.backupPin.Str();
+    auto go = [this, name, privOut, pubOut, pwIn, hwPin, hwPin2] {
         auto pub = std::make_shared<chaff::PublicKey>();
         m_job.Start("Creating your keys",
             [=](Job& job) {
-                const chaff::MainPasswords pw = WithHardwareKey(job, m_hwnd, hwPin, pwIn);
+                const chaff::MainPasswords pw = WithHardwareKey(job, m_hwnd, hwPin, pwIn, hwPin2);
                 job.Report("Creating your keys", 0.0);
                 const chaff::PrivateKey key = chaff::PrivateKey::Generate(name);
                 const std::vector<uint8_t> locked = chaff::LockPrivateKey(key, pw);

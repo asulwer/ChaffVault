@@ -6,6 +6,9 @@
 #include <cstdio>
 #include <cstring>
 
+#include "blake2.h"
+#include "hkdf.h"
+#include "misc.h"
 #include "sha.h"
 
 namespace chaff {
@@ -222,6 +225,10 @@ CheckResult CheckMainPasswords(const MainPasswords& m)
     r.setBits = SetBits(distinct) + std::max(keyfileBits, m.hardwareKey.empty() ? 0.0 : kKeyfileBits);
 
     if (!CheckTriple("Main", m.a, m.b, m.c, m.enableB, m.enableC, r)) return r;
+    if (!m.backupHardwareKey.empty() && m.hardwareKey.empty()) {
+        r.message = "Main: a backup key needs the security key too";
+        return r;
+    }
     if (!m.keyfile.empty() && m.keyfileSize > 0 && m.keyfileSize < kMinKeyfileSize) {
         r.message = "Main: keyfile too small (" + std::to_string(m.keyfileSize) + " bytes, at least " +
                     std::to_string(kMinKeyfileSize) + " are needed to lock)";
@@ -401,15 +408,102 @@ std::vector<uint8_t> HardwareKeyDigest(const uint8_t secret[kHardwareSecretSize]
 }
 
 namespace detail {
-std::vector<uint8_t> KeyMaterial(const MainPasswords& m)
+namespace {
+// Frozen label: changing it would make every file locked with a backup key unreadable.
+const char kKeySlotLabel[] = "ChaffVault backup key slot v1";
+constexpr size_t kSlotNonce = 32, kSlotSecret = 64, kSlotTag = 32;
+static_assert(kKeySlotSize == kSlotNonce + kSlotSecret + kSlotTag, "key slot layout");
+
+// A security key digest that was read (the app's placeholder is all zeros).
+bool IsKeyDigest(const std::vector<uint8_t>& d)
+{
+    return d.size() == CryptoPP::SHA512::DIGESTSIZE &&
+           !std::all_of(d.begin(), d.end(), [](uint8_t b) { return b == 0; });
+}
+
+// Encryption key (32) || IV (16) || MAC key (64) of a slot, from the key's digest and the slot's nonce.
+SecByteBlock KeySlotKeys(const std::vector<uint8_t>& digest, const byte* nonce)
+{
+    SecByteBlock out(32 + 16 + 64);
+    CryptoPP::HKDF<CryptoPP::SHA512> kdf;
+    kdf.DeriveKey(out, out.size(), digest.data(), digest.size(), nonce, kSlotNonce,
+                  reinterpret_cast<const byte*>(kKeySlotLabel), sizeof(kKeySlotLabel) - 1);
+    return out;
+}
+
+void KeySlotTag(const byte* macKey64, const byte* slot, byte out[kSlotTag])
+{
+    CryptoPP::BLAKE2b mac(macKey64, 64, nullptr, 0, nullptr, 0, false, (unsigned int)kSlotTag);
+    mac.Update(slot, kSlotNonce + kSlotSecret);
+    mac.Final(out);
+}
+
+void XorKeyStream(byte* p, size_t n, const SecByteBlock& keys)
+{
+    SecByteBlock ks(n);
+    KeyStream s(keys.data(), keys.data() + 32);
+    s.Generate(ks.data(), n);
+    for (size_t i = 0; i < n; ++i) p[i] ^= ks[i];
+}
+} // namespace
+
+const char* const kSameBackupKey =
+    "The backup key is the same security key: touch your other key when asked for the backup key.";
+
+std::vector<uint8_t> KeyMaterial(const MainPasswords& m, const SecByteBlock* fileSecret)
 {
     if (m.hardwareKey.empty()) return m.keyfile;
-    if (m.hardwareKey.size() != CryptoPP::SHA512::DIGESTSIZE ||
-        std::all_of(m.hardwareKey.begin(), m.hardwareKey.end(), [](uint8_t b) { return b == 0; }))
-        throw Error("The security key was not read.");
-    if (m.keyfile.empty()) return m.hardwareKey;
+    if (!IsKeyDigest(m.hardwareKey)) throw Error("The security key was not read.");
+    const std::vector<uint8_t> hw = fileSecret ? std::vector<uint8_t>(fileSecret->begin(), fileSecret->end())
+                                               : m.hardwareKey;
+    if (m.keyfile.empty()) return hw;
     return Sha512Of({ { kKeyfileAndHardwareLabel, sizeof(kKeyfileAndHardwareLabel) - 1 },
-                      { m.keyfile.data(), m.keyfile.size() }, { m.hardwareKey.data(), m.hardwareKey.size() } });
+                      { m.keyfile.data(), m.keyfile.size() }, { hw.data(), hw.size() } });
+}
+
+SecByteBlock MakeKeySlots(const MainPasswords& m, KeyStream& rng, std::vector<byte>& slots)
+{
+    if (!IsKeyDigest(m.hardwareKey)) throw Error("The security key was not read.");
+    if (!IsKeyDigest(m.backupHardwareKey)) throw Error("The backup security key was not read.");
+    if (CryptoPP::VerifyBufsEqual(m.hardwareKey.data(), m.backupHardwareKey.data(), m.hardwareKey.size()))
+        throw Error(kSameBackupKey);
+    SecByteBlock secret(kSlotSecret);
+    rng.Generate(secret.data(), secret.size());
+    // Random order: a slot's position tells nothing about which key it is for.
+    const std::vector<uint8_t>* keys[kKeySlots] = { &m.hardwareKey, &m.backupHardwareKey };
+    if (rng.Next32() & 1) std::swap(keys[0], keys[1]);
+    slots.assign(kKeySlots * kKeySlotSize, 0);
+    for (int i = 0; i < kKeySlots; ++i) {
+        byte* s = slots.data() + (size_t)i * kKeySlotSize;
+        rng.Generate(s, kSlotNonce);
+        const SecByteBlock k = KeySlotKeys(*keys[i], s);
+        std::memcpy(s + kSlotNonce, secret.data(), kSlotSecret);
+        XorKeyStream(s + kSlotNonce, kSlotSecret, k);
+        KeySlotTag(k.data() + 48, s, s + kSlotNonce + kSlotSecret);
+    }
+    return secret;
+}
+
+bool OpenKeySlots(ByteSource& locked, const std::vector<uint8_t>& digest, SecByteBlock& fileSecret)
+{
+    if (!IsKeyDigest(digest)) return false;
+    const uint64_t size = locked.Size();
+    const size_t n = kKeySlots * kKeySlotSize;
+    if (size < n) return false;
+    std::vector<byte> slots(n);
+    if (!locked.ReadAt(size - n, slots.data(), n)) return false;
+    for (int i = 0; i < kKeySlots; ++i) {
+        const byte* s = slots.data() + (size_t)i * kKeySlotSize;
+        const SecByteBlock k = KeySlotKeys(digest, s);
+        byte tag[kSlotTag];
+        KeySlotTag(k.data() + 48, s, tag);
+        if (!CryptoPP::VerifyBufsEqual(tag, s + kSlotNonce + kSlotSecret, kSlotTag)) continue;
+        fileSecret.New(kSlotSecret);
+        std::memcpy(fileSecret.data(), s + kSlotNonce, kSlotSecret);
+        XorKeyStream(fileSecret.data(), kSlotSecret, k);
+        return true;
+    }
+    return false;
 }
 } // namespace detail
 

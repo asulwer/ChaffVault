@@ -100,6 +100,7 @@ public:
     uint64_t Size() const override { return m_size; }
     void Read(uint8_t* out, size_t len) override;
     bool Rewind() override;
+    bool ReadAt(uint64_t pos, uint8_t* out, size_t len) override;
 private:
 #ifdef _WIN32
     HANDLE m_h = INVALID_HANDLE_VALUE;   // opened without write sharing: it cannot change meanwhile

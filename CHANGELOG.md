@@ -4,6 +4,15 @@ Versions are named after their build date (`yyyy.MM.dd`, with `.N` for a further
 day). Every version opens files locked by all older versions; see
 [Versions and compatibility](https://asulwer.github.io/ChaffVault/versions.html).
 
+## Unreleased
+
+### Added
+- **Backup security key**: a file (or a private key) can be locked so that either of two security keys
+  opens it, so losing one key no longer locks you out. Tick *A backup key can open it too* under
+  *Security key* when locking; you touch both keys once. Each file gets a random secret carried in two
+  key slots at the end of its random tail, which look like the rest of the file; a decoy still opens
+  without any key. Such files open in this version and later; other files are unchanged.
+
 ## 2026.12.15.1
 
 No changes to the app or its file formats; library updates are now fuzzed before they are merged.

@@ -364,6 +364,20 @@ bool FileSource::Rewind()
     return ::lseek(m_fd, 0, SEEK_SET) == 0;
 }
 
+bool FileSource::ReadAt(uint64_t pos, uint8_t* out, size_t len)
+{
+    if (pos > m_size || len > m_size - pos) return false;
+    while (len) {   // pread does not move the file offset
+        const ssize_t got = ::pread(m_fd, out, len, (off_t)pos);
+        if (got < 0 && errno == EINTR) continue;
+        if (got <= 0) return false;
+        out += got;
+        pos += (uint64_t)got;
+        len -= (size_t)got;
+    }
+    return true;
+}
+
 // =============================================================================================
 // FileSink
 // =============================================================================================

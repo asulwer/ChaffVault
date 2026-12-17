@@ -40,12 +40,34 @@ locked with the old entry can no longer be opened.
 Windows shows its own window to insert the key, enter the PIN and touch it. On Linux, ChaffVault asks for
 the PIN, then shows *Touch your security key*.
 
+## Backup key
+
+A file can be locked so that **either of two security keys** opens it: if one is lost or breaks, the other
+still works.
+
+1. Set up both keys once on the Keys page (plug in one, press **Set up a security key…**, then the other).
+2. When locking, tick **Also require my security key**, then **A backup key can open it too**.
+3. ChaffVault asks you to touch your security key, then your backup key. With both plugged in, touch one
+   when Windows asks the first time and the other the second time. On Linux, enter each key's PIN.
+
+To unlock, tick **It also needs my security key** as usual and use either key. Private keys work the same
+way: tick both when creating your keys.
+
+Nothing in the file shows that it can be opened with two keys, or with any key at all. Each file has its
+own random secret, which the file carries twice, once for each key; the keys' own secrets never leave them.
+
+{: .note }
+Versions of ChaffVault from before backup keys cannot open files locked with one. With a keyfile too, the
+keyfile is still needed with either key.
+
 ## Do not lose the key
 
 {: .warning }
-A file locked with a security key **cannot be opened without that key**. A second key does not replace it:
-each key has its own secret, which cannot be copied. Keep the original file (or a copy locked without the
-security key) somewhere safe if losing the key would be a problem.
+A file locked with a security key **cannot be opened without that key** (or its backup key, if you added
+one when locking). A new key does not replace a lost one: each key has its own secret, which cannot be
+copied, and a key added later does not open files locked before. Lock with a backup key, or keep the
+original file (or a copy locked without the security key) somewhere safe, if losing the key would be a
+problem.
 
 ## Requirements
 
@@ -73,3 +95,17 @@ The file format does not change.
 The key's entry is a discoverable credential (relying party `chaffvault`, a fixed user id), so the locked
 file holds no credential id. Because the input is fixed, the answer is the same for every file: like a
 keyfile, it is a second factor that only the key can produce, not a per-file secret.
+
+**Backup key.** The file's key schedule uses a random 64-byte file secret in place of the key's digest.
+The last 256 bytes of the container's random tail are two key slots of 128 bytes, in random order, one for
+each key's digest `K`:
+
+```
+keys     = HKDF-SHA512(ikm = K, salt = nonce, info = "ChaffVault backup key slot v1")   -> 32 + 16 + 64 bytes
+slot     = nonce[32] || (fileSecret XOR AES-256-CTR(key, iv))[64] || BLAKE2b-256_macKey(nonce || wrapped)
+```
+
+Unlock with a key tries both slots (two HKDFs and two MACs, before the memory-hard derivation); if neither
+opens, the key's digest is used as for any other file. The slots are uniform bytes like the tail they
+replace, which stays under one block, so the container size and layout do not change: a decoy still opens
+without any key. The tail of such a file is at least 256 bytes long (any length from 0 otherwise).

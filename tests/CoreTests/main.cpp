@@ -596,6 +596,19 @@ static void TestVersions()
 }
 
 static const uint8_t* GoldenSeed();
+static std::vector<uint8_t> SimulatedKeyAnswer(uint8_t keyId, const std::vector<uint8_t>& salt);
+// The golden file with a backup key: simulated keys 0 and 1, either of which opens it.
+static MainPasswords GoldenBackupKeyMain(uint8_t key)
+{
+    MainPasswords m;
+    m.a = "golden-file-password-A1";
+    m.d = "golden-file-password-D4";
+    m.enableD = true;
+    const auto salt = HardwareKeySalt(HardwareKeyPrfInput());
+    m.hardwareKey = HardwareKeyDigest(SimulatedKeyAnswer(key, salt).data());
+    return m;
+}
+static const char kGoldenBackupPlain[] = "ChaffVault golden file, backup key (format 4 with key slots). Do not regenerate.";
 static std::vector<uint8_t> LockFor(const std::vector<uint8_t>& data, const std::vector<PublicKey>& to, int noise);
 static bool UnlockFor(const std::vector<uint8_t>& locked, const PrivateKey& key, std::vector<uint8_t>& out,
                       UnlockInfo* info, std::string* error);
@@ -668,11 +681,24 @@ static void MakeGolden(const std::string& dir)
     }
     // Format 7: locked for the public key of a fixed seed.
     const std::string path7 = dir + "/format7.locked";
-    if (!ReadAll(path7).empty()) { std::printf("kept %s\n", path7.c_str()); return; }
-    const std::string plain = GoldenPlain(7);
-    const auto locked = LockFor(std::vector<uint8_t>(plain.begin(), plain.end()), { PrivateKey(GoldenSeed(), "Golden").Public() }, 3);
-    WriteAll(path7, locked);
-    std::printf("wrote %s (%zu bytes)\n", path7.c_str(), locked.size());
+    if (!ReadAll(path7).empty()) std::printf("kept %s\n", path7.c_str());
+    else {
+        const std::string plain = GoldenPlain(7);
+        const auto locked = LockFor(std::vector<uint8_t>(plain.begin(), plain.end()), { PrivateKey(GoldenSeed(), "Golden").Public() }, 3);
+        WriteAll(path7, locked);
+        std::printf("wrote %s (%zu bytes)\n", path7.c_str(), locked.size());
+    }
+    // A backup key (key slots at the end of the tail), format 4.
+    const std::string pathB = dir + "/backupkey.locked";
+    if (!ReadAll(pathB).empty()) std::printf("kept %s\n", pathB.c_str());
+    else {
+        MainPasswords m = GoldenBackupKeyMain(0);
+        m.backupHardwareKey = GoldenBackupKeyMain(1).hardwareKey;
+        const std::string plain = kGoldenBackupPlain;
+        const auto locked = Lock(std::vector<uint8_t>(plain.begin(), plain.end()), m, DecoyPasswords(), nullptr, Opt(3));
+        WriteAll(pathB, locked);
+        std::printf("wrote %s (%zu bytes)\n", pathB.c_str(), locked.size());
+    }
 }
 
 static void TestGolden(const std::string& dir)
@@ -702,6 +728,20 @@ static void TestGolden(const std::string& dir)
         CHECK(std::string(plain.begin(), plain.end()) == expect);
         CHECK(info.formatId == 7 && info.compressed);
         if (!locked.empty()) std::printf("  format 7 opens: %s%s\n", FormatName(info.formatId).c_str(), info.compressed ? ", compressed" : "");
+    }
+    {
+        const auto locked = ReadAll(dir + "/backupkey.locked");
+        CHECK(!locked.empty());
+        if (!locked.empty()) {
+            for (const uint8_t key : { (uint8_t)0, (uint8_t)1 }) {
+                UnlockInfo info;
+                const auto plain = Unlock(locked, GoldenBackupKeyMain(key), 3, nullptr, &info);
+                CHECK(std::string(plain.begin(), plain.end()) == kGoldenBackupPlain);
+                CHECK(info.formatId == 4);
+            }
+            CHECK(UnlockFails(locked, GoldenBackupKeyMain(2), 3));
+            std::printf("  backup key file opens with either key\n");
+        }
     }
     detail::g_fastKdfForTests = true;
 }
@@ -2023,6 +2063,101 @@ static void TestHardwareKey()
     CHECK(threw);
 }
 
+// A file locked with a backup key: either key opens it, nothing else does, and it looks like any file.
+static void TestBackupKey()
+{
+    std::printf("[backup key]\n");
+    const auto salt = HardwareKeySalt(HardwareKeyPrfInput());
+    const auto k0 = HardwareKeyDigest(SimulatedKeyAnswer(0, salt).data());
+    const auto k1 = HardwareKeyDigest(SimulatedKeyAnswer(1, salt).data());
+    const auto k2 = HardwareKeyDigest(SimulatedKeyAnswer(2, salt).data());
+    auto with = [](MainPasswords m, const std::vector<uint8_t>& hw) { m.hardwareKey = hw; m.backupHardwareKey.clear(); return m; };
+
+    MainPasswords main = GoodMain();
+    main.hardwareKey = k0;
+    main.backupHardwareKey = k1;
+    const auto data = RandomBytes(3000, 77);
+    for (int round = 0; round < 12; ++round) {
+        const auto locked = Lock(data, main, DecoyPasswords(), nullptr, Opt(round % 9));
+        CHECK(Unlock(locked, with(main, k0), round % 9) == data);
+        CHECK(Unlock(locked, with(main, k1), round % 9) == data);
+        CHECK(UnlockFails(locked, with(main, k2), round % 9));
+        CHECK(UnlockFails(locked, with(main, {}), round % 9));
+        // The slots end the tail: a block never holds them, and the size stays any size.
+        CHECK((locked.size() - kSaltSize) % kBlockSize >= kKeySlots * kKeySlotSize);
+    }
+    // The same file locked without the backup key does not open with the backup key.
+    {
+        const auto locked = Lock(data, with(main, k0), DecoyPasswords(), nullptr, Opt(3));
+        CHECK(Unlock(locked, with(main, k0), 3) == data);
+        CHECK(UnlockFails(locked, with(main, k1), 3));
+    }
+    // With a keyfile too: either key, and the keyfile, are needed.
+    {
+        MainPasswords m = main;
+        m.keyfile = KeyfileDigest({ 9, 8, 7 });
+        const auto locked = Lock(data, m, DecoyPasswords(), nullptr, Opt(3));
+        CHECK(Unlock(locked, with(m, k1), 3) == data);
+        MainPasswords w = with(m, k1); w.keyfile.clear();
+        CHECK(UnlockFails(locked, w, 3));
+    }
+    // The decoy opens without any key, as before.
+    {
+        const DecoyPasswords decoy = GoodDecoy();
+        const auto decoyData = RandomBytes(2500, 78);
+        const auto locked = Lock(data, main, decoy, &decoyData, Opt(3));
+        CHECK(Unlock(locked, with(main, k1), 3) == data);
+        CHECK(Unlock(locked, AsDecoy(decoy, main), 3) == decoyData);
+    }
+    // Refused: the same key twice, a key that was not read, a backup without the main key.
+    auto lockError = [&](const MainPasswords& m) {
+        try { (void)Lock(data, m, DecoyPasswords(), nullptr, Opt(3)); return std::string(); }
+        catch (const Error& e) { return std::string(e.what()); }
+    };
+    { MainPasswords m = main; m.backupHardwareKey = k0; CHECK(lockError(m).find("same security key") != std::string::npos); }
+    { MainPasswords m = main; m.backupHardwareKey.assign(64, 0); CHECK(lockError(m).find("backup security key was not read") != std::string::npos); }
+    { MainPasswords m = main; m.hardwareKey.clear(); CHECK(!lockError(m).empty()); CHECK(!CheckMainPasswords(m).ok); }
+
+    // Lean container (hidden shares), shares, private key.
+    {
+        LockOptions o = Opt(3); o.lean = true;
+        const auto locked = Lock(data, main, DecoyPasswords(), nullptr, o);
+        for (const auto& hw : { k0, k1 }) {
+            VectorSource src(locked); VectorSink out;
+            UnlockLean(src, out, with(main, hw));
+            CHECK(out.bytes == data);
+        }
+    }
+    {
+        const auto locked = Lock(data, main, DecoyPasswords(), nullptr, Opt(3));
+        VectorSource in(locked);
+        VectorSink s1, s2, s3;
+        SplitShares(in, 2, { &s1, &s2, &s3 });
+        VectorSource a(s1.bytes), c(s3.bytes);
+        JoinSource join({ &a, &c });
+        VectorSink out;
+        Unlock(join, out, with(main, k1));
+        CHECK(out.bytes == data);
+        CHECK(join.Verify());
+    }
+    {
+        const PrivateKey key = PrivateKey::Generate("Backup");
+        MainPasswords pw; pw.a = "private-key-passphrase"; pw.hardwareKey = k0; pw.backupHardwareKey = k1;
+        const auto file = LockPrivateKey(key, pw);
+        CHECK(UnlockPrivateKey(file, with(pw, k1)).Public() == key.Public());
+        CHECK(UnlockPrivateKey(file, with(pw, k0)).Public() == key.Public());
+    }
+    // A source that cannot read at an offset opens it with neither key (the slots cannot be read).
+    {
+        const auto locked = Lock(data, main, DecoyPasswords(), nullptr, Opt(3));
+        OneShotSource src(locked);
+        VectorSink out;
+        bool threw = false;
+        try { Unlock(src, out, with(main, k0), 3); } catch (const Error&) { threw = true; }
+        CHECK(threw);
+    }
+}
+
 int main(int argc, char** argv)
 {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -2063,6 +2198,7 @@ int main(int argc, char** argv)
         TestCurve25519();
         TestRecipients();
         TestHardwareKey();
+        TestBackupKey();
         TestFolders();
         TestStatistics();
         TestRealKdf();

@@ -71,7 +71,9 @@ keyfileDigest = SHA-512(fixedLabel || keyfile contents)                 (empty i
 ```
 
 With a [security key]({% link hardware-key.md %}), `keyfileDigest` is replaced by the digest of the key's
-hmac-secret answer, or by both combined when a keyfile is used too; the format is unchanged.
+hmac-secret answer, or by both combined when a keyfile is used too; the format is unchanged. With a
+[backup key]({% link hardware-key.md %}#backup-key), a random per-file secret takes the place of the key's
+digest, and two key slots at the end of the tail carry it, one for each key.
 
 Disabled passwords B, C, D are replaced by A. `label` and `id` identify the container format (see
 [formats](#formats)); `kdfLabel` and `kdfId` are the format's own, except for formats 4–6, which reuse those
@@ -324,6 +326,8 @@ and says so.
   compresses.
 * **Compression and size**: the container size reflects the compressed size, so it says something about
   how compressible the data is (as it otherwise says something about its size).
+* **Backup key and the tail**: the tail of a file locked with a backup key is 256 to 959 bytes long
+  instead of 0 to 959, so a tail under 256 bytes shows that a file has no backup key (not the reverse).
 * **Memory hygiene**: engine keys live in locked pages (never paged out) and are wiped on release, but
   cipher key schedules, the Argon2 work area and passphrase copies made by the operating system are only
   wiped, not locked. Hibernation can still write memory to disk.
