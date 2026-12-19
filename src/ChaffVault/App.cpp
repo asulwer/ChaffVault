@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <initializer_list>
 #include <memory>
+#include <optional>
 
 using platform::FormatBytes;
 namespace fs = std::filesystem;
