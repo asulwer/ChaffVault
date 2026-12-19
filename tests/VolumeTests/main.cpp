@@ -1143,6 +1143,14 @@ static void TestFileStore()
     fs::remove(p);
 }
 
+static std::string ReadAll(Volume& v, const std::string& path)
+{
+    const Attr a = v.Resolve(path);
+    std::string s((size_t)a.size, '\0');
+    if (a.size) v.Read(a.ino, 0, reinterpret_cast<uint8_t*>(s.data()), s.size());
+    return s;
+}
+
 #ifdef _WIN32
 // ---- Mounted as a drive: ordinary Windows file calls, then the result checked through the engine.
 static std::wstring W(const std::string& s)
@@ -1218,14 +1226,6 @@ private:
     int64_t m_failAfter;
     uint64_t m_written = 0;
 };
-
-static std::string ReadAll(Volume& v, const std::string& path)
-{
-    const Attr a = v.Resolve(path);
-    std::string s((size_t)a.size, '\0');
-    if (a.size) v.Read(a.ino, 0, reinterpret_cast<uint8_t*>(s.data()), s.size());
-    return s;
-}
 
 static void TestImport()
 {
