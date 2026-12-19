@@ -106,6 +106,14 @@ target_link_libraries(chaffcore PUBLIC cryptopp argon2 mlkem monocypher Threads:
 add_executable(CoreTests tests/CoreTests/main.cpp)
 target_link_libraries(CoreTests PRIVATE chaffcore)
 
+# Volumes (experimental): the encrypted file system library and its tests.
+file(GLOB CHAFFVOLUME_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/ChaffVolume/*.cpp")
+add_library(chaffvolume STATIC ${CHAFFVOLUME_SOURCES})
+target_include_directories(chaffvolume PUBLIC "${CMAKE_SOURCE_DIR}/src/ChaffVolume")
+target_link_libraries(chaffvolume PUBLIC chaffcore)
+add_executable(VolumeTests tests/VolumeTests/main.cpp)
+target_link_libraries(VolumeTests PRIVATE chaffvolume)
+
 # ---------------------------------------------------------------------------------------------
 # The app: Dear ImGui with the SDL2 + OpenGL 3 backends.
 # ---------------------------------------------------------------------------------------------
@@ -130,13 +138,13 @@ target_link_libraries(chaffplatform PUBLIC chaffcore PkgConfig::FIDO2)
 
 add_executable(chaffvault ${APP}/main_linux.cpp ${APP}/App.cpp ${APP}/Job.cpp)
 target_include_directories(chaffvault PRIVATE "${CMAKE_BINARY_DIR}/generated")
-target_link_libraries(chaffvault PRIVATE chaffplatform imgui Threads::Threads)
+target_link_libraries(chaffvault PRIVATE chaffplatform chaffvolume imgui Threads::Threads)
 set_target_properties(chaffvault PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # The command-line tool.
 add_executable(chaffvault-cli src/ChaffCli/main.cpp)
 target_include_directories(chaffvault-cli PRIVATE "${CMAKE_BINARY_DIR}/generated")
-target_link_libraries(chaffvault-cli PRIVATE chaffplatform Threads::Threads)
+target_link_libraries(chaffvault-cli PRIVATE chaffplatform chaffvolume Threads::Threads)
 set_target_properties(chaffvault-cli PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 add_executable(PlatformTests tests/PlatformTests/main.cpp)

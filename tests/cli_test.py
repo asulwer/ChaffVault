@@ -141,6 +141,26 @@ def main():
               "public keys and a passphrase together are a usage error")
         check(run("lock", "data.bin", "--to", "me.pub", "--security-key", "-o", "z")[0] == 2,
               "public keys and a security key together are a usage error")
+
+        print("[volumes: re-keying]")
+        code, out = run("create-volume", "v.cvol", "--size", "16M", "--passphrase-file", "pass.txt")
+        old_rk = [l.split(":", 1)[1].strip() for l in out.splitlines() if l.startswith("Recovery key:")]
+        check(code == 0 and len(old_rk) == 1, "create a volume with a recovery key")
+        with open("old-rk.txt", "w", encoding="utf-8") as f:
+            f.write(old_rk[0] + "\n" if old_rk else "\n")
+        code, out = run("rekey-volume", "v.cvol", "--passphrase-file", "pass.txt", "--ciphers", "serpent")
+        new_rk = [l.split(":", 1)[1].strip() for l in out.splitlines() if l.startswith("New recovery key:")]
+        check(code == 0 and len(new_rk) == 1 and "Serpent-256" in out, "rekey-volume: new key, new recovery key, ciphers")
+        with open("new-rk.txt", "w", encoding="utf-8") as f:
+            f.write(new_rk[0] + "\n" if new_rk else "\n")
+        code, out = run("check-volume", "v.cvol", "--passphrase-file", "pass.txt")
+        check(code == 0 and "sound" in out and "Serpent-256" in out, "the passphrase opens it")
+        check(run("check-volume", "v.cvol", "--recovery-key", "--passphrase-file", "new-rk.txt")[0] == 0,
+              "the new recovery key opens it")
+        check(run("check-volume", "v.cvol", "--recovery-key", "--passphrase-file", "old-rk.txt")[0] == 1,
+              "the old recovery key no longer does")
+        check(run("rekey-volume", "v.cvol", "--recovery-key", "--passphrase-file", "new-rk.txt")[0] == 2,
+              "rekey-volume keeps a passphrase, not a recovery key")
     finally:
         os.chdir(os.path.dirname(root))
         shutil.rmtree(root, ignore_errors=True)

@@ -25,6 +25,9 @@ Kubuntu), any file or folder, any size. Free and open source.
 * **Shares**: write a locked file as n shares, any k of which unlock it, even hidden inside copies of your
   photos or recordings.
 * **Command line**: `chaffvault-cli` locks and unlocks from scripts.
+* **Volumes (experimental)**: an encrypted container that opens as a drive, in a file, a cloud folder, a
+  USB drive or a whole disk; every block checked, crash-safe, indistinguishable from random data
+  (Windows, with [WinFsp](https://winfsp.dev)).
 
 ## Can I trust it?
 

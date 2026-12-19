@@ -97,14 +97,14 @@ bool AllZero(const byte* p, size_t n)
 }
 
 // Keys hiding the ML-KEM ciphertext, from the X25519 secret alone.
-SecByteBlock HideKeys(const byte ss1[kX], const byte hidden[kX], const std::string& id)
+SecByteBlock HideKeys(const byte ss1[kX], const byte hidden[kX], const std::string& id, const char* label = kSlotLabel)
 {
-    return Hkdf(ss1, kX, hidden, kX, std::string(kSlotLabel) + "hide/" + id, 48);
+    return Hkdf(ss1, kX, hidden, kX, std::string(label) + "hide/" + id, 48);
 }
 
 // Slot key (32) || IV (16) || MAC key (64), from both shared secrets.
 SecByteBlock SlotKeys(const byte ss1[kX], const byte ss2[kSs], const byte hidden[kX], const PublicKey& pk,
-                      const std::string& id, const byte ct[kCt])
+                      const std::string& id, const byte ct[kCt], const char* label = kSlotLabel)
 {
     SecByteBlock ikm(kX + kSs);
     std::memcpy(ikm.data(), ss1, kX);
@@ -114,7 +114,7 @@ SecByteBlock SlotKeys(const byte ss1[kX], const byte ss2[kSs], const byte hidden
     std::memcpy(salt + kX, pk.bytes.data(), kX);
     byte ctHash[64];
     CryptoPP::SHA512().CalculateDigest(ctHash, ct, kCt);
-    std::string info = std::string(kSlotLabel) + "slot/" + id;
+    std::string info = std::string(label) + "slot/" + id;
     info.append(reinterpret_cast<const char*>(ctHash), sizeof(ctHash));
     return Hkdf(ikm.data(), ikm.size(), salt, sizeof(salt), info, 32 + 16 + 64);
 }
@@ -450,5 +450,60 @@ UnlockInfo UnlockWithKey(ByteSource& locked, ByteSink& out, const PrivateKey& ke
     BodySource body(std::vector<byte>(head.begin() + (ptrdiff_t)start, head.end()), locked, size - start);
     return UnlockWithKeys(body, out, FileKeys(fileKey), noiseHint, progress);
 }
+
+// =============================================================================================
+// A secret for one public key (volumes' public-key slots)
+// =============================================================================================
+namespace detail {
+
+std::string PublicKeyId(const PublicKey& pk) { return Id(pk); }
+
+void SealForPublicKey(const PublicKey& pk, const byte secret[kFileKey], const char* label, byte* slot, KeyStream& rng)
+{
+    const std::string id = Id(pk);
+    byte* hidden = slot;
+    byte* ct = slot + kX;
+    byte* wrapped = ct + kCt;
+    SecByteBlock seed(kX), eph(kX), ss1(kX), ss2(kSs), coins(32);
+    rng.Generate(seed.data(), kX);
+    crypto_elligator_key_pair(hidden, eph.data(), seed.data());
+    crypto_x25519(ss1.data(), eph.data(), pk.bytes.data());
+    if (AllZero(ss1.data(), kX)) throw Error("The public key is not valid.");
+    rng.Generate(coins.data(), coins.size());
+    if (chaff_mlkem_enc_derand(ct, ss2.data(), pk.bytes.data() + kX, coins.data()) != 0) throw Error("The public key is not valid.");
+    const SecByteBlock sk = SlotKeys(ss1.data(), ss2.data(), hidden, pk, id, ct, label);
+    const SecByteBlock hk = HideKeys(ss1.data(), hidden, id, label);
+    XorStream(ct, kCt, hk.data(), hk.data() + 32);
+    std::memset(wrapped, 0, kWrapped);
+    std::memcpy(wrapped, secret, kFileKey);
+    XorStream(wrapped, kWrapped, sk.data(), sk.data() + 32);
+    SlotTag(sk.data() + 48, slot, slot + kX + kCt + kWrapped);
+}
+
+bool OpenWithPrivateKey(const PrivateKey& key, const byte* slot, const char* label, SecByteBlock& secret)
+{
+    const PublicKey& pk = key.Public();
+    const std::string id = Id(pk);
+    const byte* hidden = slot;
+    SecByteBlock eph(kX), ss1(kX), ss2(kSs), ct(kCt);
+    crypto_elligator_map(eph.data(), hidden);
+    crypto_x25519(ss1.data(), key.m->xSecret.data(), eph.data());
+    const SecByteBlock hk = HideKeys(ss1.data(), hidden, id, label);
+    std::memcpy(ct.data(), slot + kX, kCt);
+    XorStream(ct.data(), kCt, hk.data(), hk.data() + 32);
+    if (chaff_mlkem_dec(ss2.data(), ct.data(), key.m->dk.data()) != 0) return false;
+    const SecByteBlock sk = SlotKeys(ss1.data(), ss2.data(), hidden, pk, id, ct.data(), label);
+    byte tag[kTag];
+    SlotTag(sk.data() + 48, slot, tag);
+    if (!CryptoPP::VerifyBufsEqual(tag, slot + kX + kCt + kWrapped, kTag)) return false;
+    SecByteBlock wrapped(kWrapped);
+    std::memcpy(wrapped.data(), slot + kX + kCt, kWrapped);
+    XorStream(wrapped.data(), kWrapped, sk.data(), sk.data() + 32);
+    if (!AllZero(wrapped.data() + kFileKey, kWrapped - kFileKey)) return false;
+    secret.Assign(wrapped.data(), kFileKey);
+    return true;
+}
+
+} // namespace detail
 
 } // namespace chaff

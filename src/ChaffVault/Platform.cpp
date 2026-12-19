@@ -162,6 +162,12 @@ void RevealInExplorer(const std::string& pathUtf8)
     ::ShellExecuteW(nullptr, L"open", L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
 }
 
+void OpenFolder(const std::string& pathUtf8)
+{
+    // The folder itself as the file to open (a quoted "Z:\" argument would end in an escaped quote).
+    ::ShellExecuteW(nullptr, L"open", Utf8ToWide(pathUtf8).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
 bool OpenUrl(const std::string& url)
 {
     if (url.rfind("https://", 0) != 0) return false;

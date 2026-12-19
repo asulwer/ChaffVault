@@ -31,3 +31,5 @@ footer_content: >-
   ChaffVault is released under the
   <a href="https://github.com/asulwer/ChaffVault/blob/main/LICENSE">MIT License</a>.
   Passphrase words: EFF Large Wordlist (CC BY 3.0 US).
+  Volumes use WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos
+  (<a href="https://github.com/winfsp/winfsp">github.com/winfsp/winfsp</a>).

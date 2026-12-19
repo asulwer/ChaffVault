@@ -9,8 +9,10 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/CoreTests/CoreTests.vcxproj" Id="6bfbe305-7646-4032-9024-c0fa50899cd5" />
+    <Project Path="tests/VolumeTests/VolumeTests.vcxproj" Id="254f03e1-88c4-4ea9-895f-da617cf2830d" />
   </Folder>
   <Project Path="src/ChaffCli/ChaffCli.vcxproj" Id="0814dadf-e239-4e45-9c74-7cd82670f07a" />
   <Project Path="src/ChaffVault/ChaffVault.vcxproj" Id="2643f68b-9c11-45a7-a501-e0cccd4352a5" />
   <Project Path="src/ChaffCore/ChaffCore.vcxproj" Id="b1a949f0-d296-49c7-b9af-07b715eea388" />
+  <Project Path="src/ChaffVolume/ChaffVolume.vcxproj" Id="6f222c64-1c5d-43fb-af67-d2b4637e2743" />
 </Solution>

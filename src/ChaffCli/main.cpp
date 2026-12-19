@@ -4,6 +4,7 @@
 //   chaffvault-cli unlock <locked file, or its shares> [-o out] [options]
 //   chaffvault-cli keygen --name <name> -o <base>
 //   chaffvault-cli key-setup | key-test
+//   chaffvault-cli create-volume | mount | check-volume      (experimental)
 //   chaffvault-cli selftest | version | help
 //
 // The same engine, formats and rules as the app: a file locked here unlocks in the app and the other
@@ -11,17 +12,25 @@
 // list): they are typed at a hidden prompt, or read from a file or from standard input.
 #include "BuildInfo.h"
 #include "ChaffCore.h"
+#include "Drives.h"
 #include "FolderIO.h"
 #include "Hardening.h"
 #include "HardwareKey.h"
+#include "Import.h"
+#include "Mount.h"
 #include "Platform.h"
+#include "Volume.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #ifdef _WIN32
@@ -49,6 +58,13 @@ const char kHelp[] =
 "  chaffvault-cli unlock <share> <share>... [-o OUT] [options]\n"
 "  chaffvault-cli keygen --name NAME -o BASE     (writes BASE.key and BASE.pub)\n"
 "  chaffvault-cli key-setup | key-test           (set up or test a security key)\n"
+"  chaffvault-cli create-volume FILE --size SIZE (experimental: an encrypted drive, see below)\n"
+"  chaffvault-cli create-volume DRIVE: --erase   (the same on a whole partition, such as a USB drive)\n"
+"  chaffvault-cli create-volume DRIVE: --keep-files   (the same, keeping the files on it)\n"
+"  chaffvault-cli create-volume diskN --erase    (on a whole disk: its partitions are deleted)\n"
+"  chaffvault-cli create-volume FOLDER --size SIZE --split   (as files of 8 MB, for a cloud folder)\n"
+"  chaffvault-cli mount VOLUME [DRIVE:] | check-volume VOLUME | list-drives   (VOLUME: FILE, DRIVE: or diskN)\n"
+"  chaffvault-cli rekey-volume VOLUME            (a new volume key: old keys and header copies stop working)\n"
 "  chaffvault-cli selftest | version | help\n"
 "\n"
 "Passphrase (lock, unlock, keygen; default: typed twice at a hidden prompt, once to unlock):\n"
@@ -78,6 +94,47 @@ const char kHelp[] =
 "  -o, --out OUT         where to write (default: the input without .locked). A locked folder comes\n"
 "                        back as a folder; if OUT exists, a number is added instead of merging.\n"
 "  --key PRIVATE_KEY     unlock with your private key (asks for its passphrase)\n"
+"\n"
+"Volumes (EXPERIMENTAL: the format may still change; keep other copies of what you put in one):\n"
+"  A container file that opens as a drive. Mounting needs WinFsp (https://winfsp.dev).\n"
+"  --size SIZE           create-volume: 16M or more (K, M, G or T)\n"
+"  --label NAME          create-volume: the drive's name (up to 32 characters)\n"
+"  --no-recovery-key     create-volume: no 12-word recovery key (shown once otherwise)\n"
+"  --recovery-key        mount, check-volume: the recovery key instead of the passphrase\n"
+"  --key PRIVATE_KEY     mount, check-volume: open with your private key (asks for its passphrase)\n"
+"  add-public-key VOLUME PUBLIC_KEY      the volume also opens with that key's private key (share it\n"
+"  remove-public-key VOLUME PUBLIC_KEY   without sharing a passphrase), or no longer does\n"
+"  add-shares VOLUME --shares N --needed K -o BASE   any K of the N share files BASE.1.. open it\n"
+"  --share FILE          mount, check-volume...: open with share files (repeat; enough of one set)\n"
+"  --read-only           mount: no changes\n"
+"  --split               create-volume: a new or empty folder of same-size files with random names,\n"
+"                        for folders a cloud service syncs (only the changed files are uploaded)\n"
+"  --erase               create-volume on a drive (E:) or a whole disk (disk2, see list-drives): erases\n"
+"                        it. Drives and disks need administrator rights: Windows asks each time.\n"
+"                        On Linux a drive is its partition device (/dev/sdb1) and a disk its device\n"
+"                        (/dev/sdb); run as root (sudo), with nothing on it mounted.\n"
+"  --keep-files          create-volume on a partition (E:): keeps its files, encrypting it in place. They\n"
+"                        are copied into a temporary volume (same passphrase), the drive becomes the\n"
+"                        volume, and they are copied back and checked. Needs free space for them in:\n"
+"  --temp FOLDER         the temporary volume's folder, on another drive (default: the temp folder)\n"
+"  --deniable            create-volume: hide the volume behind a decoy volume. The passphrase (and\n"
+"                        keyfile, security key) opens the hidden volume; a decoy passphrase, asked for\n"
+"                        next, opens only the decoy. While open it writes random chaff every 5 seconds\n"
+"                        that carries the hidden volume's changes. Not with --keep-files.\n"
+"  --decoy-passphrase-file FILE   create-volume --deniable: the decoy's passphrase, from a file\n"
+"  rekey-volume VOLUME   changes the volume key and moves every block to it, then overwrites the free\n"
+"                        space: removed passphrases, recovery keys, shares, public keys and old copies\n"
+"                        of the header no longer open it. Opened with the passphrase it keeps (with\n"
+"                        --keyfile, --security-key; --backup-key keeps a backup key too); a new recovery\n"
+"                        key is shown unless --no-recovery-key; --ciphers changes the ciphers. Other ways\n"
+"                        to open it must be added again. If stopped, run it again (or mount: it goes on).\n"
+"  --with-decoy          mount, when the passphrase opens a hidden volume: its decoy too, as a second\n"
+"                        drive; changing the decoy from there does not use up its safe limit\n"
+"  --chaff LEVEL         create-volume --deniable: low, medium (default) or high: chaff per 5 seconds\n"
+"                        (256 KB, 1 MB, 4 MB) for the first 5 minutes open, then slowing down to an\n"
+"                        eighth (at least 128 KB); more carries hidden changes faster but writes more\n"
+"  mount runs until Ctrl+C, which locks the volume again. --kdf and --ciphers apply to create-volume\n"
+"  and rekey-volume.\n"
 "\n"
 "Common:\n"
 "  --force               replace an existing output file (use it to unlock over an existing file);\n"
@@ -152,6 +209,13 @@ struct Options {
     std::vector<std::string> to;
     bool passStdin = false, generate = false, noCompress = false, force = false, quiet = false;
     bool securityKey = false, backupKey = false;
+    std::string size, label;
+    bool readOnly = false, recoveryKey = false, noRecoveryKey = false, erase = false, split = false;
+    bool keepFiles = false;
+    std::string tempFolder;
+    bool deniable = false, withDecoy = false;
+    std::string decoyPassFile, chaff;
+    std::vector<std::string> shareFiles;   // --share: shares of a volume, to open it
     int noise = -1, shares = 0, needed = 0;
 };
 
@@ -285,6 +349,20 @@ Options Parse(int argc, char** argv)
         else if (a == "--no-compress") o.noCompress = true;
         else if (a == "--shares") o.shares = number();
         else if (a == "--needed") o.needed = number();
+        else if (a == "--size") o.size = value();
+        else if (a == "--label") o.label = value();
+        else if (a == "--read-only") o.readOnly = true;
+        else if (a == "--recovery-key") o.recoveryKey = true;
+        else if (a == "--no-recovery-key") o.noRecoveryKey = true;
+        else if (a == "--erase") o.erase = true;
+        else if (a == "--keep-files") o.keepFiles = true;
+        else if (a == "--temp") o.tempFolder = value();
+        else if (a == "--deniable") o.deniable = true;
+        else if (a == "--with-decoy") o.withDecoy = true;
+        else if (a == "--decoy-passphrase-file") o.decoyPassFile = value();
+        else if (a == "--chaff") o.chaff = value();
+        else if (a == "--split") o.split = true;
+        else if (a == "--share") o.shareFiles.push_back(value());
         else if (a == "--force") o.force = true;
         else if (a == "--quiet" || a == "-q") o.quiet = true;
         else if (a == "--") { for (++i; i < argc; ++i) o.inputs.push_back(argv[i]); }
@@ -486,6 +564,32 @@ int Lock(const Options& o)
     return kExitOk;
 }
 
+// --key: the private key file, opened with its passphrase (and keyfile / security key).
+std::unique_ptr<chaff::PrivateKey> LoadPrivateKey(const Options& o)
+{
+    const std::vector<uint8_t> file = platform::ReadFileBytes(o.key, 1024 * 1024);
+    chaff::MainPasswords kp;
+    kp.a = GetPassphrase(o, false, "Private key passphrase");
+    if (!o.keyfile.empty()) { platform::FileSource kf(o.keyfile); kp.keyfile = chaff::KeyfileDigest(kf); }
+    if (o.securityKey) { RequireSecurityKeys(); ReadSecurityKeys(o, false, kp); }
+    try {
+        return std::make_unique<chaff::PrivateKey>(chaff::UnlockPrivateKey(file, kp));
+    } catch (const chaff::Error&) {
+        throw chaff::Error(o.securityKey
+            ? "The private key does not open: wrong passphrase or security key, or not a private key file."
+            : "The private key does not open: wrong passphrase, or not a private key file.");
+    }
+}
+
+chaff::PublicKey ReadPublicKey(const std::string& path)
+{
+    const std::vector<uint8_t> b = platform::ReadFileBytes(path, 64 * 1024);
+    chaff::PublicKey k;
+    std::string why;
+    if (!chaff::DecodePublicKey(std::string(b.begin(), b.end()), k, &why)) throw chaff::Error(path + ": " + why);
+    return k;
+}
+
 int Unlock(const Options& o)
 {
     if (o.inputs.empty()) throw UsageError("unlock takes a locked file, or two or more shares.");
@@ -502,18 +606,7 @@ int Unlock(const Options& o)
     chaff::MainPasswords main;
     std::string unused;
     if (!o.key.empty()) {
-        const std::vector<uint8_t> file = platform::ReadFileBytes(o.key, 1024 * 1024);
-        chaff::MainPasswords kp;
-        kp.a = GetPassphrase(o, false, "Private key passphrase");
-        if (!o.keyfile.empty()) { platform::FileSource kf(o.keyfile); kp.keyfile = chaff::KeyfileDigest(kf); }
-        if (o.securityKey) { RequireSecurityKeys(); ReadSecurityKeys(o, false, kp); }
-        try {
-            key = std::make_unique<chaff::PrivateKey>(chaff::UnlockPrivateKey(file, kp));
-        } catch (const chaff::Error&) {
-            throw chaff::Error(o.securityKey
-                ? "The private key does not open: wrong passphrase or security key, or not a private key file."
-                : "The private key does not open: wrong passphrase, or not a private key file.");
-        }
+        key = LoadPrivateKey(o);
     } else {
         main = Passwords(o, false, unused);
         ReadSecurityKeys(o, false, main);
@@ -613,6 +706,589 @@ int KeyTest(const Options& o)
     return kExitOk;
 }
 
+// ---------------------------------------------------------------------------------------------
+// Volumes (experimental)
+// ---------------------------------------------------------------------------------------------
+namespace volume = chaff::volume;
+
+// "2G", "500M", "64m", "1T", "20000000": bytes (K, M, G, T are powers of 1024).
+uint64_t ParseSize(const std::string& s)
+{
+    size_t i = 0;
+    while (i < s.size() && std::isdigit((unsigned char)s[i])) ++i;
+    if (i == 0 || i > 15) throw UsageError("--size needs a number, such as 2G or 500M.");
+    uint64_t n = std::stoull(s.substr(0, i));
+    std::string unit = Lower(s.substr(i));
+    if (unit.size() > 1 && (unit == "kb" || unit == "mb" || unit == "gb" || unit == "tb" || unit.substr(1) == "ib"))
+        unit = unit.substr(0, 1);
+    int shift = 0;
+    if (unit == "k") shift = 10;
+    else if (unit == "m") shift = 20;
+    else if (unit == "g") shift = 30;
+    else if (unit == "t") shift = 40;
+    else if (!unit.empty() && unit != "b") throw UsageError("--size: unknown unit '" + s.substr(i) + "' (use K, M, G or T).");
+    if (shift && n > (UINT64_MAX >> shift)) throw UsageError("--size is too large.");
+    return n << shift;
+}
+
+// "E", "e:", "E:\" -> "E:".
+std::string DriveLetter(const std::string& s)
+{
+    if (s.empty() || !std::isalpha((unsigned char)s[0]) || s.size() > 3 || (s.size() >= 2 && s[1] != ':') ||
+        (s.size() == 3 && s[2] != '\\' && s[2] != '/'))
+        throw UsageError("The drive must be a letter, such as E: .");
+    return std::string(1, (char)std::toupper((unsigned char)s[0])) + ":";
+}
+
+// The credentials to open (or create) a volume. With --key, `key` keeps the private key alive.
+volume::Credentials VolumeCredentials(const Options& o, bool creating, std::string& generated,
+                                      std::unique_ptr<chaff::PrivateKey>* key = nullptr)
+{
+    volume::Credentials c;
+    if (!o.shareFiles.empty()) {
+        if (creating) throw UsageError("--share opens a volume; create it with a passphrase.");
+        if (!o.key.empty() || o.recoveryKey) throw UsageError("Use one of --share, --key and --recovery-key.");
+        for (const std::string& f : o.shareFiles) c.shares.push_back(platform::ReadFileBytes(f, 4096));
+        return c;
+    }
+    if (!o.key.empty()) {
+        if (creating || !key) throw UsageError("--key opens a volume (mount, check-volume...); create it with a passphrase.");
+        if (o.recoveryKey) throw UsageError("Use either --key or --recovery-key.");
+        *key = LoadPrivateKey(o);
+        c.privateKey = key->get();
+        return c;
+    }
+    if (o.recoveryKey) {
+        if (creating) throw UsageError("--recovery-key is for mount and check-volume.");
+        if (o.generate || !o.keyfile.empty() || o.securityKey)
+            throw UsageError("--recovery-key replaces the passphrase, keyfile and security key.");
+        c.recoveryKey = GetPassphrase(o, false, "Recovery key");
+        if (c.recoveryKey.empty()) throw chaff::Error("No recovery key.");
+        return c;
+    }
+    c.main = Passwords(o, creating, generated);
+    return c;
+}
+
+// ---- Partitions (Windows: drive letters). Opening one needs administrator rights: unless this process
+// has them, an elevated copy of the tool opens and locks the partition and passes the handle back
+// (as its exit code), so the volume itself is mounted in the user's own session, where Explorer sees it.
+// The command-line tool's elevated helper: "chaffvault-cli __drive-handle E: <pid>" (Drives.h).
+constexpr char kDriveHelperSwitch[] = "__drive-handle";
+
+std::unique_ptr<volume::Store> OpenDrive(const std::string& target, bool readOnly, bool erase = false)
+{
+    return volume::OpenDrive(target, readOnly, kDriveHelperSwitch, PromptOwner(), erase);
+}
+
+bool IsDriveTarget(const std::string& s) { return volume::IsDriveLetter(s) || volume::IsDiskTarget(s); }
+
+// A container file, a partition given by its drive letter, or a whole disk ("disk2").
+std::unique_ptr<volume::Store> OpenTarget(const std::string& target, bool readOnly)
+{
+    if (IsDriveTarget(target)) return OpenDrive(volume::NormalizeTarget(target), readOnly);
+    std::error_code ec;
+    if (std::filesystem::is_directory(std::filesystem::path(std::u8string(target.begin(), target.end())), ec))
+        return volume::OpenSplitStore(target, readOnly);
+    return volume::OpenFileStore(target, readOnly);
+}
+
+// A person at a console (isatty is also true for NUL on Windows).
+bool InteractiveInput()
+{
+#ifdef _WIN32
+    DWORD mode = 0;
+    return GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), &mode) != 0;
+#else
+    return isatty(fileno(stdin)) != 0;
+#endif
+}
+
+std::string DescribeDrive(const volume::DriveInfo& d)
+{
+    if (d.disk) {
+        std::string s = d.letter + " (" + (d.model.empty() ? std::string("disk") : d.model) + ", " +
+                        (d.removable ? "removable" : "fixed");
+        s += d.size ? ", " + platform::FormatBytes(d.size) + " bytes" : ", size unknown";
+        s += d.letters.empty() ? ", no partitions" : ", holds " + d.letters;
+        return s + ")";
+    }
+    std::string s = d.letter + " (" + (d.removable ? "removable" : "fixed");
+    if (!d.label.empty()) s += ", \"" + d.label + "\"";
+#ifdef _WIN32
+    s += d.fileSystem.empty() ? ", no file system Windows knows" : ", " + d.fileSystem;
+#else
+    s += d.fileSystem.empty() ? ", not mounted" : ", " + d.fileSystem;
+#endif
+    s += d.size ? ", " + platform::FormatBytes(d.size) + " bytes" : ", size unknown";
+    return s + ")";
+}
+
+int ListDrivesCommand(const Options& o)
+{
+    if (!o.inputs.empty()) throw UsageError("list-drives takes no argument.");
+    const std::vector<volume::DriveInfo> drives = volume::ListDrives();
+    if (drives.empty()) {
+        std::printf("No drives found.\n");
+        return kExitOk;
+    }
+#ifdef _WIN32
+    const char* partHead = "Partitions (create-volume DRIVE: --erase erases the whole partition):\n";
+    const char* diskHead = "\nWhole disks (create-volume diskN --erase deletes the disk's partitions and erases it):\n";
+#else
+    const char* partHead = "Partitions (create-volume /dev/sdXN --erase erases the whole partition; needs root):\n";
+    const char* diskHead = "\nWhole disks (create-volume /dev/sdX --erase removes the disk's partitions and erases it):\n";
+#endif
+    for (const bool disks : { false, true }) {
+        std::printf("%s", disks ? diskHead : partHead);
+        for (const volume::DriveInfo& d : drives)
+            if (d.disk == disks)
+                std::printf("  %s%s\n", DescribeDrive(d).c_str(), d.refusal.empty() ? "" : ("  - not usable: " + d.refusal).c_str());
+    }
+    return kExitOk;
+}
+
+// --deniable: the decoy's passphrase and the chaff rate.
+void ApplyDeniable(const Options& o, volume::CreateOptions& opt)
+{
+    if (!o.deniable) {
+        if (!o.decoyPassFile.empty() || !o.chaff.empty()) throw UsageError("--decoy-passphrase-file and --chaff go with --deniable.");
+        return;
+    }
+    if (o.keepFiles) throw UsageError("--deniable cannot keep a drive's files: use --erase.");
+    opt.deniable = true;
+    if (o.chaff.empty() || o.chaff == "medium") opt.chaffBlocks = volume::kChaffMedium;
+    else if (o.chaff == "low") opt.chaffBlocks = volume::kChaffLow;
+    else if (o.chaff == "high") opt.chaffBlocks = volume::kChaffHigh;
+    else throw UsageError("--chaff: low, medium or high.");
+    if (!o.decoyPassFile.empty()) {
+        Options d;
+        d.passFile = o.decoyPassFile;
+        opt.decoy.a = GetPassphrase(d, false);
+    } else {
+        if (!InteractiveInput()) throw UsageError("--deniable without a terminal needs --decoy-passphrase-file.");
+        Options d;
+        opt.decoy.a = GetPassphrase(d, true, "Decoy passphrase");
+    }
+    const chaff::CheckResult c = chaff::CheckMainPasswords(opt.decoy);
+    if (!c.ok) throw chaff::Error("Decoy passphrase: " + c.message);
+}
+
+std::string DeniableNote(const volume::CreateOptions& opt, uint64_t storeSize)
+{
+    if (!opt.deniable) return std::string();
+    const double hours = (double)volume::SafeDecoySeconds(storeSize, opt.chaffBlocks) / 3600.0;
+    char h[32];
+    const long minutes = std::max(1L, std::lround(hours * 60));
+    if (hours >= 2) std::snprintf(h, sizeof(h), "%.0f hours", hours);
+    else std::snprintf(h, sizeof(h), minutes == 1 ? "%ld minute" : "%ld minutes", minutes);
+    return std::string("\n  Deniable: the passphrase opens the hidden volume, the decoy passphrase only the decoy. Use the "
+                       "decoy on its own for at most about ") + h + " open between two uses of the hidden volume (less "
+                       "when writing to it): beyond that, hidden files can be lost.";
+}
+
+int CreateVolumeOnDrive(const Options& o, const std::string& driveIn)
+{
+    const std::string drive = volume::NormalizeTarget(driveIn);
+    const std::string name = volume::TargetName(drive);
+    const bool disk = volume::IsDiskTarget(drive);
+    if (!o.size.empty()) throw UsageError("A volume on a drive takes all of it: no --size.");
+    if (o.erase && o.keepFiles) throw UsageError("--erase or --keep-files, not both.");
+    if (o.keepFiles && disk) throw UsageError("--keep-files is for a partition (a drive letter such as E:), not a whole disk.");
+#ifndef _WIN32
+    if (o.keepFiles) throw UsageError("--keep-files is available on Windows only for now: use --erase.");
+#endif
+    if (!o.erase && !o.keepFiles)
+        throw UsageError("Creating a volume on " + name + " erases everything on it: add --erase" +
+                         (disk ? std::string(".") : std::string(", or --keep-files to keep its files.")));
+    const std::vector<volume::DriveInfo> drives = volume::ListDrives();
+    const auto it = std::find_if(drives.begin(), drives.end(), [&](const volume::DriveInfo& d) { return d.letter == drive; });
+    if (it == drives.end()) throw chaff::Error(name + " is not a fixed or removable drive or disk (see 'chaffvault-cli list-drives').");
+    if (!it->refusal.empty()) throw chaff::Error("No volume on " + name + ": " + it->refusal + ".");
+    volume::CreateOptions opt;
+    opt.kdf = KdfFrom(o.kdf);
+    if (opt.kdf == chaff::Kdf::Scrypt) throw UsageError("Volumes use argon2id or argon2id-1g.");
+    if (!o.ciphers.empty()) opt.suite = SuiteFrom(o.ciphers);
+    opt.label = o.label;
+    if (opt.label.size() > 32) throw UsageError("--label: at most 32 characters.");
+    opt.makeRecoveryKey = !o.noRecoveryKey;
+
+    if (o.keepFiles) {
+        if (o.deniable) throw UsageError("--deniable cannot keep a drive's files: use --erase.");
+        if (it->fileSystem.empty()) throw chaff::Error(name + " has no file system, so no files to keep: use --erase.");
+        const std::string temp = o.tempFolder.empty() ? platform::FromPath(std::filesystem::temp_directory_path()) : o.tempFolder;
+        std::error_code ec;
+        if (!std::filesystem::is_directory(platform::ToPath(temp), ec)) throw chaff::Error("--temp: this folder cannot be opened: " + temp);
+        if (temp.size() >= 2 && temp[1] == ':' && std::toupper((unsigned char)temp[0]) == std::toupper((unsigned char)drive[0]))
+            throw UsageError("--temp: the temporary volume must be on another drive than " + drive + ".");
+        std::fprintf(stderr, "The files on %s are copied into a temporary encrypted volume in %s, then %s is erased and "
+                             "becomes the volume, and the files are copied back and checked. Close every program using "
+                             "%s, and do not unplug it until this is done.\n",
+                     DescribeDrive(*it).c_str(), temp.c_str(), drive.c_str(), drive.c_str());
+        if (InteractiveInput() && !o.passStdin) {
+            std::fprintf(stderr, "Type YES to continue: ");
+            if (TrimLine(ReadLineFrom(stdin)) != "YES") throw chaff::Error("Nothing was changed.");
+        }
+        std::string generated;
+        volume::Credentials cred = VolumeCredentials(o, true, generated);
+        RequireSelfTest();
+        ReadSecurityKeys(o, true, cred.main);
+        const std::string staging = volume::NewStagingPath(temp, drive);
+        volume::KeepFilesResult kr;
+        {
+            ConsoleProgress progress(!o.quiet);
+            kr = volume::CreateKeepingFiles(drive + "\\", [&] { return OpenDrive(drive, false, false); }, cred, opt, staging,
+                                            &progress);
+        }
+        if (!generated.empty()) std::fprintf(stderr, "Passphrase: %s\n", generated.c_str());
+        if (!kr.created.recoveryKey.empty()) std::fprintf(stderr, "Recovery key: %s\n", kr.created.recoveryKey.c_str());
+        if (!generated.empty() || !kr.created.recoveryKey.empty())
+            std::fprintf(stderr, "Write %s down: it is shown only now.\n",
+                         generated.empty() || kr.created.recoveryKey.empty() ? "it" : "both");
+        Say(o, "Encrypted " + name + " in place: " + std::to_string(kr.copied.files) + " files, " +
+                   std::to_string(kr.copied.bytes) + " bytes, each checked; " + chaff::SuiteName(opt.suite) + ", " +
+                   chaff::KdfName(opt.kdf) + ". The temporary copy was deleted.\n  Windows now sees " + drive +
+                   " as unformatted and may offer to format it: never accept, that erases the volume.\n  Open it with: "
+                   "chaffvault-cli mount " + drive);
+        return kExitOk;
+    }
+
+    std::fprintf(stderr, "Everything on %s will be erased%s.\n", DescribeDrive(*it).c_str(),
+                 disk && !it->letters.empty() ? ", and its partitions deleted" : "");
+    if (InteractiveInput() && !o.passStdin) {
+        std::fprintf(stderr, "Type ERASE to continue: ");
+        if (TrimLine(ReadLineFrom(stdin)) != "ERASE") throw chaff::Error("Nothing was changed.");
+    }
+    std::string generated;
+    volume::Credentials cred = VolumeCredentials(o, true, generated);
+    ApplyDeniable(o, opt);
+    RequireSelfTest();
+    ReadSecurityKeys(o, true, cred.main);
+    volume::CreateResult r;
+    uint64_t storeSize = 0;
+    {
+        std::unique_ptr<volume::Store> store = OpenDrive(drive, false, disk);
+        storeSize = store->Size();
+        ConsoleProgress progress(!o.quiet);
+        r = volume::Create(*store, cred, opt, &progress);
+    }
+    if (!generated.empty()) std::fprintf(stderr, "Passphrase: %s\n", generated.c_str());
+    if (!r.recoveryKey.empty()) std::fprintf(stderr, "Recovery key: %s\n", r.recoveryKey.c_str());
+    if (!generated.empty() || !r.recoveryKey.empty())
+        std::fprintf(stderr, "Write %s down: it is shown only now.\n", generated.empty() || r.recoveryKey.empty() ? "it" : "both");
+    Say(o, "Created a volume on " + name + ", " + chaff::SuiteName(opt.suite) + ", " + chaff::KdfName(opt.kdf) + ".\n  " +
+#ifdef _WIN32
+               (disk ? "Windows now sees an empty disk. Disk Management may offer to initialize it: never accept (the "
+                       "volume would then open only from its backup header)."
+                     : "Windows now sees " + drive + " as unformatted and may offer to format it: never accept, that "
+                       "erases the volume.") +
+#else
+               (disk ? "The disk has no partition table now: if a program offers to create one, never accept (the "
+                       "volume would then open only from its backup header)."
+                     : "Other programs now see " + drive + " as unformatted and may offer to format it: never accept, "
+                       "that erases the volume.") +
+#endif
+               DeniableNote(opt, storeSize) + "\n  Open it with: chaffvault-cli mount " + drive);
+    return kExitOk;
+}
+
+int CreateVolume(const Options& o)
+{
+    if (o.inputs.size() != 1) throw UsageError("create-volume takes the path of the new container file, or a drive.");
+    if (IsDriveTarget(o.inputs[0])) return CreateVolumeOnDrive(o, o.inputs[0]);
+    if (o.erase || o.keepFiles) throw UsageError(std::string(o.erase ? "--erase" : "--keep-files") + " is for a volume on a drive.");
+    if (o.size.empty()) throw UsageError("create-volume needs --size, for example --size 2G.");
+    const std::string path = o.inputs[0];
+    const uint64_t size = ParseSize(o.size);
+    if (size < volume::kMinVolumeSize) throw UsageError("--size must be at least 16M.");
+    if (!o.split && platform::FileExists(path)) throw chaff::Error(path + " exists: a new volume never replaces a file.");
+    volume::CreateOptions opt;
+    opt.kdf = KdfFrom(o.kdf);
+    if (opt.kdf == chaff::Kdf::Scrypt) throw UsageError("Volumes use argon2id or argon2id-1g.");
+    if (!o.ciphers.empty()) opt.suite = SuiteFrom(o.ciphers);
+    opt.label = o.label;
+    if (opt.label.size() > 32) throw UsageError("--label: at most 32 characters.");
+    opt.makeRecoveryKey = !o.noRecoveryKey;
+
+    std::string generated;
+    volume::Credentials cred = VolumeCredentials(o, true, generated);
+    ApplyDeniable(o, opt);
+    RequireSelfTest();
+    ReadSecurityKeys(o, true, cred.main);
+    volume::CreateResult r;
+    {
+        std::unique_ptr<volume::Store> store = o.split ? volume::CreateSplitStore(path, size) : volume::CreateFileStore(path, size);
+        ConsoleProgress progress(!o.quiet);
+        try {
+            r = volume::Create(*store, cred, opt, &progress);
+        } catch (...) {
+            store.reset();
+            std::error_code ec;
+            if (o.split) volume::DeleteSplitStoreParts(path);
+            else std::filesystem::remove(std::filesystem::path(std::u8string(path.begin(), path.end())), ec);
+            throw;
+        }
+    }
+    if (!generated.empty()) std::fprintf(stderr, "Passphrase: %s\n", generated.c_str());
+    if (!r.recoveryKey.empty()) std::fprintf(stderr, "Recovery key: %s\n", r.recoveryKey.c_str());
+    if (!generated.empty() || !r.recoveryKey.empty())
+        std::fprintf(stderr, "Write %s down: it is shown only now.\n", generated.empty() || r.recoveryKey.empty() ? "it" : "both");
+    Say(o, std::string(o.split ? "Created a split volume in " : "Created volume ") + path + "\n  " +
+               platform::FormatBytes(o.split ? (size + volume::kBucketSize - 1) / volume::kBucketSize * volume::kBucketSize : size) +
+               " bytes, " + chaff::SuiteName(opt.suite) + ", " +
+               chaff::KdfName(opt.kdf) + DeniableNote(opt, size) + "\n  Open it with: chaffvault-cli mount \"" + path + "\"");
+    return kExitOk;
+}
+
+#ifdef _WIN32
+HANDLE g_stopMount = nullptr, g_mountDone = nullptr;
+std::atomic<bool> g_closing{ false };   // the window is closing, or Windows is ending the session
+
+BOOL WINAPI OnConsoleEvent(DWORD type)
+{
+    if (type == CTRL_CLOSE_EVENT || type == CTRL_LOGOFF_EVENT || type == CTRL_SHUTDOWN_EVENT) g_closing = true;
+    SetEvent(g_stopMount);
+    // Closing the window, logging off and shutting down end the process when this returns: wait
+    // (Windows allows about 5 seconds) for the volume to be locked.
+    if (type == CTRL_CLOSE_EVENT || type == CTRL_LOGOFF_EVENT || type == CTRL_SHUTDOWN_EVENT)
+        WaitForSingleObject(g_mountDone, 4500);
+    return TRUE;
+}
+#endif
+
+int MountVolume(const Options& o)
+{
+    if (o.inputs.empty() || o.inputs.size() > 2) throw UsageError("mount takes a volume and, optionally, a drive letter.");
+    const std::string drive = o.inputs.size() == 2 ? DriveLetter(o.inputs[1]) : std::string();
+    const std::string why = volume::Mount::Unavailable();
+    if (!why.empty()) throw chaff::Error(why);
+#ifdef _WIN32
+    if (!drive.empty() && volume::IsDriveLetter(o.inputs[0]) && volume::NormalizeDrive(o.inputs[0]) == drive)
+        throw UsageError("Mount it at another letter than the drive it is on (or let a free one be chosen).");
+    std::unique_ptr<chaff::PrivateKey> privateKey;
+    std::unique_ptr<volume::Volume> vol;
+    std::unique_ptr<volume::Store> store;
+    {
+        std::string unused;
+        volume::Credentials cred = VolumeCredentials(o, false, unused, &privateKey);   // before Windows asks for rights
+        RequireSelfTest();
+        if (!o.recoveryKey && o.key.empty() && o.shareFiles.empty()) ReadSecurityKeys(o, false, cred.main);
+        store = OpenTarget(o.inputs[0], o.readOnly);
+        ConsoleProgress progress(!o.quiet);
+        vol = volume::Volume::Open(*store, cred, o.readOnly, &progress);
+    }
+    g_stopMount = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    g_mountDone = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    SetConsoleCtrlHandler(OnConsoleEvent, TRUE);
+    {
+        volume::Mount mount(*vol, drive, o.readOnly);
+        // --with-decoy: the decoy of the hidden volume too, as a second drive (changed safely from here).
+        std::unique_ptr<volume::Volume> decoy;
+        std::unique_ptr<volume::Mount> decoyMount;
+        if (o.withDecoy) {
+            if (!vol->Info().hidden) {
+                std::fprintf(stderr, "--with-decoy: only a hidden volume has a decoy to show.\n");
+            } else {
+                decoy = vol->DecoyView();
+                decoyMount = std::make_unique<volume::Mount>(*decoy, std::string(), o.readOnly);
+                Say(o, "The decoy is at " + decoyMount->Where() + ": changing it from here does not use up its safe limit.");
+            }
+        }
+        const volume::VolumeInfo info = vol->Info();
+        if (!info.notice.empty()) std::fprintf(stderr, "%s\n", info.notice.c_str());
+        Say(o, "Mounted at " + mount.Where() + (o.readOnly ? " (read-only)" : "") + (info.hidden ? " (the hidden volume)" : "") + ": " +
+                   platform::FormatBytes(info.freeBytes) + " bytes free of " + platform::FormatBytes(info.totalBytes) +
+                   ".\nPress Ctrl+C to lock it.");
+        // An unfinished change of the volume key goes on while mounted (it is safe to stop at any time).
+        std::atomic<bool> stopRekey{ false };
+        std::thread rekey;
+        if (info.rekeying && !o.readOnly) {
+            Say(o, "The change of the volume key was not finished: it goes on in the background.");
+            rekey = std::thread([&] {
+                try {
+                    while (!stopRekey && vol->RekeyStep(512)) {}
+                    if (!stopRekey) Say(o, "The volume key is changed.");
+                } catch (const std::exception& e) {
+                    std::fprintf(stderr, "Changing the volume key stopped: %s\n", e.what());
+                }
+            });
+        }
+        // Ctrl+C with files still open: list them, and lock at the next Ctrl+C. Closing the window or
+        // ending the session locks at once (there is no time to ask).
+        bool warned = false;
+        for (;;) {
+            WaitForSingleObject(g_stopMount, INFINITE);
+            if (g_closing || warned) break;
+            std::string busy;
+            for (const volume::Mount::OpenFile& f : mount.OpenFiles())
+                if (!f.folder) busy += "  " + f.path + (f.program.empty() ? std::string() : "   (" + f.program + ")") + "\n";
+            if (busy.empty()) break;
+            std::fprintf(stderr, "Programs still have these files open:\n%sSave and close them, then press Ctrl+C. "
+                                 "Press Ctrl+C now to lock anyway (unsaved changes in them may be lost).\n", busy.c_str());
+            warned = true;
+            ResetEvent(g_stopMount);
+        }
+        Say(o, "Locking...");
+        stopRekey = true;
+        if (rekey.joinable()) rekey.join();
+        if (decoyMount) decoyMount->Stop();
+        decoyMount.reset();
+        decoy.reset();
+        mount.Stop();
+    }
+    vol.reset();
+    store.reset();
+    Say(o, "Locked.");
+    SetEvent(g_mountDone);
+    return kExitOk;
+#else
+    return kExitError;
+#endif
+}
+
+int CheckVolume(const Options& o)
+{
+    if (o.inputs.size() != 1) throw UsageError("check-volume takes one volume.");
+    std::string unused;
+    std::unique_ptr<chaff::PrivateKey> privateKey;
+    volume::Credentials cred = VolumeCredentials(o, false, unused, &privateKey);
+    RequireSelfTest();
+    if (!o.recoveryKey && o.key.empty() && o.shareFiles.empty()) ReadSecurityKeys(o, false, cred.main);
+    std::unique_ptr<volume::Store> store = OpenTarget(o.inputs[0], true);
+    std::unique_ptr<volume::Volume> vol;
+    {
+        ConsoleProgress progress(!o.quiet);
+        vol = volume::Volume::Open(*store, cred, true, &progress);
+    }
+    std::vector<std::string> problems;
+    {
+        ConsoleProgress progress(!o.quiet);
+        problems = vol->Check(&progress);
+    }
+    if (!problems.empty()) {
+        for (const std::string& p : problems) std::fprintf(stderr, "  %s\n", p.c_str());
+        throw chaff::Error("The volume is damaged: " + std::to_string(problems.size()) + " problem(s).");
+    }
+    const volume::VolumeInfo info = vol->Info();
+    Say(o, "The volume is sound: " + platform::FormatBytes(info.totalBytes - info.freeBytes) + " bytes used of " +
+               platform::FormatBytes(info.totalBytes) + ", " + chaff::SuiteName(info.suite) + ".");
+    return kExitOk;
+}
+
+// add-shares VOLUME --shares N --needed K -o BASE: a new way to open the volume with any K of N share
+// files (BASE.1 .. BASE.N). The volume is opened with the usual credentials.
+int AddSharesCommand(const Options& o)
+{
+    if (o.inputs.size() != 1) throw UsageError("add-shares takes a volume.");
+    if (o.out.empty()) throw UsageError("add-shares needs -o BASE (the shares are BASE.1 .. BASE.N).");
+    if (o.needed < 2 || o.shares < o.needed || o.shares > chaff::kMaxShares)
+        throw UsageError("add-shares needs --shares N --needed K with 2 <= K <= N <= 16.");
+    std::vector<std::string> outs;
+    for (int i = 1; i <= o.shares; ++i) {
+        outs.push_back(o.out + "." + std::to_string(i));
+        RefuseExisting(o, outs.back());
+    }
+    std::string unused;
+    std::unique_ptr<chaff::PrivateKey> privateKey;
+    volume::Credentials cred = VolumeCredentials(o, false, unused, &privateKey);
+    RequireSelfTest();
+    if (!o.recoveryKey && o.key.empty() && o.shareFiles.empty()) ReadSecurityKeys(o, false, cred.main);
+    std::unique_ptr<volume::Store> store = OpenTarget(o.inputs[0], false);
+    std::unique_ptr<volume::Volume> vol;
+    {
+        ConsoleProgress progress(!o.quiet);
+        vol = volume::Volume::Open(*store, cred, false, &progress);
+    }
+    const std::vector<std::vector<uint8_t>> shares = vol->AddShares(o.needed, o.shares);
+    vol.reset();
+    for (size_t i = 0; i < shares.size(); ++i) {
+        platform::FileSink sink(outs[i]);
+        sink.Write(shares[i].data(), shares[i].size());
+        sink.Commit();
+    }
+    Say(o, "Wrote " + std::to_string(o.shares) + " shares: " + outs.front() + " .. " + outs.back() + "\n  Any " +
+               std::to_string(o.needed) + " of them open the volume (mount VOLUME --share F --share F...). Keep them apart.");
+    return kExitOk;
+}
+
+// rekey-volume VOLUME: a new volume key (see Volume::StartRekey). Opened with the passphrase set that is
+// kept; an interrupted re-key is continued. Stopping it (Ctrl+C) at any point is safe.
+int RekeyVolume(const Options& o)
+{
+    if (o.inputs.size() != 1) throw UsageError("rekey-volume takes one volume.");
+    if (o.recoveryKey || !o.key.empty() || !o.shareFiles.empty())
+        throw UsageError("rekey-volume opens the volume with the passphrase it keeps (not --recovery-key, --key or --share).");
+    if (o.readOnly) throw UsageError("rekey-volume changes the volume: not with --read-only.");
+    std::string unused;
+    volume::Credentials cred = VolumeCredentials(o, false, unused);
+    RequireSelfTest();
+    ReadSecurityKeys(o, true, cred.main);
+    std::unique_ptr<volume::Store> store = OpenTarget(o.inputs[0], false);
+    std::unique_ptr<volume::Volume> vol;
+    {
+        ConsoleProgress progress(!o.quiet);
+        vol = volume::Volume::Open(*store, cred, false, &progress);
+    }
+    std::string words;
+    if (vol->Info().rekeying) {
+        Say(o, "Going on with the change of the volume key.");
+    } else {
+        std::optional<chaff::CipherSuite> suite;
+        if (!o.ciphers.empty()) suite = SuiteFrom(o.ciphers);
+        ConsoleProgress progress(!o.quiet);
+        progress.Report("Making the new key slots", 0.0);
+        words = vol->StartRekey(cred, KdfFrom(o.kdf), !o.noRecoveryKey, suite ? &*suite : nullptr);
+    }
+    if (!words.empty()) {
+        std::fprintf(stderr, "New recovery key: %s\nWrite it down: it is shown only now (an older one no longer opens the volume).\n",
+                     words.c_str());
+    }
+    {
+        ConsoleProgress progress(!o.quiet);
+        while (vol->RekeyStep()) progress.Report("Moving the volume to the new key", vol->Info().rekeyProgress);
+    }
+    const volume::VolumeInfo info = vol->Info();
+    vol.reset();
+    store.reset();
+    Say(o, "The volume key is changed (" + chaff::SuiteName(info.suite) + "). It opens with this passphrase" +
+               std::string(words.empty() ? "" : " and the new recovery key") +
+               " only: add other passphrases, public keys and shares again if they are still wanted.\n"
+               "  Copies of the volume made before still open with the old keys: delete them." +
+               (info.hidden ? std::string("\n  Only the hidden volume's key changed (not the decoy's); old blocks in free space are "
+                                          "overwritten by the chaff as the volume is used.")
+                            : std::string()));
+    return kExitOk;
+}
+
+// add-public-key / remove-public-key VOLUME PUBLIC_KEY: the volume opens (or no longer opens) with that
+// public key's private key. The volume is opened with the usual credentials (passphrase, --key...).
+int PublicKeyCommand(const Options& o, bool add)
+{
+    const char* cmd = add ? "add-public-key" : "remove-public-key";
+    if (o.inputs.size() != 2) throw UsageError(std::string(cmd) + " takes a volume and a public key file.");
+    const chaff::PublicKey pk = ReadPublicKey(o.inputs[1]);
+    std::string unused;
+    std::unique_ptr<chaff::PrivateKey> privateKey;
+    volume::Credentials cred = VolumeCredentials(o, false, unused, &privateKey);
+    RequireSelfTest();
+    if (!o.recoveryKey && o.key.empty() && o.shareFiles.empty()) ReadSecurityKeys(o, false, cred.main);
+    std::unique_ptr<volume::Store> store = OpenTarget(o.inputs[0], false);
+    std::unique_ptr<volume::Volume> vol;
+    {
+        ConsoleProgress progress(!o.quiet);
+        vol = volume::Volume::Open(*store, cred, false, &progress);
+    }
+    if (add) vol->AddPublicKey(pk);
+    else vol->RemovePublicKey(pk);
+    const int keys = vol->PublicKeyCount(), slots = vol->SlotCount();
+    vol.reset();
+    Say(o, std::string(add ? "The volume now opens with the private key of " : "The volume no longer opens with the private key of ") +
+               (pk.name.empty() ? std::string("this public key") : "\"" + pk.name + "\"") + " (" + pk.Fingerprint() + ").\n  " +
+               std::to_string(keys) + " public key(s), " + std::to_string(slots) + " way(s) to open it in all." +
+               (add ? "" : "\n  A copy of the volume made before still opens with it."));
+    return kExitOk;
+}
+
 int SelfTest()
 {
     const chaff::SelfTestResult r = chaff::RunSelfTest();
@@ -630,7 +1306,8 @@ int Version()
     for (const chaff::CipherInfo& c : chaff::AvailableCiphers()) std::printf("  %-16s %s\n", c.name, c.family);
     std::printf("\nNoise levels (--noise): ");
     for (int i = 0; i < chaff::kNoiseLevelCount; ++i) std::printf("%s%d", i ? ", " : "", chaff::GetNoiseLevel(i).percent);
-    std::printf("\n");
+    std::printf("\n\nVolumes use WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos\n"
+                "(https://github.com/winfsp/winfsp) to appear as drives on Windows.\n");
     return kExitOk;
 }
 
@@ -657,6 +1334,17 @@ int main(int argc, char** argv)
         if (o.command == "keygen") return Keygen(o);
         if (o.command == "key-setup") return KeySetup(o);
         if (o.command == "key-test") return KeyTest(o);
+        if (o.command == "create-volume") return CreateVolume(o);
+        if (o.command == "mount") return MountVolume(o);
+        if (o.command == "check-volume") return CheckVolume(o);
+        if (o.command == "rekey-volume") return RekeyVolume(o);
+        if (o.command == "list-drives") return ListDrivesCommand(o);
+        if (o.command == "add-public-key") return PublicKeyCommand(o, true);
+        if (o.command == "add-shares") return AddSharesCommand(o);
+        if (o.command == "remove-public-key") return PublicKeyCommand(o, false);
+        if (o.command == kDriveHelperSwitch)
+            return o.inputs.size() == 2 || (o.inputs.size() == 3 && o.inputs[2] == "erase")
+                ? volume::DriveHandleHelperMain(o.inputs[0], o.inputs[1], o.inputs.size() == 3) : kExitUsage;
         if (o.command == "selftest") return SelfTest();
         if (o.command == "version" || o.command == "--version") return Version();
         if (o.command == "help" || o.command == "--help" || o.command == "-h") { std::printf("%s", kHelp); return kExitOk; }

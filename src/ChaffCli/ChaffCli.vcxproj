@@ -38,10 +38,14 @@
   </ImportGroup>
   <PropertyGroup>
     <TargetName>chaffvault-cli</TargetName>
+    <!-- WinFsp (volumes as drives, experimental): used when its developer files are installed. The DLL is
+         delay-loaded, so the tool runs without WinFsp; only mounting needs it. -->
+    <WinFspDir>$([MSBuild]::GetRegistryValueFromView('HKEY_LOCAL_MACHINE\SOFTWARE\WinFsp', 'InstallDir', null, RegistryView.Registry32))</WinFspDir>
+    <HaveWinFsp Condition="'$(WinFspDir)'!='' and Exists('$(WinFspDir)inc\winfsp\winfsp.h')">true</HaveWinFsp>
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
-      <AdditionalIncludeDirectories>$(IntDir);..\ChaffVault;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(IntDir);..\ChaffVault;..\ChaffVolume;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
@@ -50,12 +54,22 @@
       <AdditionalOptions>/guard:cf /DEPENDENTLOADFLAG:0x800 %(AdditionalOptions)</AdditionalOptions>
     </Link>
   </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(HaveWinFsp)'=='true'">
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(WinFspDir)inc;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <AdditionalDependencies>$(WinFspDir)lib\winfsp-x64.lib;delayimp.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <DelayLoadDLLs>winfsp-x64.dll;%(DelayLoadDLLs)</DelayLoadDLLs>
+    </Link>
+  </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="main.cpp" />
     <ClCompile Include="..\ChaffVault\FolderIO.cpp" />
     <ClCompile Include="..\ChaffVault\Hardening.cpp" />
     <ClCompile Include="..\ChaffVault\HardwareKey.cpp" />
     <ClCompile Include="..\ChaffVault\Platform.cpp" />
+    <ClCompile Include="..\ChaffVolume\MountWinFsp.cpp" />
   </ItemGroup>
   <Target Name="GenerateBuildInfo" BeforeTargets="ClCompile;ResourceCompile">
     <PropertyGroup>
@@ -80,6 +94,9 @@
     <WriteLinesToFile File="$(IntDir)BuildInfo.h" Lines="@(BuildInfoLine)" Overwrite="true" WriteOnlyWhenDifferent="true" />
   </Target>
   <ItemGroup>
+    <ProjectReference Include="..\ChaffVolume\ChaffVolume.vcxproj">
+      <Project>{6F222C64-1C5D-43FB-AF67-D2B4637E2743}</Project>
+    </ProjectReference>
     <ProjectReference Include="..\ChaffCore\ChaffCore.vcxproj">
       <Project>{B1A949F0-D296-49C7-B9AF-07B715EEA388}</Project>
     </ProjectReference>

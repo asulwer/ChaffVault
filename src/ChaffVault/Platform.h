@@ -49,6 +49,8 @@ int64_t FileSize(const std::string& pathUtf8);               // -1 if missing
 bool    FileExists(const std::string& pathUtf8);
 // Shows the file in the file manager (selected where the file manager supports it).
 void    RevealInExplorer(const std::string& pathUtf8);
+// Opens a folder (or a drive, "Z:\\") in the file manager.
+void    OpenFolder(const std::string& pathUtf8);
 // Opens an https:// address in the default web browser. Returns false if it is not https:// or could
 // not be handed over. ImGui's TextLinkOpenURL() calls it (Platform_OpenInShellFn, set in main).
 bool    OpenUrl(const std::string& url);
