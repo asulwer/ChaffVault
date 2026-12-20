@@ -229,6 +229,11 @@ void RevealInExplorer(const std::string& pathUtf8)
     if (rc != 0) Run({ "xdg-open", abs.parent_path().string() }, nullptr);
 }
 
+void OpenFolder(const std::string& pathUtf8)
+{
+    Run({ "xdg-open", pathUtf8 }, nullptr);
+}
+
 bool OpenUrl(const std::string& url)
 {
     if (url.rfind("https://", 0) != 0) return false;

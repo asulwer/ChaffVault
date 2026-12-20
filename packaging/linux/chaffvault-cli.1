@@ -124,6 +124,57 @@ Shows the version, the cipher names and the noise levels.
 .TP
 .B help
 Shows the usage.
+.SH VOLUMES (EXPERIMENTAL)
+A volume is an encrypted container that opens as a drive. On Linux, volumes can
+be created, checked and given keys, but not yet mounted (that needs FUSE, which
+is to come); on Windows they are mounted with WinFsp. The format may still change.
+.TP
+.BI "create\-volume " "FILE " "\-\-size " SIZE
+Creates a volume file of SIZE (16M or more; K, M, G or T). With
+.BR \-\-split ,
+FILE is a new or empty folder that gets files of 8 MiB with random names, for a
+folder a cloud service syncs.
+.BR \-\-label ", " \-\-kdf ", " \-\-ciphers " and " \-\-no\-recovery\-key
+apply. A 12\-word recovery key is shown once.
+.TP
+.BI "create\-volume " "DEVICE " \-\-erase
+Creates a volume on a whole partition (/dev/sdb1) or disk (/dev/sdb; its
+partitions are removed). Needs root, and nothing on the device may be mounted.
+.TP
+.B list\-drives
+Lists partitions and disks, and why a volume may not go on one (mounted, the
+system is on it, swap, used by LVM, RAID or encryption).
+.TP
+.BI "check\-volume " VOLUME
+Reads and checks every part of the volume.
+.TP
+.BI "add\-public\-key " "VOLUME PUBLIC_KEY" "\fR, \fPremove\-public\-key " "VOLUME PUBLIC_KEY"
+The volume also opens (or no longer opens) with that public key's private key.
+.TP
+.BI "add\-shares " VOLUME " \-\-shares " N " \-\-needed " K " \-o " BASE
+Writes N share files (BASE.1 .. BASE.N), any K of which open the volume.
+.TP
+.BI "rekey\-volume " VOLUME
+Changes the volume key: every block is moved to a new key and the free space is
+overwritten, so removed passphrases, recovery keys, shares, public keys and old
+copies of the header no longer open it. Opened with the passphrase it keeps
+(with
+.BR \-\-keyfile ", " \-\-security\-key ;
+.B \-\-backup\-key
+keeps a backup key too). A new recovery key is shown unless
+.BR \-\-no\-recovery\-key ;
+.B \-\-ciphers
+changes the ciphers. Other ways to open the volume must be added again. If
+stopped, run it again.
+.PP
+To open a volume, these commands take the passphrase as for
+.BR unlock ,
+or
+.BR \-\-recovery\-key ,
+.BI \-\-key " PRIVATE_KEY" \fR,
+or
+.BI \-\-share " FILE"
+(repeated).
 .SH EXIT STATUS
 0 when done, 1 when it failed (wrong passphrase, damaged file, existing output),
 2 for wrong usage. On failure nothing is left behind.

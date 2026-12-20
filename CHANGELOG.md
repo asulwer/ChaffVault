@@ -6,6 +6,39 @@ day). Every version opens files locked by all older versions; see
 
 ## Unreleased
 
+### Added
+- **Volumes (experimental)**: an encrypted container that opens as a drive (Windows, with
+  [WinFsp](https://winfsp.dev)). In the app: **Lock a file → A volume** to create one, **Unlock a file → A volume** to open it, and
+  **Home → Volumes** for the volumes open now; on the command line: `create-volume`,
+  `mount`, `check-volume`, `list-drives`, `add-public-key`, `remove-public-key`, `add-shares`.
+  - In a file, in a folder of files of 8 MB with random names (for cloud folders), on a whole partition
+    (a USB drive) or on a whole disk. A partition's files can be kept (encrypted in place): they go
+    through a temporary encrypted volume on the computer and are copied back and checked
+    (`create-volume E: --keep-files`).
+  - Locked like a file: a passphrase, with passwords B, C, D, a keyfile and a security key (and a backup
+    key) in Advanced options. Opens with that, a 12-word recovery key, a private key, or
+    any *k* of *n* shares; up to 48 of them, changed at once without encrypting again.
+  - Every block is encrypted with a fresh nonce and checked by two MACs, HMAC-SHA512 and keyed BLAKE2b,
+    as files (Merkle tree); nothing is overwritten in place, so a crash keeps the last saved state; the
+    whole container looks like random data. A header overwritten by Windows initializing a whole disk
+    is repaired from its backup copy.
+  - **Deniable volumes** (Advanced options, `create-volume --deniable`): a hidden volume behind a decoy
+    volume with its own passwords. While open, the volume writes random chaff every 5 seconds (Low,
+    Medium or High, slowing down after 5 minutes open) that carries the hidden volume's changes, so
+    copies of the drive taken at different times look the same whether or not a hidden volume is used. Using the decoy on its own is safe up
+    to a limit shown when creating; opening the hidden volume tells how much of it was used. While the
+    hidden volume is open, its decoy can be shown as a second drive (**Show the decoy**,
+    `mount --with-decoy`) and kept up to date without using up that limit. The hidden volume takes
+    public keys and shares like any volume.
+  - **Change the volume key** (Keys, `rekey-volume`): a new key for the whole volume; every block moves
+    to it and the free space is overwritten, so removed keys and old copies of the header no longer
+    read it, optionally with other ciphers. The drive stays usable; it can be stopped and goes on later.
+    A deniable volume's hidden volume changes its own key (the decoy's stays, so it shows no trace).
+  - Linux (command line): volumes on partitions and whole disks (`/dev/sdb1`, `/dev/sdb`, as root), and
+    `list-drives`; mounting still needs Windows.
+  - Locking warns about files still open on the drive. The format may still change.
+  See [Volumes](https://asulwer.github.io/ChaffVault/volumes.html).
+
 ### Fixed
 - **Command-line documentation**: the Linux manual page covers security keys (`--security-key`,
   `--backup-key`, `key-setup`, `key-test`) and the other commands; the guide and `help` mention `--out`,

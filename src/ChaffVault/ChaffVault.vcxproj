@@ -37,10 +37,10 @@
   <ItemDefinitionGroup>
     <ClCompile>
       <PreprocessorDefinitions>IMGUI_DISABLE_OBSOLETE_FUNCTIONS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <AdditionalIncludeDirectories>$(IntDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(IntDir);..\ChaffVolume;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <ResourceCompile>
-      <AdditionalIncludeDirectories>$(IntDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(IntDir);..\ChaffVolume;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ResourceCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
@@ -50,6 +50,21 @@
            only (0x800 = LOAD_LIBRARY_SEARCH_SYSTEM32), so a DLL dropped next to it is never used. -->
       <CETCompat>true</CETCompat>
       <AdditionalOptions>/guard:cf /DEPENDENTLOADFLAG:0x800 %(AdditionalOptions)</AdditionalOptions>
+    </Link>
+  </ItemDefinitionGroup>
+  <!-- WinFsp (volumes as drives, experimental): used when its developer files are installed; the DLL is
+       delay-loaded, so the app runs without WinFsp (see ChaffCli.vcxproj). -->
+  <PropertyGroup>
+    <WinFspDir>$([MSBuild]::GetRegistryValueFromView('HKEY_LOCAL_MACHINE\SOFTWARE\WinFsp', 'InstallDir', null, RegistryView.Registry32))</WinFspDir>
+    <HaveWinFsp Condition="'$(WinFspDir)'!='' and Exists('$(WinFspDir)inc\winfsp\winfsp.h')">true</HaveWinFsp>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(HaveWinFsp)'=='true'">
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(WinFspDir)inc;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <AdditionalDependencies>$(WinFspDir)lib\winfsp-x64.lib;delayimp.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <DelayLoadDLLs>winfsp-x64.dll;%(DelayLoadDLLs)</DelayLoadDLLs>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
@@ -70,6 +85,7 @@
     <ClCompile Include="Job.cpp" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="Platform.cpp" />
+    <ClCompile Include="..\ChaffVolume\MountWinFsp.cpp" />
   </ItemGroup>
   <ItemGroup Label="Dear ImGui">
     <ClCompile Include="..\..\external\imgui\imgui.cpp" />
@@ -115,6 +131,9 @@
     <WriteLinesToFile File="$(IntDir)BuildInfo.h" Lines="@(BuildInfoLine)" Overwrite="true" WriteOnlyWhenDifferent="true" />
   </Target>
   <ItemGroup>
+    <ProjectReference Include="..\ChaffVolume\ChaffVolume.vcxproj">
+      <Project>{6F222C64-1C5D-43FB-AF67-D2B4637E2743}</Project>
+    </ProjectReference>
     <ProjectReference Include="..\ChaffCore\ChaffCore.vcxproj">
       <Project>{B1A949F0-D296-49C7-B9AF-07B715EEA388}</Project>
     </ProjectReference>

@@ -95,6 +95,60 @@ the backup key. With `--key`, `--security-key` is for the private key file; `key
 private key file that needs it. `key-setup` asks before replacing the key's ChaffVault entry (files locked
 with the old entry no longer open); `--force` skips the question.
 
+## Volumes (experimental)
+
+A [volume](volumes.html) is an encrypted container that opens as a drive. On Windows, opening one needs
+[WinFsp](https://winfsp.dev/rel/).
+
+```
+chaffvault-cli create-volume Vault.cvol --size 2G          a volume file
+chaffvault-cli create-volume CloudFolder --size 2G --split  files of 8 MB, for a synced folder
+chaffvault-cli create-volume E: --erase                    a whole partition (a USB drive)
+chaffvault-cli create-volume E: --keep-files               the same, keeping its files (in place)
+chaffvault-cli create-volume Vault.cvol --size 4G --deniable   hidden behind a decoy (asks for both)
+chaffvault-cli create-volume disk2 --erase                 a whole disk (its partitions are deleted)
+chaffvault-cli list-drives                                 partitions and disks, and which can be used
+chaffvault-cli mount Vault.cvol [F:]                       open it as a drive until Ctrl+C
+chaffvault-cli check-volume Vault.cvol                     read and check every part of it
+chaffvault-cli add-public-key Vault.cvol friend.pub        it also opens with that key's private key
+chaffvault-cli remove-public-key Vault.cvol friend.pub
+chaffvault-cli add-shares Vault.cvol --shares 3 --needed 2 -o share   any 2 of share.1 .. share.3 open it
+chaffvault-cli rekey-volume Vault.cvol                     a new volume key (old keys stop working)
+chaffvault-cli mount Vault.cvol --with-decoy               a hidden volume, and its decoy as a second drive
+```
+
+On **Linux**, a partition is given by its device (`/dev/sdb1`) and a whole disk by its own (`/dev/sdb`);
+`list-drives` lists them, and the tool must run as root (`sudo`), with nothing on the device mounted.
+Mounting is not available on Linux yet (`create-volume`, `check-volume`, `rekey-volume` and the key
+commands work).
+
+* **Creating** asks for a new passphrase (or takes `--passphrase-file`, `--generate`...) and shows a
+  12-word **recovery key** once (`--no-recovery-key` to skip it). `--label` names the drive; `--kdf` and
+  `--ciphers` work as for `lock`. A volume never replaces a file; drives and disks need `--erase`, and
+  when the tool is used at a terminal it also asks you to type `ERASE`. `--keep-files` keeps a
+  partition's files instead: they go through a temporary volume (same passphrase) in `--temp FOLDER`
+  (default: the temp folder; on another drive), and are copied back and checked (see
+  [Keep a drive's files](volumes.html#keep-a-drives-files-encrypt-it-in-place)).
+  `--deniable` hides the volume behind a decoy: the passphrase opens the hidden volume, a decoy
+  passphrase (asked for next, or `--decoy-passphrase-file FILE`) only the decoy; `--chaff low|medium|high`
+  sets the chaff written every 5 seconds for the first 5 minutes open (it then slows down to an eighth, at least 128 KB). It prints the decoy's safe limit (see
+  [Deniable volumes](volumes.html#deniable-volumes-a-decoy)). `mount` says when the hidden volume opened
+  and how much of that limit decoy-only use took.
+* **Opening** (`mount`, `check-volume`, `add-...`) takes the passphrase as usual, or `--recovery-key`,
+  `--key PRIVATE_KEY` (with the private key's passphrase), or `--share FILE` repeated (enough shares of
+  one set). `mount --read-only` changes nothing.
+* **`mount`** keeps running: **Ctrl+C** locks the volume. If programs still have files open on the
+  drive, the first Ctrl+C lists them and the second locks anyway. Closing the window locks at once.
+* **Drives and disks** (`E:`, `disk2`) need administrator rights: Windows asks for them each time one
+  is opened, and the volume is still mounted in your own session.
+* **`rekey-volume`** [changes the volume key](volumes.html#change-the-volume-key): every block is moved to
+  a new key and the free space is overwritten, so removed passphrases, recovery keys, shares, public keys
+  and old copies of the header no longer open the volume. It opens the volume with the passphrase it
+  keeps (with `--keyfile`, `--security-key`; `--backup-key` keeps a backup key too), shows a new
+  recovery key unless `--no-recovery-key`, and `--ciphers` changes the ciphers. Other ways to open it
+  must be added again. Stopping it is safe: run it again, or `mount` the volume, and it goes on.
+* Changing passphrases and recovery keys, and removing shares, is on the app's Keys button for now.
+
 ## Other commands
 
 * `chaffvault-cli selftest` runs the startup self test (known-answer tests of every cipher and hash on

@@ -3,6 +3,7 @@
 #include "FolderIO.h"
 #include "Hardening.h"
 #include "HardwareKey.h"
+#include "Import.h"
 
 #include "misc/cpp/imgui_stdlib.h"
 
@@ -13,6 +14,7 @@
 #include <filesystem>
 #include <initializer_list>
 #include <memory>
+#include <optional>
 
 using platform::FormatBytes;
 namespace fs = std::filesystem;
@@ -588,6 +590,8 @@ App::App(platform::WindowHandle window) : m_hwnd(window), m_selfTest(chaff::RunS
 App::~App()
 {
     m_job.Cancel();
+    LockAllVolumes();
+    m_vol.Wipe();
     m_lock.setup.Wipe();
     m_unlock.setup.Wipe();
     platform::SecureWipe(m_unlock.keyPass.s, sizeof(m_unlock.keyPass.s));
@@ -607,9 +611,15 @@ void App::Frame()
     std::string error;
     bool cancelled = false;
     if (m_job.Poll(error, cancelled)) {
-        if (cancelled) ShowMessage("Cancelled", m_job.Title() == "Reading the keyfile"
-                                                    ? "Reading the keyfile was cancelled. No keyfile was selected."
-                                                    : "The operation was cancelled. No output file was kept.");
+        if (cancelled) {
+            const std::string& t = m_job.Title();
+            ShowMessage("Cancelled", t == "Reading the keyfile" ? "Reading the keyfile was cancelled. No keyfile was selected."
+                                   : t == "Opening the volume" ? "The volume was not opened."
+                                   : t == "Creating the volume" ? "The volume was not created: the unfinished file was deleted."
+                                   : t == "Creating the volume on the drive" ? "The volume was not finished: the drive is partly erased and holds no volume."
+                                   : t == "Checking the volume" ? "The check was cancelled."
+                                   : "The operation was cancelled. No output file was kept.");
+        }
         else if (!error.empty()) ShowMessage("Something went wrong", error);
     }
 
@@ -625,6 +635,7 @@ void App::Frame()
     case Screen::Lock:   DrawLock(); break;
     case Screen::Unlock: DrawUnlock(); break;
     case Screen::Keys:   DrawKeys(); break;
+    case Screen::Volumes: DrawVolumes(); break;
     case Screen::About:  DrawAbout(); break;
     }
     ImGui::End();
@@ -636,11 +647,13 @@ void App::OnFileDropped(const std::string& path)
     if (m_job.Active()) return;
     switch (m_screen) {
     case Screen::Unlock:
-        if (m_unlock.fromHidden) { if (IsFolder(path)) m_unlock.hiddenFolder = path; }
+        if (m_unlock.volume) m_vol.file.Set(path);
+        else if (m_unlock.fromHidden) { if (IsFolder(path)) m_unlock.hiddenFolder = path; }
         else if (m_unlock.fromShares) { FilePick f; f.Set(path); m_unlock.parts.push_back(f); }
         else m_unlock.file.Set(path);
         break;
     case Screen::Lock:
+        if (m_lock.volume) break;   // a new volume: nothing to drop
         if (m_lock.useKeys && LooksLikePublicKey(path)) AddRecipient(ReadSmallText(path));
         else m_lock.file.Set(path);
         break;
@@ -648,11 +661,17 @@ void App::OnFileDropped(const std::string& path)
         m_keys.pubFile.Set(path);
         ViewPublicKey(ReadSmallText(path));
         break;
+    case Screen::Volumes:
+        m_vol.file.Set(path);
+        m_unlock.volume = true;
+        m_screen = Screen::Unlock;
+        break;
     default: {
+        if (platform::EndsWithNoCase(path, ".cvol")) { m_vol.file.Set(path); m_unlock.volume = true; m_screen = Screen::Unlock; break; }
         const std::string ext = ".locked";
         const bool looksLocked = path.size() > ext.size() && platform::EndsWithNoCase(path, ext);
-        if (looksLocked) { m_unlock.file.Set(path); m_screen = Screen::Unlock; }
-        else             { m_lock.file.Set(path);   m_screen = Screen::Lock; }
+        if (looksLocked) { m_unlock.file.Set(path); m_unlock.volume = false; m_screen = Screen::Unlock; }
+        else             { m_lock.file.Set(path);   m_lock.volume = false; m_screen = Screen::Lock; }
         break;
     }
     }
@@ -724,12 +743,14 @@ void App::DrawHome()
         ImGui::Spacing();
         return clicked;
     };
-    if (entry("Lock a file", "Encrypt a copy of any file or folder, of any size.", "Your original stays untouched."))
+    if (entry("Lock a file", "Encrypt a copy of any file or folder, of any size.", "Or create a volume: an encrypted drive."))
         m_screen = Screen::Lock;
-    if (entry("Unlock a file", "Get the original back with your passphrase.", "Encryption and noise level are detected."))
+    if (entry("Unlock a file", "Get the original back with your passphrase.", "Or open a volume as a drive."))
         m_screen = Screen::Unlock;
     if (entry("Keys", "Create your keys, or check a public key.", "Lock files for people without sharing a passphrase."))
         m_screen = Screen::Keys;
+    if (entry("Volumes", "The volumes open now, and their keys.", "Experimental."))
+        m_screen = Screen::Volumes;
     if (entry("About", "Version and credits.",
               hardening::CaptureProtectionAvailable() ? "Hide this window from screen capture." : "The version is the build date."))
         m_screen = Screen::About;
@@ -790,6 +811,9 @@ void App::DrawAbout()
     ImGui::TextWrapped("Built with Dear ImGui, Crypto++, the Argon2 reference implementation, mlkem-native (ML-KEM) "
                        "and Monocypher (X25519); on Linux, libfido2 (security keys). "
                        "Passphrase words: EFF Large Wordlist (Electronic Frontier Foundation, CC BY 3.0 US).");
+    ImGui::TextUnformatted("Volumes use WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos:");
+    ImGui::SameLine();
+    ImGui::TextLinkOpenURL("github.com/winfsp/winfsp", "https://github.com/winfsp/winfsp");
     ImGui::TextWrapped("This program was not written for illegal use. Usage that may violate your country's laws is forbidden.");
     EndPage();
 }
@@ -850,8 +874,9 @@ void App::DrawPassphrase(SetupState& s, bool forLock)
     DrawHardwareKey(s.hw, "##hw", forLock);
 }
 
-void App::DrawHardwareKey(HwKeyUse& h, const char* id, bool forLock)
+void App::DrawHardwareKey(HwKeyUse& h, const char* id, bool forLock, bool backupOption)
 {
+    if (!backupOption) h.backup = false;
     std::string why;
     const bool available = hwkey::Available(why);
     if (!available) h.on = false;
@@ -880,7 +905,7 @@ void App::DrawHardwareKey(HwKeyUse& h, const char* id, bool forLock)
             ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10.0f);
             ImGui::InputTextWithHint("##pin", "the key's PIN", h.pin.s, sizeof(h.pin.s), ImGuiInputTextFlags_Password);
         }
-        if (forLock) {
+        if (forLock && backupOption) {
             ImGui::SetCursorPosX(LabelWidth());
             ImGui::Checkbox("A backup key can open it too", &h.backup);
             ImGui::SameLine();
@@ -1046,17 +1071,31 @@ void App::DrawOutput(const char* id, std::string& out, bool& edited, const std::
 // ---------------------------------------------------------------------------------------------
 void App::DrawLock()
 {
-    if (!PageHeader("Lock a file", "Encrypts a copy of a file or folder and hides it in noise. The original is not changed.")) {
+    LockPage& p = m_lock;
+    if (!PageHeader(p.volume ? "Lock a volume" : "Lock a file",
+                    p.volume ? "Creates an encrypted volume that opens as a drive: what you save on the drive is encrypted."
+                             : "Encrypts a copy of a file or folder and hides it in noise. The original is not changed.")) {
         m_screen = Screen::Home;
         return;
     }
-    LockPage& p = m_lock;
     SetupState& s = p.setup;
     const float footer = ImGui::GetFrameHeight() * 1.6f + ImGui::GetStyle().ItemSpacing.y * 3;
 
     BeginPage("##lock", footer);
-    Section("1. File or folder to lock", "Any file or folder, any size. A folder is locked as one file holding "
-                                         "everything in it: names and contents, not dates or permissions.");
+    Section("1. What to lock", p.volume
+        ? "A volume (experimental) is a new, empty encrypted drive: a container file, a folder of small files for "
+          "a cloud folder, or a whole USB drive, partition or disk. It opens on the Unlock page."
+        : "Any file or folder, any size. A folder is locked as one file holding everything in it: names and "
+          "contents, not dates or permissions.");
+    int what = p.volume ? 1 : 0;
+    ImGui::RadioButton("A file or folder", &what, 0);
+    ImGui::SameLine();
+    ImGui::RadioButton("A volume (an encrypted drive)", &what, 1);
+    p.volume = what == 1;
+    if (p.volume) {
+        DrawLockVolume();
+        return;
+    }
     FileRow("##file", p.file, m_hwnd, "Select the file to lock", "Select the folder to lock");
 
     Section("2. Lock with", "A passphrase: anyone who knows it can unlock the file. Public keys: only the people whose "
@@ -1527,23 +1566,33 @@ void App::StartHiddenLock(const chaff::LockOptions& opt)
 // ---------------------------------------------------------------------------------------------
 void App::DrawUnlock()
 {
-    if (!PageHeader("Unlock a file", "Restores the original from a locked file. The locked file is not changed.")) {
+    UnlockPage& p = m_unlock;
+    if (!PageHeader(p.volume ? "Unlock a volume" : "Unlock a file",
+                    p.volume ? "Opens a volume as a drive. What programs read from it is decrypted as they read it."
+                             : "Restores the original from a locked file. The locked file is not changed.")) {
         m_screen = Screen::Home;
         return;
     }
-    UnlockPage& p = m_unlock;
     SetupState& s = p.setup;
     const float footer = ImGui::GetFrameHeight() * 1.6f + ImGui::GetStyle().ItemSpacing.y * 3;
 
     BeginPage("##unlock", footer);
-    Section("1. Locked file", "The file created by Lock (any name), or its shares. Encryption, noise level and format "
-                              "are detected.");
-    int from = p.fromHidden ? 2 : p.fromShares ? 1 : 0;
+    Section(p.volume ? "1. Volume" : "1. Locked file",
+            p.volume ? "A volume made on the Lock page: its file, its folder of small files, or the drive it is on."
+                     : "The file created by Lock (any name), or its shares. Encryption, noise level and format are detected.");
+    int from = p.volume ? 3 : p.fromHidden ? 2 : p.fromShares ? 1 : 0;
     ImGui::RadioButton("A locked file", &from, 0);
     ImGui::SameLine();
     ImGui::RadioButton("Shares of a locked file", &from, 1);
     ImGui::SameLine();
     ImGui::RadioButton("Shares hidden in pictures or sounds", &from, 2);
+    ImGui::SameLine();
+    ImGui::RadioButton("A volume", &from, 3);
+    p.volume = from == 3;
+    if (p.volume) {
+        DrawUnlockVolume();
+        return;
+    }
     p.fromShares = from == 1;
     p.fromHidden = from == 2;
     if (p.fromHidden) {
@@ -2090,6 +2139,1513 @@ void App::StartExportPublicKey(bool save)
                 ShowMessage("Public key saved", "Your public key:\n" + out + "\n\nIts six words: " + *fpr, out);
             }
             platform::SecureWipe(m_keys.privPass.s, sizeof(m_keys.privPass.s));
+        });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Volumes (experimental)
+// ---------------------------------------------------------------------------------------------
+namespace {
+namespace vol = chaff::volume;
+
+uint64_t VolumeBytes(const VolumesPage& v) { return (uint64_t)std::max(v.size, 0) << (v.sizeUnit ? 30 : 20); }
+
+// Passwords A to D, keyfile and security key (and a backup key), as for files.
+chaff::MainPasswords VolumePasswords(const SetupState& s, bool advanced) { return s.Main(advanced); }
+
+// The passwords and PINs typed (not the keyfile chosen), once they were used.
+void WipePasswords(SetupState& s)
+{
+    for (PasswordBuf* p : { &s.a, &s.b, &s.c, &s.d, &s.da, &s.db, &s.dc }) platform::SecureWipe(p->s, sizeof(p->s));
+    s.hw.Wipe();
+}
+
+// A deniable volume's decoy: its own passphrase and passwords B, C (the decoy fields of the page).
+chaff::MainPasswords DecoyVolumePasswords(const SetupState& s)
+{
+    chaff::MainPasswords m;
+    m.a = s.da.Str();
+    m.b = s.db.Str();
+    m.c = s.dc.Str();
+    m.enableB = s.denB;
+    m.enableC = s.denC;
+    return m;
+}
+
+uint32_t ChaffBlocks(int level)
+{
+    return level <= 0 ? chaff::volume::kChaffLow : level == 1 ? chaff::volume::kChaffMedium : chaff::volume::kChaffHigh;
+}
+
+// "7.8 GB", "512 MB".
+std::string HumanBytes(uint64_t n)
+{
+    if (!n) return "size unknown";
+    char buf[32];
+    if (n >= 1000000000ull) std::snprintf(buf, sizeof(buf), "%.1f GB", (double)n / 1e9);
+    else std::snprintf(buf, sizeof(buf), "%.0f MB", (double)n / 1e6);
+    return buf;
+}
+
+std::string DriveLabel(const vol::DriveInfo& d)
+{
+    if (d.disk) {
+        std::string s = vol::TargetName(d.letter) + " (whole disk)  " + (d.model.empty() ? std::string() : d.model + ", ") +
+                        HumanBytes(d.size);
+        if (d.removable) s += ", removable";
+        s += d.letters.empty() ? ", no partitions" : ", holds " + d.letters;
+        return s;
+    }
+    std::string s = d.letter + "  ";
+    if (!d.label.empty()) s += "\"" + d.label + "\"  ";
+    s += d.fileSystem.empty() ? "no file system" : d.fileSystem;
+    s += ", " + HumanBytes(d.size);
+    if (d.removable) s += ", removable";
+    return s;
+}
+
+const vol::DriveInfo* FindDrive(const VolumesPage& v, const std::string& letter)
+{
+    for (const vol::DriveInfo& d : v.drives)
+        if (d.letter == letter) return &d;
+    return nullptr;
+}
+
+void RefreshDrives(VolumesPage& v)
+{
+    v.drives = vol::ListDrives();
+    v.drivesListed = true;
+}
+
+// A drive list and Refresh. Drives Windows needs cannot be chosen; to open, neither can drives
+// holding files (a volume looks unformatted to Windows).
+void DriveRow(const char* id, VolumesPage& v, std::string& letter, bool forCreate)
+{
+    ImGui::PushID(id);
+    auto usable = [forCreate](const vol::DriveInfo& d, std::string* why) {
+        if (!d.refusal.empty()) { if (why) *why = d.refusal; return false; }
+        if (!forCreate && !d.disk && !d.fileSystem.empty()) { if (why) *why = "holds files, not a volume"; return false; }
+        if (!forCreate && d.disk && !d.letters.empty()) { if (why) *why = "has partitions, not a volume"; return false; }
+        return true;
+    };
+    const vol::DriveInfo* cur = FindDrive(v, letter);
+    if (cur && !usable(*cur, nullptr)) cur = nullptr;
+    if (!cur) letter.clear();
+    const float buttonW = ImGui::GetFontSize() * 6.0f;
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - buttonW - ImGui::GetStyle().ItemSpacing.x);
+    const std::string preview = cur ? DriveLabel(*cur) : (v.drives.empty() ? "No drives found" : "Choose a drive");
+    if (ImGui::BeginCombo("##drive", preview.c_str(), ImGuiComboFlags_HeightLarge)) {
+        for (const vol::DriveInfo& d : v.drives) {
+            std::string why;
+            const bool ok = usable(d, &why);
+            ImGui::BeginDisabled(!ok);
+            const std::string item = DriveLabel(d) + (ok ? "" : "   (" + why + ")");
+            if (ImGui::Selectable(item.c_str(), cur == &d)) letter = d.letter;
+            ImGui::EndDisabled();
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Refresh", ImVec2(buttonW, 0))) RefreshDrives(v);
+    ImGui::SetItemTooltip("List the drives again (after plugging one in).");
+    ImGui::PopID();
+}
+
+// The private key file of a public-key slot, opened (in a job).
+std::unique_ptr<chaff::PrivateKey> OpenPrivateKeyFile(const std::string& path, const chaff::MainPasswords& pw)
+{
+    const std::vector<uint8_t> file = platform::ReadFileBytes(path, 1024 * 1024);
+    try {
+        return std::make_unique<chaff::PrivateKey>(chaff::UnlockPrivateKey(file, pw));
+    } catch (const chaff::Cancelled&) {
+        throw;
+    } catch (const chaff::Error&) {
+        throw chaff::Error("The private key does not open: wrong passphrase, or not a private key file.");
+    }
+}
+
+chaff::MainPasswords KeyPasswords(const VolumesPage& v)
+{
+    chaff::MainPasswords m;
+    m.a = v.keyPass.Str();
+    v.keyHw.Apply(m);
+    return m;
+}
+
+// Drive letters nothing uses, from Z: down (Windows).
+std::vector<char> FreeLetters()
+{
+    std::vector<char> out;
+#ifdef _WIN32
+    const DWORD used = ::GetLogicalDrives();
+    for (char c = 'Z'; c >= 'D'; --c)
+        if (!(used & (1u << (c - 'A')))) out.push_back(c);
+#endif
+    return out;
+}
+} // namespace
+
+// The files (not folders) programs have open on the volume, one per line; empty if none.
+std::string OpenFilesText(const OpenedVolume& o)
+{
+    if (!o.mount) return {};
+    std::string out;
+    int shown = 0, more = 0;
+    std::vector<vol::Mount::OpenFile> files = o.mount->OpenFiles();
+    if (o.decoyMount)
+        for (const vol::Mount::OpenFile& f : o.decoyMount->OpenFiles()) files.push_back(f);
+    for (const vol::Mount::OpenFile& f : files) {
+        if (f.folder) continue;
+        if (shown == 8) { ++more; continue; }
+        out += "    " + f.path + (f.program.empty() ? std::string() : "   (" + f.program + ")") + "\n";
+        ++shown;
+    }
+    if (more) out += "    ... and " + std::to_string(more) + " more\n";
+    return out;
+}
+
+void OpenedVolume::HideDecoy()
+{
+    if (decoyMount) decoyMount->Stop();
+    decoyMount.reset();
+    decoy.reset();   // its last changes go out in a cycle
+    decoyWhere.clear();
+}
+
+void OpenedVolume::Lock()
+{
+    HideDecoy();
+    if (mount) mount->Stop();
+    mount.reset();
+    if (volume) volume->Commit();
+    volume.reset();
+    store.reset();
+}
+
+void VolumesPage::Wipe()
+{
+    open.Wipe();
+    create.Wipe();
+    keysOld.Wipe();
+    keysNew.Wipe();
+    platform::SecureWipe(recovery.s, sizeof(recovery.s));
+    platform::SecureWipe(keysRecovery.s, sizeof(keysRecovery.s));
+    platform::SecureWipe(keyPass.s, sizeof(keyPass.s));
+    keyHw.Wipe();
+}
+
+bool App::MayClose()
+{
+    if (m_opened.empty()) return true;
+    std::string where, busy;
+    for (const auto& o : m_opened) {
+        where += (where.empty() ? "" : ", ") + o->where;
+        busy += OpenFilesText(*o);
+    }
+    Confirm(m_opened.size() == 1 ? "Lock the volume and quit?" : "Lock the volumes and quit?",
+            std::string(m_opened.size() == 1 ? "A volume is open (" : "Volumes are open (") + where + "). Quitting "
+            "locks them: the drives disappear.\n\n" +
+            (busy.empty() ? std::string("Save and close the files open on them first: a program still using them may "
+                                        "lose unsaved changes.")
+                          : "Programs still have these files open:\n\n" + busy + "\nSave and close them first: "
+                            "quitting now may lose their unsaved changes."),
+            busy.empty() ? "Lock and quit" : "Quit anyway",
+            [this] {
+                LockAllVolumes();
+                m_quit = true;
+            });
+    return false;
+}
+
+void App::LockAllVolumes()
+{
+    for (auto& o : m_opened) {
+        try { o->Lock(); } catch (...) {}
+    }
+    m_opened.clear();
+}
+
+void App::LockVolumes(const std::vector<std::string>& wheres)
+{
+    std::string busy;
+    for (const std::string& w : wheres)
+        for (const auto& o : m_opened)
+            if (o->where == w) busy += OpenFilesText(*o);
+    auto go = [this, wheres] {
+        for (const std::string& w : wheres)
+            for (size_t i = 0; i < m_opened.size(); ++i)
+                if (m_opened[i]->where == w) { LockVolume(i); break; }
+    };
+    if (busy.empty()) {
+        go();
+        return;
+    }
+    Confirm("Files are open",
+            "Programs still have these files open:\n\n" + busy + "\nSave and close them first: locking now may lose "
+            "their unsaved changes, and the programs will report errors.\n\nLock anyway?",
+            "Lock anyway", go);
+}
+
+void App::LockVolume(size_t index)
+{
+    if (index >= m_opened.size()) return;
+    std::unique_ptr<OpenedVolume> o = std::move(m_opened[index]);
+    m_opened.erase(m_opened.begin() + (long)index);
+    const std::string where = o->where;
+    try {
+        o->Lock();
+    } catch (const std::exception& e) {
+        ShowMessage("Volume locked, but...", where + " is closed, but its last changes may not have been saved:\n" +
+                    std::string(e.what()));
+    }
+}
+
+void App::DrawVolumes()
+{
+    if (!PageHeader("Volumes (experimental)",
+                    "The volumes open now, and their keys. Lock creates a volume; Unlock opens one as a drive.")) {
+        m_screen = Screen::Home;
+        return;
+    }
+    VolumesPage& v = m_vol;
+    const float fs = ImGui::GetFontSize();
+    BeginPage("##volumes", ImGui::GetStyle().ItemSpacing.y);
+    ColoredText(kAmber, "Experimental: the volume format may still change. Keep other copies of what you put in a volume.");
+
+    if (m_opened.empty()) {
+        Section("Open now", "Volumes you open on the Unlock page are listed here, with their keys.");
+        ImGui::TextDisabled("No volume is open.");
+        if (ImGui::Button("Lock a volume...")) {
+            m_lock.volume = true;
+            m_screen = Screen::Lock;
+        }
+        ImGui::SetItemTooltip("Create a new volume: a file, a folder of small files, or a whole drive.");
+        ImGui::SameLine();
+        if (ImGui::Button("Unlock a volume...")) {
+            m_unlock.volume = true;
+            m_screen = Screen::Unlock;
+        }
+        ImGui::SetItemTooltip("Open a volume as a drive.");
+        EndPage();
+        return;
+    }
+
+    Section("Open now", "Lock a volume when you are done: its drive disappears and nothing on it can be read "
+                        "without the passphrase. Quitting ChaffVault locks every volume.");
+    size_t lock = SIZE_MAX;
+    bool lockAll = false;
+    for (size_t i = 0; i < m_opened.size(); ++i) {
+        OpenedVolume& o = *m_opened[i];
+        ImGui::PushID((int)i);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(o.where.c_str());
+        ImGui::SameLine(fs * 3.0f);
+        const vol::VolumeInfo info = o.volume->Info();
+        ImGui::TextUnformatted(((vol::IsDriveLetter(o.source) ? "drive " + o.source
+                                : vol::IsDiskTarget(o.source) ? vol::TargetName(o.source)
+                                : platform::FileName(o.source)) +
+                                (o.readOnly ? "  (read-only)" : "") + (info.hidden ? "  (hidden)" : "") + "  -  " +
+                                FormatBytes(info.freeBytes) + " bytes free of " + FormatBytes(info.totalBytes)).c_str());
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Show")) platform::OpenFolder(o.where + "\\");
+        ImGui::SetItemTooltip("Open the drive in the file manager.");
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Keys")) v.keysFor = v.keysFor == o.where ? std::string() : o.where;
+        ImGui::SetItemTooltip("Change the passphrase, add one, make a new recovery key or remove one.");
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Lock")) lock = i;
+        if (info.hidden) {
+            ImGui::SameLine();
+            if (!o.decoy) {
+                if (ImGui::SmallButton("Show the decoy")) {
+                    try {
+                        o.decoy = o.volume->DecoyView();
+                        o.decoyMount = std::make_unique<vol::Mount>(*o.decoy, std::string(), o.readOnly);
+                        o.decoyWhere = o.decoyMount->Where();
+                        platform::OpenFolder(o.decoyWhere + "\\");
+                    } catch (const std::exception& e) {
+                        o.HideDecoy();
+                        ShowMessage("The decoy could not be shown", e.what());
+                    }
+                }
+                ImGui::SetItemTooltip("Open the decoy as a second drive, to keep its files believable. Changing it "
+                                      "from here does not use up its safe limit.");
+            } else {
+                if (ImGui::SmallButton("Hide the decoy")) {
+                    const std::string busy = [&] {
+                        std::string b;
+                        for (const vol::Mount::OpenFile& f : o.decoyMount->OpenFiles())
+                            if (!f.folder) b += "    " + f.path + "\n";
+                        return b;
+                    }();
+                    if (busy.empty()) o.HideDecoy();
+                    else ShowMessage("Files are open on the decoy", "Close these first:\n\n" + busy);
+                }
+                ImGui::SetItemTooltip("Remove the decoy's drive (the hidden volume stays open).");
+            }
+        }
+        ImGui::PopID();
+        if (o.decoy) {
+            ImGui::SetCursorPosX(fs * 3.0f);
+            ImGui::TextDisabled("Its decoy is open as drive %s", o.decoyWhere.c_str());
+        }
+    }
+    if (m_opened.size() > 1 && ImGui::Button("Lock all")) lockAll = true;
+    if (ImGui::Button("Unlock another volume...")) {
+        m_unlock.volume = true;
+        m_screen = Screen::Unlock;
+    }
+    OpenedVolume* shown = nullptr;
+    for (auto& o : m_opened)
+        if (o->where == v.keysFor) shown = o.get();
+    if (!shown) v.keysFor.clear();
+    else if (!lockAll && lock == SIZE_MAX) DrawVolumeKeys(*shown);
+    if (lockAll) {
+        std::vector<std::string> all;
+        for (const auto& o : m_opened) all.push_back(o->where);
+        LockVolumes(all);
+    } else if (lock != SIZE_MAX) {
+        LockVolumes({ m_opened[lock]->where });
+    }
+    EndPage();
+}
+
+// Lock page, "A volume": creates a new volume (the page's child window is open; this ends it).
+void App::DrawLockVolume()
+{
+    VolumesPage& v = m_vol;
+    SetupState& s = v.create;
+    const float fs = ImGui::GetFontSize();
+    ColoredText(kAmber, "Experimental: the volume format may still change. Keep other copies of what you put in a volume.");
+#ifdef _WIN32
+    if (ImGui::RadioButton("A new file##create", !v.createOnDrive && !v.createSplit)) v.createOnDrive = v.createSplit = false;
+    ImGui::SetItemTooltip("A container file of the size you choose, that opens as a drive.");
+    ImGui::SameLine();
+    if (ImGui::RadioButton("A folder of small files##create", !v.createOnDrive && v.createSplit)) {
+        v.createOnDrive = false;
+        v.createSplit = true;
+    }
+    ImGui::SetItemTooltip("For a folder a cloud service syncs (OneDrive, Dropbox...): the volume is kept as files of 8 MB\n"
+                          "with random names, and only the ones that change are uploaded.");
+    ImGui::SameLine();
+    if (ImGui::RadioButton("A drive or disk##create", v.createOnDrive)) {
+        v.createOnDrive = true;
+        v.createSplit = false;
+        if (!v.drivesListed) RefreshDrives(v);
+    }
+    ImGui::SetItemTooltip("A USB drive, a partition or a whole disk becomes the volume. A partition's files can be kept\n"
+                          "(encrypted in place); otherwise everything on it is erased.");
+#endif
+    bool outExists = false;
+    uint64_t bytes = 0, freeSpace = 0;
+    const vol::DriveInfo* target = nullptr;
+    // Keeping a partition's files: the temporary copy's folder, the room it needs and has.
+    bool keep = false, tempOnTarget = false, tempOk = false;
+    uint64_t keepNeed = 0, tempFree = 0;
+    if (!v.createOnDrive) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(v.createSplit ? "Folder" : "Save as");
+        ImGui::SameLine(LabelWidth());
+        const float buttonW = fs * 6.0f;
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - buttonW - ImGui::GetStyle().ItemSpacing.x);
+        ImGui::InputTextWithHint("##vout", v.createSplit ? "a new or empty folder, inside your cloud folder"
+                                                         : "choose the volume file to create", &v.out);
+        ImGui::SameLine();
+        if (ImGui::Button("Change...##vout", ImVec2(buttonW, 0))) {
+            std::string picked;
+            if (v.createSplit ? platform::OpenFolderDialog(m_hwnd, "Choose a new or empty folder for the volume", picked)
+                              : platform::SaveFileDialog(m_hwnd, "Create the volume as", v.out.empty() ? "My volume.cvol" : v.out, picked))
+                v.out = picked;
+        }
+        if (v.createSplit) {
+            std::error_code ec;
+            const std::filesystem::path p = platform::ToPath(v.out);
+            outExists = !v.out.empty() && std::filesystem::exists(p, ec) &&
+                        (!std::filesystem::is_directory(p, ec) || !std::filesystem::is_empty(p, ec));
+            if (outExists) {
+                ImGui::SetCursorPosX(LabelWidth());
+                ColoredText(kRed, "This folder is not empty. Choose a new or empty folder.");
+            }
+        } else {
+            outExists = !v.out.empty() && platform::FileExists(v.out);
+            if (outExists) {
+                ImGui::SetCursorPosX(LabelWidth());
+                ColoredText(kRed, "This file exists. Choose a new name: a volume never replaces a file.");
+            }
+        }
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Size");
+        ImGui::SameLine(LabelWidth());
+        ImGui::SetNextItemWidth(fs * 6.0f);
+        ImGui::InputInt("##vsize", &v.size, 0, 0);
+        v.size = std::clamp(v.size, 0, 1 << 20);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(fs * 4.5f);
+        ImGui::Combo("##vunit", &v.sizeUnit, "MB\0GB\0");
+        bytes = VolumeBytes(v);
+        if (!v.out.empty()) {
+            std::error_code ec;
+            std::filesystem::path dir = platform::ToPath(v.out);
+            if (!v.createSplit || !std::filesystem::is_directory(dir, ec)) dir = dir.parent_path();
+            if (!dir.empty()) freeSpace = platform::FreeDiskSpace(platform::FromPath(dir));
+            if (freeSpace) {
+                ImGui::SameLine();
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextDisabled("%s bytes free on that disk", FormatBytes(freeSpace).c_str());
+            }
+        }
+    } else {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Drive");
+        ImGui::SameLine(LabelWidth());
+        ImGui::BeginGroup();
+        DriveRow("##createdrive", v, v.createDriveLetter, true);
+        target = FindDrive(v, v.createDriveLetter);
+        if (v.eraseConfirmedFor != v.createDriveLetter) {
+            v.eraseConfirmed = false;
+            v.eraseConfirmedFor = v.createDriveLetter;
+        }
+        const bool canKeep = target && !target->disk && !target->fileSystem.empty();
+        if (canKeep) {
+            if (ImGui::RadioButton("Keep its files (encrypt it in place)##keep", v.keepFiles)) v.keepFiles = true;
+            ImGui::SameLine();
+            if (ImGui::RadioButton("Erase it##keep", !v.keepFiles)) v.keepFiles = false;
+            ImGui::SameLine();
+            HelpMarker("Keep its files: they are copied into a temporary volume on this computer (encrypted with the "
+                       "same passphrase, never written anywhere unencrypted), the drive becomes the volume, the files "
+                       "are copied back and checked, and the temporary volume is deleted.\n\nIt needs free space on "
+                       "this computer for the files, and takes a while: the files are copied twice and the drive is "
+                       "filled with random data. If something fails after the drive was erased, the files stay in the "
+                       "temporary volume, which opens with the same passphrase.");
+        }
+        keep = canKeep && v.keepFiles;
+        if (keep) {
+            const std::string tempDir = v.tempFolder.empty() ? platform::FromPath(std::filesystem::temp_directory_path())
+                                                             : v.tempFolder;
+            const uint64_t driveFree = platform::FreeDiskSpace(target->letter + "\\");
+            const uint64_t used = target->size > driveFree && driveFree != UINT64_MAX ? target->size - driveFree : target->size;
+            vol::TreeStats est;
+            est.bytes = used;
+            keepNeed = vol::VolumeSizeFor(est);
+            tempOnTarget = tempDir.size() >= 2 && target->letter.size() >= 2 &&
+                           std::toupper((unsigned char)tempDir[0]) == std::toupper((unsigned char)target->letter[0]) && tempDir[1] == ':';
+            tempOk = IsFolder(tempDir);
+            tempFree = tempOk ? platform::FreeDiskSpace(tempDir) : 0;
+            ImGui::TextDisabled("About %s bytes of files on %s. Close every program and window using them, and do not "
+                                "unplug the drive until it is done.", FormatBytes(used).c_str(), target->letter.c_str());
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Temporary copy in");
+            ImGui::SameLine();
+            const float buttonW = fs * 6.0f;
+            std::string shown = tempDir;
+            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - buttonW - ImGui::GetStyle().ItemSpacing.x);
+            ImGui::InputText("##tempfolder", &shown, ImGuiInputTextFlags_ReadOnly);
+            ImGui::SameLine();
+            if (ImGui::Button("Change...##tempfolder", ImVec2(buttonW, 0))) {
+                std::string picked;
+                if (platform::OpenFolderDialog(m_hwnd, "Choose a folder for the temporary copy (on another drive)", picked))
+                    v.tempFolder = picked;
+            }
+            if (tempOnTarget) ColoredText(kRed, "Choose a folder on another drive.");
+            else if (!tempOk) ColoredText(kRed, "This folder cannot be opened.");
+            else if (tempFree != UINT64_MAX && keepNeed > tempFree)
+                ColoredText(kRed, "Not enough free space there: about " + FormatBytes(keepNeed) + " bytes are needed, " +
+                                  FormatBytes(tempFree) + " are free.");
+            else
+                ImGui::TextDisabled("Needs about %s bytes there while it works (%s free).", FormatBytes(keepNeed).c_str(),
+                                    tempFree == UINT64_MAX ? "?" : FormatBytes(tempFree).c_str());
+        } else if (target) {
+            if (target->disk)
+                ColoredText(kRed, "Everything on " + vol::TargetName(target->letter) + " will be erased" +
+                                  (target->letters.empty() ? std::string() : ", and its partitions (" + target->letters + ") deleted") +
+                                  ": the volume takes the whole disk.");
+            else
+                ColoredText(kRed, "Everything on " + target->letter + " will be erased: the volume takes the whole partition.");
+            ImGui::Checkbox("I understand: erase it", &v.eraseConfirmed);
+        }
+        if (target) {
+            ImGui::TextDisabled("%s", target->disk
+                ? "Afterwards Windows sees an empty disk; Disk Management may offer to initialize it: never accept."
+                : "Afterwards Windows sees the drive as unformatted and may offer to format it: never accept.");
+        } else {
+            ImGui::TextDisabled("Windows asks for administrator rights to write a whole drive. Its own drives cannot be chosen.");
+        }
+        ImGui::EndGroup();
+    }
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Name");
+    ImGui::SameLine(LabelWidth());
+    ImGui::SetNextItemWidth(fs * 14.0f);
+    ImGui::InputTextWithHint("##vlabel", "optional: the drive's name", &v.label);
+    if (v.label.size() > 32) v.label.resize(32);
+
+    Section("2. Lock with", "Everything below is needed to unlock the volume, as for a locked file.");
+    DrawPassphrase(s, true);
+    ImGui::SetCursorPosX(LabelWidth());
+    ImGui::Checkbox("Make a recovery key", &v.recoveryKey);
+    ImGui::SameLine();
+    HelpMarker("12 words, shown once when the volume is created, that open it on their own if the passphrase (or "
+               "another password, the keyfile, or the security key) is lost. Write them down and keep them apart from "
+               "the volume.\n\nShare the volume with someone's public key, or as shares, once it is open (Volumes, Keys).");
+    // Deniable mode: the size of the store decides the safe limit of decoy-only use.
+    const uint64_t storeBytes = !v.createOnDrive ? bytes : target ? target->size : 0;
+    const uint32_t chaffBlocks = ChaffBlocks(v.chaff);
+    bool decoyOk = true;
+    std::string decoyWhy;
+    if (m_advanced) {
+        Section("Decoy (optional)",
+                "A second, harmless volume in the same space, with other passwords. If you are forced to unlock, give "
+                "the decoy's passwords: the decoy opens, and nothing shows that more is hidden.");
+        ImGui::Checkbox("Hide this volume behind a decoy volume##deniable", &v.deniable);
+        ImGui::SameLine();
+        HelpMarker("The passwords above open the hidden volume: the real one. The decoy's passwords below open only "
+                   "the decoy. Put believable files in the decoy and open it now and then.\n\nWhile it is open, a "
+                   "deniable volume writes random data (chaff) every 5 seconds, and the hidden volume's changes travel "
+                   "inside it: copies of the drive taken at different times look the same whether or not a hidden "
+                   "volume is in use.\n\nThe hidden volume is safe while the decoy is used on its own up to the limit "
+                   "shown below; opening the hidden volume resets it. Beyond the limit, hidden files can be lost.");
+        if (v.deniable) {
+            const PasswordFields decoy = MeasurePasswordFields({ &s.da, &s.db, &s.dc }, s.show, true, "Use B");
+            m_neededWidth = std::max(m_neededWidth, decoy.neededWidth);
+            ImGui::SetCursorPosX(LabelWidth());
+            ImGui::TextDisabled("The decoy's own passwords (enter them on the Unlock page to open the decoy):");
+            PasswordRow("Passphrase", "##vda", decoy.fieldWidth, s.da, true, s.show, true);
+            PasswordRow("Password B", "##vdb", decoy.fieldWidth, s.db, s.denB, s.show, true, &s.denB, "Use B");
+            PasswordRow("Password C", "##vdc", decoy.fieldWidth, s.dc, s.denC, s.show, true, &s.denC, "Use C");
+            const chaff::MainPasswords dm = DecoyVolumePasswords(s);
+            const chaff::CheckResult dc = chaff::CheckMainPasswords(dm);
+            const chaff::MainPasswords mm = s.Main(m_advanced);
+            if (!s.da.s[0]) { decoyOk = false; decoyWhy = "Enter the decoy's passphrase."; }
+            else if (!dc.ok) { decoyOk = false; decoyWhy = "Decoy: " + Friendly(dc.message, false); }
+            else if (dm.a == mm.a && dm.enableB == mm.enableB && dm.enableC == mm.enableC && (!dm.enableB || dm.b == mm.b) &&
+                     (!dm.enableC || dm.c == mm.c) && !mm.enableD && mm.keyfile.empty() && !s.hw.on) {
+                decoyOk = false;
+                decoyWhy = "The decoy's passwords must be different from the real ones.";
+            }
+            if (!decoyOk) {
+                ImGui::SetCursorPosX(LabelWidth());
+                ColoredText(kRed, decoyWhy);
+            }
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Chaff");
+            ImGui::SameLine(LabelWidth());
+            ImGui::RadioButton("Low##chaff", &v.chaff, 0);
+            ImGui::SameLine();
+            ImGui::RadioButton("Medium (recommended)##chaff", &v.chaff, 1);
+            ImGui::SameLine();
+            ImGui::RadioButton("High##chaff", &v.chaff, 2);
+            ImGui::SameLine();
+            HelpMarker("How much chaff is written every 5 seconds while the volume is open. More chaff carries the "
+                       "hidden volume's changes faster, but writes more to the drive (wear on USB sticks and SSDs).");
+            uint64_t firstHour = 0;
+            for (uint64_t k = 0; k < 720; ++k) firstHour += (uint64_t)(vol::ChaffForCycle(chaffBlocks, k) + 1) * vol::kBlock;
+            ImGui::SetCursorPosX(LabelWidth());
+            ImGui::TextDisabled("The chaff slows down while open: hidden files are saved at about %s bytes a second for the first",
+                                FormatBytes((uint64_t)chaffBlocks * 3 / 4 * vol::kBlock / 5).c_str());
+            ImGui::SetCursorPosX(LabelWidth());
+            ImGui::TextDisabled("5 minutes, %s after 15 minutes. It writes about %s bytes in the first hour open.",
+                                FormatBytes((uint64_t)vol::ChaffForCycle(chaffBlocks, UINT64_MAX) * 3 / 4 * vol::kBlock / 5).c_str(),
+                                FormatBytes(firstHour).c_str());
+            if (storeBytes && storeBytes < vol::MinDeniableSize(chaffBlocks)) {
+                decoyOk = false;
+                decoyWhy = "A deniable volume with this chaff needs at least " + FormatBytes(vol::MinDeniableSize(chaffBlocks)) + " bytes.";
+                ImGui::SetCursorPosX(LabelWidth());
+                ColoredText(kRed, decoyWhy);
+            } else if (storeBytes) {
+                const double hours = (double)vol::SafeDecoySeconds(storeBytes, chaffBlocks) / 3600.0;
+                ImGui::SetCursorPosX(LabelWidth());
+                ColoredText(kAmber, "Safe limit of the decoy used on its own: about " +
+                                    (hours >= 2 ? std::to_string((int)hours) + " hours"
+                                                : std::max(1, (int)std::lround(hours * 60)) == 1 ? std::string("1 minute")
+                                                : std::to_string((int)std::lround(hours * 60)) + " minutes") +
+                                    " open (less when writing to it), between two uses of the hidden volume.");
+            }
+            if (v.createOnDrive && target && !target->disk && !target->fileSystem.empty() && v.keepFiles) {
+                decoyOk = false;
+                decoyWhy = "A deniable volume cannot keep a drive's files: choose \"Erase it\".";
+            }
+        }
+    }
+    if (m_advanced) {
+        Section("Encryption", "Defaults are strong. Unlocking detects these settings.");
+        SuitePicker("##vsuite", "Layers", s.mainSuite);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Key derivation");
+        ImGui::SameLine(LabelWidth());
+        if (ImGui::RadioButton("Argon2id (recommended)##v", !v.strongKdf)) v.strongKdf = false;
+        ImGui::SameLine();
+        if (ImGui::RadioButton("Argon2id 1 GiB (stronger)##v", v.strongKdf)) v.strongKdf = true;
+        ImGui::SameLine();
+        HelpMarker("Argon2id with 256 MiB of memory, as files; or 1 GiB, four times the memory an attacker needs per "
+                   "guess (unlocking then takes longer and needs 1 GiB free).");
+    }
+    EndPage();
+
+    const chaff::CheckResult pc = chaff::CheckMainPasswords(s.Main(m_advanced));
+    std::string blocker;
+    std::string why;
+    if (!m_selfTest.Passed()) blocker = "The startup self test failed (" + m_selfTest.failed + ").";
+    else if (!v.createOnDrive && v.out.empty()) blocker = v.createSplit ? "Choose the folder for the volume." : "Choose where to save the volume.";
+    else if (!v.createOnDrive && outExists) blocker = v.createSplit ? "Choose a new or empty folder." : "Choose a new file name.";
+    else if (!v.createOnDrive && bytes < vol::kMinVolumeSize) blocker = "The smallest volume is 16 MB.";
+    else if (!v.createOnDrive && freeSpace && bytes > freeSpace) blocker = "Not enough free space on that disk.";
+    else if (v.createOnDrive && !target) blocker = "Choose the drive.";
+    else if (v.createOnDrive && target->size && target->size < vol::kMinVolumeSize) blocker = "This drive is too small (16 MB at least).";
+    else if (v.createOnDrive && keep && tempOnTarget) blocker = "Put the temporary copy on another drive.";
+    else if (v.createOnDrive && keep && !tempOk) blocker = "Choose a folder for the temporary copy.";
+    else if (v.createOnDrive && keep && tempFree != UINT64_MAX && keepNeed > tempFree) blocker = "Not enough free space for the temporary copy.";
+    else if (v.createOnDrive && !keep && !v.eraseConfirmed) blocker = "Tick \"I understand: erase it\".";
+    else if (m_advanced && s.hw.on && hwkey::kAppAsksPin && !s.hw.pin.s[0]) blocker = "Enter the security key's PIN.";
+    else if (m_advanced && s.hw.on && s.hw.backup && hwkey::kAppAsksPin && !s.hw.backupPin.s[0]) blocker = "Enter the backup key's PIN.";
+    else if (!pc.ok) blocker = s.a.s[0] ? Friendly(pc.message, !m_advanced) : "Enter or generate a passphrase.";
+    else if (m_advanced && !chaff::IsValidSuite(s.mainSuite, &why)) blocker = "Check the encryption layers.";
+    else if (m_advanced && v.deniable && !decoyOk) blocker = decoyWhy;
+    ImGui::Separator();
+    if (BigButton("Lock", blocker.empty() && !m_job.Active())) StartCreateVolume();
+    ImGui::SetItemTooltip("Creates the volume.");
+    if (!blocker.empty()) {
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(kRed, "%s", blocker.c_str());
+    }
+}
+
+// Unlock page, "A volume": opens a volume as a drive (the page's child window is open; this ends it).
+void App::DrawUnlockVolume()
+{
+    VolumesPage& v = m_vol;
+    const float fs = ImGui::GetFontSize();
+    const std::string mountWhy = vol::Mount::Unavailable();
+#ifdef _WIN32
+    if (ImGui::RadioButton("A volume file or folder##open", !v.openDrive)) v.openDrive = false;
+    ImGui::SameLine();
+    if (ImGui::RadioButton("A drive (USB drive, partition or disk)##open", v.openDrive)) {
+        v.openDrive = true;
+        if (!v.drivesListed) RefreshDrives(v);
+    }
+#endif
+    if (!v.openDrive) {
+        // A volume file, or the folder of a split volume.
+        const float buttonW = fs * 6.0f;
+        std::string shown = v.file.path;
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - (buttonW + ImGui::GetStyle().ItemSpacing.x) * 2);
+        ImGui::InputTextWithHint("##volpath", "Click File or Folder, or drop a volume on this window", &shown,
+                                 ImGuiInputTextFlags_ReadOnly);
+        ImGui::SameLine();
+        std::string picked;
+        if (ImGui::Button("File...##vol", ImVec2(buttonW, 0)) && platform::OpenFileDialog(m_hwnd, "Select a volume", picked))
+            v.file.Set(picked);
+        ImGui::SameLine();
+        if (ImGui::Button("Folder...##vol", ImVec2(buttonW, 0)) &&
+            platform::OpenFolderDialog(m_hwnd, "Select the folder of a split volume", picked)) {
+            v.file = FilePick();
+            v.file.path = picked;
+            v.file.folder = true;
+            v.file.size = 0;
+        }
+        ImGui::SetItemTooltip("A volume created as a folder of small files, for a cloud folder.");
+        if (v.file.folder && v.splitChecked != v.file.path) {
+            v.splitChecked = v.file.path;
+            v.splitOk = vol::IsSplitStore(v.file.path);
+        }
+        if (v.file.path.empty()) {}
+        else if (v.file.folder && v.splitOk) ImGui::TextDisabled("A split volume: a folder of files of 8 MB.");
+        else if (v.file.folder) ColoredText(kRed, "This folder holds no volume.");
+        else if (v.file.size >= 0) ImGui::TextDisabled("Size: %s bytes", FormatBytes((uint64_t)v.file.size).c_str());
+    } else {
+        DriveRow("##opendrive", v, v.openDriveLetter, false);
+        ImGui::TextDisabled("Windows asks for administrator rights each time a drive is opened.");
+    }
+
+    Section("2. Unlock with", "What the volume was locked with, or a recovery key, your private key (if the volume was "
+                              "shared with your public key) or enough of its shares.");
+    if (ImGui::RadioButton("The passphrase##vwith", !v.useRecovery && !v.useKey && !v.useShares)) v.useRecovery = v.useKey = v.useShares = false;
+    ImGui::SameLine();
+    if (ImGui::RadioButton("Recovery key##vwith", v.useRecovery)) { v.useRecovery = true; v.useKey = v.useShares = false; }
+    ImGui::SameLine();
+    if (ImGui::RadioButton("My private key##vwith", v.useKey)) { v.useKey = true; v.useRecovery = v.useShares = false; }
+    ImGui::SameLine();
+    if (ImGui::RadioButton("Shares##vwith", v.useShares)) { v.useShares = true; v.useRecovery = v.useKey = false; }
+    if (v.useShares) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Shares");
+        ImGui::SameLine(LabelWidth());
+        ImGui::BeginGroup();
+        ShareList(v.shareParts, m_hwnd);
+        ImGui::EndGroup();
+    } else if (v.useKey) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Private key");
+        ImGui::SameLine(LabelWidth());
+        ImGui::BeginGroup();
+        FileRow("##vkeyfile", v.keyFile, m_hwnd, "Select your private key file");
+        ImGui::EndGroup();
+        const PasswordFields f = MeasurePasswordFields({ &v.keyPass }, v.keyShow, false, nullptr);
+        m_neededWidth = std::max(m_neededWidth, f.neededWidth);
+        PasswordRow("Passphrase", "##vkeypass", f.fieldWidth, v.keyPass, true, v.keyShow, false);
+        ImGui::SetCursorPosX(LabelWidth());
+        ImGui::Checkbox("Show##vkeypass", &v.keyShow);
+        ImGui::SameLine();
+        ImGui::TextDisabled("  the passphrase of your private key");
+        DrawHardwareKey(v.keyHw, "##vkeyhw", false, false);
+    } else if (v.useRecovery) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Recovery key");
+        ImGui::SameLine(LabelWidth());
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+        ImGui::InputTextWithHint("##vrec", "the 12 words given when the volume was created", v.recovery.s,
+                                 sizeof(v.recovery.s), v.recoveryShow ? 0 : ImGuiInputTextFlags_Password);
+        ImGui::SetCursorPosX(LabelWidth());
+        ImGui::Checkbox("Show##vrec", &v.recoveryShow);
+    } else {
+        DrawPassphrase(v.open, false);
+    }
+
+    Section("3. Open as", "The volume opens as a drive. Everything saved on the drive goes, encrypted, into the "
+                          "volume; changes are saved every few seconds and when you lock it (Volumes page).");
+    if (!mountWhy.empty()) {
+        ColoredText(kAmber, mountWhy);
+        if (mountWhy.find("winfsp.dev") != std::string::npos)
+            ImGui::TextLinkOpenURL("Download WinFsp (winfsp.dev)", "https://winfsp.dev/rel/");
+    }
+    const std::vector<char> letters = FreeLetters();
+    if (!letters.empty()) {
+        if (v.letter && std::find(letters.begin(), letters.end(), v.letter) == letters.end()) v.letter = 0;
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Drive letter");
+        ImGui::SameLine(LabelWidth());
+        ImGui::SetNextItemWidth(fs * 9.0f);
+        const std::string preview = v.letter ? std::string(1, v.letter) + ":" : "Next free letter";
+        if (ImGui::BeginCombo("##vletter", preview.c_str(), ImGuiComboFlags_HeightLarge)) {
+            if (ImGui::Selectable("Next free letter", v.letter == 0)) v.letter = 0;
+            for (char c : letters) {
+                const std::string item = std::string(1, c) + ":";
+                if (ImGui::Selectable(item.c_str(), v.letter == c)) v.letter = c;
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::SameLine();
+        ImGui::Checkbox("Read-only", &v.readOnly);
+        ImGui::SameLine();
+        HelpMarker("Read-only: the files can be read and copied, but nothing on the drive can be changed.");
+    }
+    EndPage();
+
+    const OpenedVolume* already = nullptr;
+    const std::string openSource = v.openDrive ? v.openDriveLetter : v.file.path;
+    for (const auto& o : m_opened)
+        if (!openSource.empty() && (o->source == openSource || (!v.openDrive && !vol::IsDriveLetter(o->source) &&
+                                                                !vol::IsDiskTarget(o->source) &&
+                                                                platform::SamePath(o->source, openSource))))
+            already = o.get();
+    const SetupState& s = v.open;
+    std::string credBlocker;
+    if (!m_selfTest.Passed()) credBlocker = "The startup self test failed (" + m_selfTest.failed + ").";
+    else if (!v.openDrive && v.file.path.empty()) credBlocker = "Select a volume.";
+    else if (!v.openDrive && !v.file.folder && v.file.size < 0) credBlocker = "This is not a volume file.";
+    else if (!v.openDrive && v.file.folder && !v.splitOk) credBlocker = "This folder holds no volume.";
+    else if (v.openDrive && v.openDriveLetter.empty()) credBlocker = "Choose the drive.";
+    else if (already) credBlocker = "This volume is open as " + already->where + ".";
+    else if (v.useShares && v.shareParts.size() < 2) credBlocker = "Add the share files (at least two).";
+    else if (v.useShares) {}
+    else if (v.useKey && v.keyFile.size <= 0) credBlocker = "Choose your private key file.";
+    else if (v.useKey && !v.keyPass.s[0]) credBlocker = "Enter the private key's passphrase.";
+    else if (v.useKey && v.keyHw.on && hwkey::kAppAsksPin && !v.keyHw.pin.s[0]) credBlocker = "Enter the security key's PIN.";
+    else if (v.useKey) {}
+    else if (v.useRecovery && !v.recovery.s[0]) credBlocker = "Enter the recovery key.";
+    else if (v.useRecovery) {}
+    else if (!s.a.s[0] && !(m_advanced && (!s.keyfileDigest.empty() || s.hw.on))) credBlocker = "Enter the passphrase.";
+    else if (m_advanced && s.hw.on && hwkey::kAppAsksPin && !s.hw.pin.s[0]) credBlocker = "Enter the security key's PIN.";
+    else {
+        const chaff::CheckResult uc = chaff::CheckUnlockPasswords(s.Main(m_advanced));
+        if (!uc.ok) credBlocker = Friendly(uc.message, !m_advanced);
+    }
+    const std::string openBlocker = !credBlocker.empty() ? credBlocker
+                                  : mountWhy.empty() ? std::string() : std::string("WinFsp is needed to open a volume.");
+    ImGui::Separator();
+    if (BigButton("Unlock", openBlocker.empty() && !m_job.Active())) StartOpenVolume();
+    ImGui::SetItemTooltip("Opens the volume as a drive.");
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!credBlocker.empty() || m_job.Active());
+    if (ImGui::Button("Check for damage", ImVec2(0, ImGui::GetFrameHeight() * 1.6f))) StartCheckVolume();
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("Reads the whole volume and checks every part of it, without changing anything.");
+    if (!openBlocker.empty()) {
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(kRed, "%s", openBlocker.c_str());
+    }
+}
+
+void App::StartOpenVolume()
+{
+    VolumesPage& v = m_vol;
+    const bool drive = v.openDrive;
+    const bool folder = !drive && v.file.folder;
+    const std::string path = drive ? v.openDriveLetter : v.file.path;
+    const bool readOnly = v.readOnly;
+    const std::string letter = v.letter ? std::string(1, v.letter) + ":" : std::string();
+    const bool useRecovery = v.useRecovery;
+    const std::string recovery = useRecovery ? v.recovery.Str() : std::string();
+    const chaff::MainPasswords mIn = VolumePasswords(v.open, m_advanced);
+    const std::string hwPin = v.open.hw.pin.Str();
+    const bool useKey = v.useKey;
+    const bool useShares = v.useShares;
+    std::vector<std::string> sharePaths;
+    for (const FilePick& p : v.shareParts) sharePaths.push_back(p.path);
+    const std::string keyPath = v.keyFile.path;
+    const chaff::MainPasswords keyIn = KeyPasswords(v);
+    const std::string keyPin = v.keyHw.pin.Str();
+    auto result = std::make_shared<std::unique_ptr<OpenedVolume>>();
+    auto notice = std::make_shared<std::string>();
+    auto noticeHiddenFlag = std::make_shared<bool>(false);
+    m_job.Start("Opening the volume",
+        [=](Job& job) {
+            vol::Credentials cred;
+            std::unique_ptr<chaff::PrivateKey> privateKey;
+            if (useShares) {
+                for (const std::string& p : sharePaths) cred.shares.push_back(platform::ReadFileBytes(p, 4096));
+            } else if (useKey) {
+                privateKey = OpenPrivateKeyFile(keyPath, WithHardwareKey(job, m_hwnd, keyPin, keyIn));
+                cred.privateKey = privateKey.get();
+            } else if (useRecovery) {
+                cred.recoveryKey = recovery;
+            } else {
+                cred.main = WithHardwareKey(job, m_hwnd, hwPin, mIn);
+            }
+            auto o = std::make_unique<OpenedVolume>();
+            o->source = path;
+            o->readOnly = readOnly;
+            job.Report("Opening the volume", 0.0);
+            o->store = drive ? vol::OpenDrive(path, readOnly, kDriveHelperSwitch, m_hwnd)
+                     : folder ? vol::OpenSplitStore(path, readOnly)
+                              : vol::OpenFileStore(path, readOnly);
+            o->volume = vol::Volume::Open(*o->store, cred, readOnly, &job);
+            const vol::VolumeInfo opened = o->volume->Info();
+            *notice = opened.notice;
+            *noticeHiddenFlag = opened.hidden;
+            if (opened.rekeying && !readOnly)
+                *notice += std::string(notice->empty() ? "" : "\n\n") +
+                           "The change of its volume key is not finished (" + std::to_string((int)(opened.rekeyProgress * 100)) +
+                           "%). To finish it: Keys, then Change the volume key.";
+            job.Report("Adding the drive", 1.0);
+            o->mount = std::make_unique<vol::Mount>(*o->volume, letter, readOnly);
+            o->where = o->mount->Where();
+            *result = std::move(o);
+        },
+        [this, result, notice, noticeHiddenFlag] {
+            if (!*result) return;
+            const std::string where = (*result)->where;
+            if (!notice->empty()) ShowMessage(*noticeHiddenFlag ? "The hidden volume is open" : "The volume is open", *notice);
+            m_opened.push_back(std::move(*result));
+            WipePasswords(m_vol.open);
+            m_screen = Screen::Volumes;
+            platform::SecureWipe(m_vol.recovery.s, sizeof(m_vol.recovery.s));
+            platform::SecureWipe(m_vol.keyPass.s, sizeof(m_vol.keyPass.s));
+            platform::OpenFolder(where + "\\");
+        });
+}
+
+void App::StartCheckVolume()
+{
+    VolumesPage& v = m_vol;
+    const bool drive = v.openDrive;
+    const bool folder = !drive && v.file.folder;
+    const std::string path = drive ? v.openDriveLetter : v.file.path;
+    const bool useRecovery = v.useRecovery;
+    const std::string recovery = useRecovery ? v.recovery.Str() : std::string();
+    const chaff::MainPasswords mIn = VolumePasswords(v.open, m_advanced);
+    const std::string hwPin = v.open.hw.pin.Str();
+    const bool useKey = v.useKey;
+    const bool useShares = v.useShares;
+    std::vector<std::string> sharePaths;
+    for (const FilePick& p : v.shareParts) sharePaths.push_back(p.path);
+    const std::string keyPath = v.keyFile.path;
+    const chaff::MainPasswords keyIn = KeyPasswords(v);
+    const std::string keyPin = v.keyHw.pin.Str();
+    auto problems = std::make_shared<std::vector<std::string>>();
+    auto info = std::make_shared<vol::VolumeInfo>();
+    m_job.Start("Checking the volume",
+        [=](Job& job) {
+            vol::Credentials cred;
+            std::unique_ptr<chaff::PrivateKey> privateKey;
+            if (useShares) {
+                for (const std::string& p : sharePaths) cred.shares.push_back(platform::ReadFileBytes(p, 4096));
+            } else if (useKey) {
+                privateKey = OpenPrivateKeyFile(keyPath, WithHardwareKey(job, m_hwnd, keyPin, keyIn));
+                cred.privateKey = privateKey.get();
+            } else if (useRecovery) {
+                cred.recoveryKey = recovery;
+            } else {
+                cred.main = WithHardwareKey(job, m_hwnd, hwPin, mIn);
+            }
+            job.Report("Opening the volume", 0.0);
+            const std::unique_ptr<vol::Store> store = drive ? vol::OpenDrive(path, true, kDriveHelperSwitch, m_hwnd)
+                                                    : folder ? vol::OpenSplitStore(path, true)
+                                                             : vol::OpenFileStore(path, true);
+            const std::unique_ptr<vol::Volume> volume = vol::Volume::Open(*store, cred, true, &job);
+            *problems = volume->Check(&job);
+            *info = volume->Info();
+        },
+        [this, problems, info] {
+            if (problems->empty()) {
+                ShowMessage("The volume is sound", "Every part of the volume was read and checked: nothing is damaged "
+                            "or changed.\n\n" + FormatBytes(info->totalBytes - info->freeBytes) + " bytes used of " +
+                            FormatBytes(info->totalBytes) + ".\nEncryption: " + chaff::SuiteName(info->suite) + ".");
+                return;
+            }
+            std::string list;
+            for (size_t i = 0; i < problems->size() && i < 12; ++i) list += "\n- " + (*problems)[i];
+            if (problems->size() > 12) list += "\n... and " + std::to_string(problems->size() - 12) + " more.";
+            ShowMessage("The volume is damaged",
+                        std::to_string(problems->size()) + " problem(s) found. Open the volume read-only and copy what "
+                        "can still be read to another place." + list);
+        });
+}
+
+void App::StartCreateVolume()
+{
+    VolumesPage& v = m_vol;
+    const std::string drive = v.createOnDrive ? v.createDriveLetter : std::string();
+    const bool split = !v.createOnDrive && v.createSplit;
+    const std::string out = v.out;
+    const uint64_t bytes = VolumeBytes(v);
+    vol::CreateOptions opt;
+    opt.label = v.label;
+    opt.makeRecoveryKey = v.recoveryKey;
+    if (m_advanced) {
+        opt.suite = v.create.mainSuite;
+        opt.kdf = v.strongKdf ? chaff::Kdf::Argon2idStrong : chaff::Kdf::Argon2id;
+        if (v.deniable) {
+            opt.deniable = true;
+            opt.decoy = DecoyVolumePasswords(v.create);
+            opt.chaffBlocks = ChaffBlocks(v.chaff);
+        }
+    }
+    const chaff::MainPasswords mIn = VolumePasswords(v.create, m_advanced);
+    const std::string hwPin = v.create.hw.pin.Str(), backupPin = v.create.hw.backupPin.Str();
+    const vol::DriveInfo* picked = FindDrive(v, drive);
+    const bool keep = picked && !picked->disk && !picked->fileSystem.empty() && v.keepFiles && !opt.deniable;
+    const std::string tempDir = v.tempFolder.empty() ? platform::FromPath(std::filesystem::temp_directory_path()) : v.tempFolder;
+    auto go = [this, drive, split, out, bytes, opt, mIn, hwPin, backupPin, keep, tempDir] {
+        auto recovery = std::make_shared<std::string>();
+        auto copied = std::make_shared<vol::TreeStats>();
+        m_job.Start(keep ? "Encrypting the drive in place" : drive.empty() ? "Creating the volume" : "Creating the volume on the drive",
+            [=](Job& job) {
+                vol::Credentials cred;
+                cred.main = WithHardwareKey(job, m_hwnd, hwPin, mIn, backupPin);
+                if (keep) {
+                    const vol::KeepFilesResult r = vol::CreateKeepingFiles(
+                        drive + "\\", [&] { return vol::OpenDrive(drive, false, kDriveHelperSwitch, m_hwnd, false); }, cred, opt,
+                        vol::NewStagingPath(tempDir, drive), &job);
+                    *recovery = r.created.recoveryKey;
+                    *copied = r.copied;
+                    return;
+                }
+                job.Report(drive.empty() ? "Creating the volume" : "Waiting for administrator rights", 0.0);
+                std::unique_ptr<vol::Store> store = !drive.empty() ? vol::OpenDrive(drive, false, kDriveHelperSwitch, m_hwnd,
+                                                                                    vol::IsDiskTarget(drive))
+                                                  : split ? vol::CreateSplitStore(out, bytes)
+                                                          : vol::CreateFileStore(out, bytes);
+                try {
+                    *recovery = vol::Create(*store, cred, opt, &job).recoveryKey;
+                } catch (...) {
+                    store.reset();
+                    if (split) {
+                        vol::DeleteSplitStoreParts(out);
+                    } else if (drive.empty()) {
+                        std::error_code ec;
+                        std::filesystem::remove(platform::ToPath(out), ec);
+                    }
+                    throw;
+                }
+            },
+            [this, drive, split, out, recovery, keep, copied, deniable = opt.deniable] {
+                std::string text = keep
+                    ? drive + " is now a volume holding its " + std::to_string(copied->files) + (copied->files == 1 ? " file" : " files") +
+                      " (" + FormatBytes(copied->bytes) + " bytes), each one checked. The temporary copy was deleted.\n\nIt is "
+                      "selected on the Unlock page: enter the passphrase and press Unlock to use it.\n\nWindows now sees " +
+                      drive + " as unformatted and may offer to format it: never accept, that erases the volume."
+                    : split
+                    ? "The new volume, as files of 8 MB:\n" + out + "\n\nIt is selected on the Unlock page: enter the "
+                      "passphrase and press Unlock to use it as a drive. Open it on one computer at a time, after the "
+                      "cloud service has finished syncing."
+                    : drive.empty()
+                    ? "The new volume:\n" + out + "\n\nIt is selected on the Unlock page: enter the passphrase and press "
+                      "Unlock to use it as a drive."
+                    : "The volume is on " + vol::TargetName(drive) + ". It is selected on the Unlock page: enter the "
+                      "passphrase and press Unlock to use it.\n\n" +
+                      (vol::IsDiskTarget(drive)
+                           ? std::string("Windows now sees an empty disk. Disk Management may offer to initialize it: never "
+                                         "accept (the volume would then open only from its backup header).")
+                           : "Windows now sees " + drive + " as unformatted and may offer to format it: never accept, that "
+                             "erases the volume.");
+                if (deniable)
+                    text += "\n\nIt is deniable: your passwords open the hidden volume, the decoy's passwords open the "
+                            "decoy. Put believable files in the decoy and open it on its own now and then (within its safe "
+                            "limit).";
+                if (!recovery->empty())
+                    text += "\n\nRecovery key (shown only now: write it down and keep it apart from the volume):\n\n    " +
+                            *recovery + (deniable ? "\n\nIt opens the hidden volume if the passphrase is lost."
+                                                  : "\n\nIt opens the volume if the passphrase is lost.");
+                ShowMessage("Volume created", text, drive.empty() ? out : std::string());
+                if (split) {
+                    m_vol.openDrive = false;
+                    m_vol.file = FilePick();
+                    m_vol.file.path = out;
+                    m_vol.file.folder = true;
+                    m_vol.file.size = 0;
+                    m_vol.splitChecked.clear();
+                    m_vol.out.clear();
+                } else if (drive.empty()) {
+                    m_vol.openDrive = false;
+                    m_vol.file.Set(out);
+                    m_vol.out.clear();
+                } else {
+                    m_vol.openDrive = true;
+                    m_vol.openDriveLetter = drive;
+                    m_vol.createDriveLetter.clear();
+                    m_vol.eraseConfirmed = false;
+                    RefreshDrives(m_vol);
+                }
+                WipePasswords(m_vol.create);
+                m_unlock.volume = true;
+                WipeString(*recovery);
+            });
+    };
+    if (drive.empty()) {
+        go();
+        return;
+    }
+    const vol::DriveInfo* t = FindDrive(v, drive);
+    if (keep) {
+        Confirm("Encrypt " + drive + " in place?",
+                "The files on " + (t ? DriveLabel(*t) : drive) + " are copied into a temporary encrypted volume in\n" +
+                tempDir + "\nthen " + drive + " is erased and becomes the volume, and the files are copied back and "
+                "checked.\n\nClose every program and window using " + drive + " first, and do not unplug it until it is "
+                "done. If something fails after the drive was erased, the files stay in the temporary volume, which "
+                "opens with the same passphrase.\n\nWindows will ask for administrator rights.",
+                "Encrypt it", go);
+        return;
+    }
+    Confirm("Erase " + vol::TargetName(drive) + "?",
+            "Everything on " + (t ? DriveLabel(*t) : drive) + " will be erased" +
+            (t && t->disk && !t->letters.empty() ? std::string(" and its partitions deleted") : std::string()) +
+            ", and replaced by the new volume. This cannot be undone.\n\nWindows will ask for administrator rights.",
+            "Erase", go);
+}
+
+// The passphrases and recovery keys of an open volume. Each key slot opens the volume on its own; the
+// data is never encrypted again, so adding or removing one is quick (one key derivation).
+void App::DrawVolumeKeys(OpenedVolume& o)
+{
+    VolumesPage& v = m_vol;
+    const std::string title = "Keys of " + o.where;
+    Section(title.c_str(),
+            "Each passphrase (with its keyfile or security key) or recovery key opens the volume on its own, up to 48. "
+            "Changing them is quick: the files are not encrypted again.\n\nA copy of the volume made before a change "
+            "still opens with the keys it had then: removing a passphrase does not protect old copies.");
+    const int slots = o.volume->SlotCount();
+    if (v.keysPublicFor != o.where || v.keysPublic < 0) {
+        v.keysPublic = o.volume->PublicKeyCount();
+        v.keysPublicFor = o.where;
+    }
+    ImGui::AlignTextToFramePadding();
+    ImGui::Text("%d %s this volume%s.", slots, slots == 1 ? "passphrase, recovery key or public key opens" : "passphrases, recovery keys or public keys open",
+                v.keysPublic > 0 ? (" (" + std::to_string(v.keysPublic) + (v.keysPublic == 1 ? " public key)" : " public keys)")).c_str() : "");
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Close##keys")) {
+        v.keysFor.clear();
+        return;
+    }
+    if (o.readOnly) {
+        ColoredText(kAmber, "It is open read-only: lock it and open it again without Read-only to change its keys.");
+        return;
+    }
+    ImGui::SetCursorPosX(LabelWidth());
+    const char* tasks[] = { "Change the passphrase", "Add a passphrase", "New recovery key", "Remove one",
+                            "Add a public key", "Remove a public key", "Make shares", "Change the volume key" };
+    for (int t = 0; t < 8; ++t) {
+        if (t == 4) ImGui::SetCursorPosX(LabelWidth());
+        else if (t) ImGui::SameLine();
+        if (ImGui::RadioButton(tasks[t], v.keysTask == t)) v.keysTask = t;
+    }
+
+    std::string blocker;
+    // The whole set, as on the Lock and Unlock pages: passwords B to D, keyfile and security key with
+    // Advanced options.
+    auto oldRow = [&](const char* label) {
+        ImGui::PushID("keysold");
+        ImGui::SetCursorPosX(LabelWidth());
+        ImGui::TextDisabled("%s", label);
+        DrawPassphrase(v.keysOld, false);
+        ImGui::PopID();
+        const SetupState& o = v.keysOld;
+        if (!o.a.s[0] && !(m_advanced && (!o.keyfileDigest.empty() || o.hw.on))) return false;
+        if (m_advanced && o.hw.on && hwkey::kAppAsksPin && !o.hw.pin.s[0]) return false;
+        return chaff::CheckUnlockPasswords(o.Main(m_advanced)).ok;
+    };
+    // Re-keying keeps one set: the current one typed again, or a new one.
+    const bool rekeyRow = v.keysTask == 7;
+    auto newRow = [&]() {
+        ImGui::PushID("keysnew");
+        ImGui::SetCursorPosX(LabelWidth());
+        ImGui::TextDisabled("%s", rekeyRow ? "The passphrase to keep, or a new one (all of the set is needed to open it):"
+                                           : "The new set (all of it is needed to open the volume):");
+        DrawPassphrase(v.keysNew, true);
+        ImGui::PopID();
+        const SetupState& n = v.keysNew;
+        const chaff::CheckResult pc = chaff::CheckMainPasswords(n.Main(m_advanced));
+        if (m_advanced && n.hw.on && hwkey::kAppAsksPin && !n.hw.pin.s[0]) return std::string("Enter the security key's PIN.");
+        if (m_advanced && n.hw.on && n.hw.backup && hwkey::kAppAsksPin && !n.hw.backupPin.s[0])
+            return std::string("Enter the backup key's PIN.");
+        if (!pc.ok) return n.a.s[0] ? Friendly(pc.message, !m_advanced)
+                                    : std::string(rekeyRow ? "Enter the passphrase to keep, or a new one." : "Enter or generate a new passphrase.");
+        return std::string();
+    };
+
+    const char* button = "Change";
+    switch (v.keysTask) {
+    case 0: {
+        const bool oldOk = oldRow("The current set:");
+        const std::string newWhy = newRow();
+        if (!oldOk) blocker = "Enter the current passphrase.";
+        else if (!newWhy.empty()) blocker = newWhy;
+        break;
+    }
+    case 1:
+        blocker = newRow();
+        button = "Add";
+        break;
+    case 2:
+        ImGui::SetCursorPosX(LabelWidth());
+        ImGui::TextDisabled("12 new words, shown once. Recovery keys made before keep working until you remove them.");
+        button = "Make it";
+        break;
+    case 4:
+    case 5: {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Public key");
+        ImGui::SameLine(LabelWidth());
+        ImGui::BeginGroup();
+        if (FileRow("##kpub", v.keysPubFile, m_hwnd, "Select a public key file")) {
+            std::string why;
+            v.keysPubOk = chaff::DecodePublicKey(ReadSmallText(v.keysPubFile.path), v.keysPub, &why);
+            v.keysPubError = v.keysPubOk ? std::string() : why;
+        }
+        if (v.keysPubOk) {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(KeyLabel(v.keysPub).c_str());
+            ImGui::SameLine();
+            ColoredText(kGreen, v.keysPub.Fingerprint());
+        } else if (!v.keysPubError.empty()) {
+            ColoredText(kRed, v.keysPubError);
+        }
+        ImGui::TextDisabled("%s", v.keysTask == 4
+            ? "Its owner opens the volume with their private key file. Compare these six words with theirs first."
+            : "Its owner can no longer open the volume (a copy made before still opens).");
+        ImGui::EndGroup();
+        if (!v.keysPubOk) blocker = "Choose a public key file.";
+        else if (v.keysTask == 5 && slots <= 1) blocker = "It is the only way to open the volume: add another first.";
+        button = v.keysTask == 4 ? "Add" : "Remove";
+        break;
+    }
+    case 6: {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Shares");
+        ImGui::SameLine(LabelWidth());
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 4.0f);
+        ImGui::InputInt("##kneeded", &v.sharesNeeded, 0, 0);
+        ImGui::SameLine();
+        ImGui::TextUnformatted("of");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 4.0f);
+        ImGui::InputInt("##kcount", &v.sharesCount, 0, 0);
+        v.sharesCount = std::clamp(v.sharesCount, 2, chaff::kMaxShares);
+        v.sharesNeeded = std::clamp(v.sharesNeeded, 2, v.sharesCount);
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled("open the volume (2 to 16 shares)");
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Save as");
+        ImGui::SameLine(LabelWidth());
+        ImGui::BeginGroup();
+        const float buttonW = ImGui::GetFontSize() * 6.0f;
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - buttonW - ImGui::GetStyle().ItemSpacing.x);
+        ImGui::InputTextWithHint("##ksharesout", "base name: the shares are name.1, name.2 ...", &v.sharesOut);
+        ImGui::SameLine();
+        if (ImGui::Button("Change...##kshares", ImVec2(buttonW, 0))) {
+            std::string picked;
+            if (platform::SaveFileDialog(m_hwnd, "Save the shares as", v.sharesOut.empty() ? "volume share" : v.sharesOut, picked))
+                v.sharesOut = picked;
+        }
+        std::string taken;
+        for (int i = 1; i <= v.sharesCount && !v.sharesOut.empty(); ++i)
+            if (platform::FileExists(v.sharesOut + "." + std::to_string(i))) taken = v.sharesOut + "." + std::to_string(i);
+        if (!taken.empty()) ColoredText(kRed, "This file exists: " + taken);
+        else ImGui::TextDisabled("Give them to different people, or keep them in different places: any %d of them open "
+                                 "the volume, fewer reveal nothing.", v.sharesNeeded);
+        ImGui::EndGroup();
+        if (v.sharesOut.empty()) blocker = "Choose where to save the shares.";
+        else if (!taken.empty()) blocker = "Choose another name: a share file exists.";
+        else if (slots >= 48) blocker = "Every key slot is in use: remove one first.";
+        button = "Make them";
+        break;
+    }
+    case 7: {
+        const vol::VolumeInfo info = o.volume->Info();
+        ImGui::SetCursorPosX(LabelWidth());
+        ImGui::BeginGroup();
+        ImGui::PushTextWrapPos(0.0f);
+        if (info.deniable && !info.hidden) {
+            ImGui::TextUnformatted("A deniable volume's key is changed from its hidden volume: open it with the hidden "
+                                   "volume's passwords. The decoy's own key does not change.");
+            blocker = "Open the hidden volume to change the key.";
+        } else if (info.rekeying) {
+            ImGui::Text("The change of the volume key is not finished (%d%%). Finishing it moves the rest of the volume "
+                        "to the new key and overwrites the free space; the drive stays usable meanwhile.",
+                        (int)(info.rekeyProgress * 100));
+            button = "Finish it";
+        } else {
+            ImGui::TextUnformatted(info.hidden ?
+                "A new key for the hidden volume: every block is moved to it, so removed passphrases, recovery keys, "
+                "shares and public keys, and copies of the volume's header made before, can no longer read it. Only "
+                "the passphrase below (and a new recovery key) will open it: add the others again afterwards. The "
+                "drive stays usable, and if it is stopped it goes on the next time." :
+                "A new key for the whole volume: every block is moved to it and the free space is overwritten, so "
+                "removed passphrases, recovery keys, shares and public keys, and copies of the volume's header made "
+                "before, can no longer read it. Only the passphrase below (and a new recovery key) will open it: add "
+                "the others again afterwards. It takes about as long as copying the volume's files; the drive stays "
+                "usable, and if it is stopped it goes on the next time.");
+            button = "Change the key";
+            if (info.hidden)
+                ImGui::TextDisabled("%s", "Only the hidden volume's key changes, so the decoy shows no trace. Its files "
+                                          "move to the new key inside the chaff; old blocks in free space are overwritten "
+                                          "as the chaff goes round.");
+        }
+        ImGui::PopTextWrapPos();
+        ImGui::EndGroup();
+        if ((!info.deniable || info.hidden) && !info.rekeying) {
+            blocker = newRow();
+            ImGui::SetCursorPosX(LabelWidth());
+            ImGui::Checkbox("Make a new recovery key (shown once)##krk", &v.keysRekeyRecovery);
+            if (m_advanced) {
+                if (v.keysRekeySuiteFor != o.where) {
+                    v.keysRekeySuite = info.suite;
+                    v.keysRekeySuiteFor = o.where;
+                }
+                SuitePicker("##rksuite", "Layers", v.keysRekeySuite);
+                if (blocker.empty() && !chaff::IsValidSuite(v.keysRekeySuite)) blocker = "Check the encryption layers.";
+            }
+        }
+        break;
+    }
+    case 3:
+    default:
+        ImGui::SetCursorPosX(LabelWidth());
+        if (ImGui::RadioButton("A passphrase##krm", !v.keysRemoveRecovery && !v.keysRemoveShares))
+            v.keysRemoveRecovery = v.keysRemoveShares = false;
+        ImGui::SameLine();
+        if (ImGui::RadioButton("A recovery key##krm", v.keysRemoveRecovery)) { v.keysRemoveRecovery = true; v.keysRemoveShares = false; }
+        ImGui::SameLine();
+        if (ImGui::RadioButton("Shares##krm", v.keysRemoveShares)) { v.keysRemoveShares = true; v.keysRemoveRecovery = false; }
+        if (v.keysRemoveShares) {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Shares");
+            ImGui::SameLine(LabelWidth());
+            ImGui::BeginGroup();
+            ShareList(v.keysRemoveParts, m_hwnd);
+            ImGui::TextDisabled("Enough shares of the set to remove (as many as are needed to open the volume).");
+            ImGui::EndGroup();
+            if (v.keysRemoveParts.size() < 2) blocker = "Add the share files of the set (at least two).";
+        } else if (v.keysRemoveRecovery) {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Recovery key");
+            ImGui::SameLine(LabelWidth());
+            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+            ImGui::InputTextWithHint("##krec", "the 12 words to remove", v.keysRecovery.s, sizeof(v.keysRecovery.s),
+                                     v.keysRecoveryShow ? 0 : ImGuiInputTextFlags_Password);
+            ImGui::SetCursorPosX(LabelWidth());
+            ImGui::Checkbox("Show##krec", &v.keysRecoveryShow);
+            if (!v.keysRecovery.s[0]) blocker = "Enter the recovery key to remove.";
+        } else if (!oldRow("The set to remove:")) {
+            blocker = "Enter the passphrase to remove.";
+        }
+        if (slots <= 1) blocker = "It is the only way to open the volume: add another first.";
+        button = "Remove";
+        break;
+    }
+    if ((v.keysTask == 1 || v.keysTask == 2 || v.keysTask == 4) && slots >= 48) blocker = "Every key slot is in use: remove one first.";
+    ImGui::SetCursorPosX(LabelWidth());
+    if (BigButton(button, blocker.empty() && !m_job.Active())) StartVolumeKeys(o);
+    if (!blocker.empty()) {
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(kRed, "%s", blocker.c_str());
+    }
+}
+
+void App::StartVolumeKeys(OpenedVolume& o)
+{
+    VolumesPage& v = m_vol;
+    const int task = v.keysTask;
+    const chaff::MainPasswords oldIn = VolumePasswords(v.keysOld, m_advanced);
+    const chaff::MainPasswords newIn = VolumePasswords(v.keysNew, m_advanced);
+    const std::string oldPin = v.keysOld.hw.pin.Str(), newPin = v.keysNew.hw.pin.Str();
+    const std::string newBackupPin = v.keysNew.hw.backupPin.Str();
+    const bool removeRecovery = v.keysRemoveRecovery;
+    const bool removeShares = v.keysRemoveShares;
+    std::vector<std::string> removeParts;
+    for (const FilePick& p : v.keysRemoveParts) removeParts.push_back(p.path);
+    const std::string recovery = v.keysRecovery.Str();
+    const chaff::PublicKey pub = v.keysPub;
+    const int sharesNeeded = v.sharesNeeded, sharesCount = v.sharesCount;
+    const std::string sharesOut = v.sharesOut;
+    const bool rekeyRecovery = v.keysRekeyRecovery;
+    const std::optional<chaff::CipherSuite> rekeySuite =
+        m_advanced && v.keysRekeySuiteFor == o.where ? std::optional<chaff::CipherSuite>(v.keysRekeySuite) : std::nullopt;
+    vol::Volume* volume = o.volume.get();   // stays open: nothing can lock it while the job runs
+    const std::string where = o.where;
+    auto words = std::make_shared<std::string>();
+    static const char* const kTitles[] = { "Changing the passphrase", "Adding a passphrase", "Making a recovery key",
+                                           "Removing a passphrase, recovery key or shares", "Adding a public key",
+                                           "Removing a public key", "Making shares", "Changing the volume key" };
+    m_job.Start(kTitles[task],
+        [=](Job& job) {
+            auto credentials = [&](const chaff::MainPasswords& in, const std::string& pin,
+                                   const std::string& backupPin = {}) {
+                vol::Credentials c;
+                c.main = WithHardwareKey(job, m_hwnd, pin, in, backupPin);
+                return c;
+            };
+            switch (task) {
+            case 0: {
+                const vol::Credentials oldC = credentials(oldIn, oldPin);
+                const vol::Credentials newC = credentials(newIn, newPin, newBackupPin);
+                // The new one first: the volume always has a way in.
+                job.Report("Adding the new passphrase", 0.1);
+                volume->AddCredentials(newC);
+                job.Report("Removing the current passphrase", 0.5);
+                try {
+                    volume->RemoveCredentials(oldC);
+                } catch (const chaff::Error& e) {
+                    const std::string why = e.what();
+                    if (why.find("do not open any key slot") == std::string::npos) throw;
+                    try { volume->RemoveCredentials(newC); } catch (...) {}
+                    throw chaff::Error("The current passphrase does not open this volume: nothing was changed.");
+                }
+                break;
+            }
+            case 1:
+                job.Report("Adding the passphrase", 0.1);
+                volume->AddCredentials(credentials(newIn, newPin, newBackupPin));
+                break;
+            case 2:
+                job.Report("Making a recovery key", 0.1);
+                *words = volume->AddCredentials({}, chaff::Kdf::Argon2id, true);
+                break;
+            case 4:
+                job.Report("Adding the public key", 0.1);
+                volume->AddPublicKey(pub);
+                break;
+            case 5:
+                job.Report("Removing the public key", 0.1);
+                volume->RemovePublicKey(pub);
+                break;
+            case 7: {
+                if (!volume->Info().rekeying) {
+                    job.Report("Making the new key slots", 0.0);
+                    *words = volume->StartRekey(credentials(newIn, newPin, newBackupPin), chaff::Kdf::Argon2id, rekeyRecovery,
+                                                rekeySuite ? &*rekeySuite : nullptr);
+                }
+                // Each step is safe to stop after (Cancel): the rest is done the next time.
+                while (volume->RekeyStep()) {
+                    job.Report("Moving the volume to the new key", volume->Info().rekeyProgress);
+                    if (job.Cancelled()) {
+                        if (!words->empty())
+                            throw chaff::Error("Stopped. The new recovery key (write it down now, it is not shown again):\n\n    " +
+                                               *words + "\n\nThe change goes on when you choose Change the volume key again.");
+                        throw chaff::Cancelled();
+                    }
+                }
+                break;
+            }
+            case 6: {
+                job.Report("Making the shares", 0.1);
+                const std::vector<std::vector<uint8_t>> shares = volume->AddShares(sharesNeeded, sharesCount);
+                for (size_t i = 0; i < shares.size(); ++i) {
+                    platform::FileSink sink(sharesOut + "." + std::to_string(i + 1));
+                    sink.Write(shares[i].data(), shares[i].size());
+                    sink.Commit();
+                }
+                break;
+            }
+            default: {
+                vol::Credentials c;
+                if (removeShares)
+                    for (const std::string& p : removeParts) c.shares.push_back(platform::ReadFileBytes(p, 4096));
+                else if (removeRecovery) c.recoveryKey = recovery;
+                else c = credentials(oldIn, oldPin);
+                job.Report("Finding its key slot", 0.1);
+                volume->RemoveCredentials(c);
+                break;
+            }
+            }
+        },
+        [this, task, words, where, pub, sharesNeeded, sharesCount, sharesOut] {
+            m_vol.keysPublic = -1;
+            const std::string who = pub.name.empty() ? std::string("this public key") : "\"" + pub.name + "\"";
+            int slots = 0;
+            for (auto& x : m_opened)
+                if (x->where == where) slots = x->volume->SlotCount();
+            const std::string count = "\n\n" + std::to_string(slots) + (slots == 1 ? " passphrase or recovery key opens" :
+                                      " passphrases or recovery keys open") + " it now.";
+            const std::string oldCopies = "\n\nA copy of the volume made before still opens with the old one.";
+            switch (task) {
+            case 0:
+                ShowMessage("Passphrase changed", "The new passphrase opens " + where + "; the old one no longer does." +
+                            oldCopies + count);
+                break;
+            case 1:
+                ShowMessage("Passphrase added", "The new passphrase opens " + where + " too." + count);
+                break;
+            case 2:
+                ShowMessage("Recovery key made", "New recovery key for " + where + " (shown only now: write it down and keep "
+                            "it apart from the volume):\n\n    " + *words + "\n\nIt opens the volume if the passphrase is "
+                            "lost." + count);
+                WipeString(*words);
+                break;
+            case 4:
+                ShowMessage("Public key added", where + " now also opens with the private key of " + who +
+                            ".\n\nIts six words: " + pub.Fingerprint() + count);
+                break;
+            case 6:
+                ShowMessage("Shares made", std::to_string(sharesCount) + " shares saved:\n" + sharesOut + ".1  ...  " +
+                            sharesOut + "." + std::to_string(sharesCount) + "\n\nAny " + std::to_string(sharesNeeded) +
+                            " of them open " + where + " (Open with: Shares). Keep them apart: whoever gathers " +
+                            std::to_string(sharesNeeded) + " can open the volume." + count, sharesOut + ".1");
+                m_vol.sharesOut.clear();
+                break;
+            case 7:
+                ShowMessage("Volume key changed", where + " has a new key: removed passphrases, recovery keys, shares and "
+                            "public keys, and copies of its header made before, can no longer read it. It opens with the "
+                            "passphrase you entered" + std::string(words->empty() ? "" : " and this new recovery key (shown "
+                            "only now: write it down and keep it apart from the volume):\n\n    " + *words) +
+                            "\n\nAdd other passphrases, public keys and shares again if they are still wanted. Copies of the "
+                            "volume file made before still open with the old keys: delete them." + count);
+                WipeString(*words);
+                break;
+            case 5:
+                ShowMessage("Public key removed", where + " no longer opens with the private key of " + who + "." +
+                            oldCopies + count);
+                break;
+            default:
+                ShowMessage("Removed", "It no longer opens " + where + "." + oldCopies + count);
+                break;
+            }
+            WipePasswords(m_vol.keysOld);
+            WipePasswords(m_vol.keysNew);
+            platform::SecureWipe(m_vol.keysRecovery.s, sizeof(m_vol.keysRecovery.s));
         });
 }
 

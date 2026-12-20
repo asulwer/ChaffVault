@@ -260,6 +260,13 @@ void Report(Progress* p, const char* stage, double fraction);
 // recipient slots, expanded with HKDF (no password, so no memory-hard derivation).
 const FormatSpec& RecipientFormat();
 
+// One secret of 64 bytes sealed for one public key in a recipient slot (kRecipientSlotSize bytes), as a
+// file's slots but under the caller's own `label`, so slots of different uses never mix (volumes).
+std::string PublicKeyId(const PublicKey& pk);   // 64 bytes
+void SealForPublicKey(const PublicKey& pk, const byte secret[64], const char* label, byte* slot, detail::KeyStream& rng);
+// True, with the secret, if `slot` was sealed for `key` under `label`.
+bool OpenWithPrivateKey(const PrivateKey& key, const byte* slot, const char* label, SecByteBlock& secret);
+
 // Keys supplied directly instead of derived from passwords. derive(salt, setMaster, whiteMaster)
 // is called once the container salt is known.
 struct PresetKeys {

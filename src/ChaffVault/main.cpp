@@ -219,6 +219,8 @@ void FitWindowToContent(HWND hwnd, float neededClient)
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
+static App* g_app = nullptr;   // for closing with volumes open, and the end of the session
+
 static LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
     if (ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam)) return true;
@@ -255,6 +257,12 @@ static LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
     case WM_SYSCOMMAND:
         if ((wParam & 0xfff0) == SC_KEYMENU) return 0;
         break;
+    case WM_CLOSE:
+        if (g_app && !g_app->MayClose()) return 0;   // it asks first, then quits (QuitRequested)
+        break;
+    case WM_ENDSESSION:
+        if (wParam && g_app) g_app->LockAllVolumes();   // logging off or shutting down: save and lock now
+        return 0;
     case WM_DESTROY:
         ::PostQuitMessage(0);
         return 0;
@@ -265,6 +273,19 @@ static LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR cmdLine, int)
 {
     hardening::HardenProcess();
+    // The elevated helper of the Volumes page: "--drive-handle E: <pid>" opens and locks a drive and
+    // passes it to the app that started it (Drives.h). No window.
+    {
+        int argc = 0;
+        LPWSTR* argv = ::CommandLineToArgvW(::GetCommandLineW(), &argc);
+        const bool helper = argv && (argc == 4 || (argc == 5 && std::wcscmp(argv[4], L"erase") == 0)) &&
+                            std::wcscmp(argv[1], L"--drive-handle") == 0;
+        int code = 0;
+        if (helper) code = chaff::volume::DriveHandleHelperMain(platform::WideToUtf8(argv[2]), platform::WideToUtf8(argv[3]),
+                                                                argc == 5);
+        if (argv) ::LocalFree(argv);
+        if (helper) return code;
+    }
     // --allow-capture: start with screen-capture protection off (for screenshots and tutorials).
     const bool allowCapture = cmdLine && std::wcsstr(cmdLine, L"--allow-capture") != nullptr;
     ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
@@ -318,6 +339,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR cmdLine, int)
 
     {
         App app(hwnd);
+        g_app = &app;
         hardening::LockInRam(&app, sizeof(app));   // the password fields live in App
         app.SetFonts(ui, mono);
         app.SetCaptureProtected(!allowCapture);
@@ -354,6 +376,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR cmdLine, int)
             ImGui::NewFrame();
             app.Frame();
             ImGui::Render();
+            if (app.QuitRequested()) done = true;
             FitWindowToContent(hwnd, app.NeededHeight());
             FitWindowWidth(hwnd, app.NeededWidth());
 
@@ -365,6 +388,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR cmdLine, int)
             const HRESULT hr = g_swapChain->Present(1, 0);
             g_occluded = (hr == DXGI_STATUS_OCCLUDED);
         }
+        g_app = nullptr;
     }
     ClearOurClipboard(hwnd, true);
 
