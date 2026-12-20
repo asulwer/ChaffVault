@@ -2507,18 +2507,8 @@ static void TestMount()
         }
 
         // Append, truncate, overwrite.
-        CHECK(PosixWrite(root + "Docs/Note.txt", "!!", O_WRONLY | O_APPEND));
-        {
-            const std::string appended = PosixRead(root + "Docs/Note.txt");
-            CHECK(appended == text + "!!");
-            if (appended != text + "!!") {
-                const Attr a = v->Resolve("Docs/Note.txt");
-                std::vector<uint8_t> raw(a.size);
-                v->Read(a.ino, 0, raw.data(), raw.size());
-                std::printf("    read \"%s\" (%zu bytes); the volume holds \"%s\" (%llu bytes)\n", appended.c_str(),
-                            appended.size(), std::string(raw.begin(), raw.end()).c_str(), (unsigned long long)a.size);
-            }
-        }
+        CHECK(PosixWrite(root + "Docs/Note.txt", std::string("!!"), O_WRONLY | O_APPEND));
+        CHECK(PosixRead(root + "Docs/Note.txt") == text + "!!");
         CHECK(::truncate((root + "big.bin").c_str(), 5000) == 0);
         CHECK(PosixRead(root + "big.bin") == std::string(big.begin(), big.begin() + 5000));
         CHECK(PosixWrite(root + "big.bin", "small"));
