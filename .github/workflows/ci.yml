@@ -37,6 +37,7 @@ jobs:
         run: bin\x64\Release\CoreTests.exe
 
       - name: Volume tests (experimental)
+        timeout-minutes: 30
         run: bin\x64\Release\VolumeTests.exe
 
       - name: Command-line tests
@@ -74,6 +75,7 @@ jobs:
         run: build/CoreTests
 
       - name: Volume tests (experimental)
+        timeout-minutes: 30
         run: build/VolumeTests
 
       - name: Platform tests

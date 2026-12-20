@@ -655,10 +655,11 @@ Mount::Mount(Volume& volume, const std::string& mountPoint, bool readOnly)
         throw Error("Cannot mount the volume at " + dir + " (FUSE refused it; see the message above).");
     }
     m->where = dir;
-    struct stat st{};
-    if (::stat(dir.c_str(), &st) == 0) m->device = st.st_dev;
     fuse* f = m->f;
     m->loop = std::thread([f] { fuse_loop_mt(f, 0); });
+    // Only once requests are served: stat on the mount point is itself a request to this file system.
+    struct stat st{};
+    if (::stat(dir.c_str(), &st) == 0) m->device = st.st_dev;
 
     m->committer = std::thread([impl = m.get()] {
         std::unique_lock<std::mutex> lock(impl->mu);

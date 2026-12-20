@@ -2619,6 +2619,7 @@ int main(int argc, char** argv)
     SetConsoleOutputCP(CP_UTF8);
 #endif
     chaff::detail::g_fastKdfForTests = true;
+    std::setvbuf(stdout, nullptr, _IONBF, 0);   // progress shows at once, also through a pipe (CI)
     std::printf("VolumeTests (seed %u%s)\n", g_seed, g_quick ? ", quick" : "");
     try {
         TestNames();
