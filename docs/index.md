@@ -51,7 +51,7 @@ own photos. Free and open source, for Windows and Linux.
 
 ## Can I trust it?
 
-* **Open source** ([MIT](https://github.com/asulwer/ChaffVault/blob/main/LICENSE)), built only from
+* **Open source** ([GPLv3 or later](https://github.com/asulwer/ChaffVault/blob/main/LICENSE)), built only from
   well-known libraries: Crypto++, Argon2, Monocypher, mlkem-native.
 * **Reproducible builds**: anyone can rebuild a release and check that it is the published one, byte for
   byte (`packaging/verify_release.py`). Every change is built twice in CI to make sure.
