@@ -23,10 +23,14 @@ for files you work on every day.
 
 ## What you need
 
-* **Windows**: [WinFsp](https://winfsp.dev/rel/) (free), which lets a program show a drive. ChaffVault
-  works without it; only opening volumes needs it.
-* **Linux and macOS**: not yet. Volumes made on Windows will open there once those versions exist (the
-  format is the same everywhere).
+* **Windows**: [WinFsp](https://winfsp.dev/rel/) (free), which lets a program show a drive. Its installer
+  comes in the release zip: when you open a volume and WinFsp is missing, the app offers **Install
+  WinFsp** (Windows asks for administrator rights, since WinFsp adds a driver). ChaffVault works without
+  it; only opening volumes needs it.
+* **Linux**: FUSE, from the `fuse3` package (the `.deb` installs it). A volume opens as a folder,
+  `~/ChaffVault/<its name>`, removed again when it is locked; `mount` also takes a folder of your own.
+* **macOS**: not yet. The format is the same everywhere: a volume made on Windows opens on Linux and the
+  other way round.
 
 ## Where a volume can live
 
@@ -222,9 +226,10 @@ change.
 ## Limits
 
 * Experimental (see the top of this page).
-* Opening a volume as a drive is Windows only for now. On Linux the command line creates, checks and
-  re-keys volumes, on files and on partitions and disks (`/dev/sdb1`, `/dev/sdb`, as root), but cannot
-  mount them yet.
+* On Linux, names ignore case as on Windows (`Notes.txt` and `notes.txt` are one file), so a volume
+  opens the same everywhere. Files belong to you (the user who opened it, also with `sudo`); other
+  owners and groups are not kept. A volume on a partition or disk (`/dev/sdb1`, `/dev/sdb`) needs root
+  to open (`sudo chaffvault-cli mount /dev/sdb1`); its folder still belongs to you.
 * Shortcuts and symbolic links made on other systems show as small files; Windows' alternate data
   streams, permissions (ACLs) and extended attributes are not kept.
 * A deleted file's blocks are not overwritten at once on the disk below (an SSD may keep old copies of
@@ -243,4 +248,5 @@ change.
 
 Volumes use **WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos**
 ([github.com/winfsp/winfsp](https://github.com/winfsp/winfsp)), under its free and open source software
-exception, to appear as drives on Windows.
+exception, to appear as drives on Windows; the release zip includes its unmodified installer. On Linux
+they use [FUSE](https://github.com/libfuse/libfuse) (libfuse 3, LGPL 2.1) from the distribution.

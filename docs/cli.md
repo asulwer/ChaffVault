@@ -98,7 +98,8 @@ with the old entry no longer open); `--force` skips the question.
 ## Volumes (experimental)
 
 A [volume](volumes.html) is an encrypted container that opens as a drive. On Windows, opening one needs
-[WinFsp](https://winfsp.dev/rel/).
+[WinFsp](https://winfsp.dev/rel/) (its installer is in the release zip); on Linux it opens as a folder,
+with FUSE (the `fuse3` package).
 
 ```
 chaffvault-cli create-volume Vault.cvol --size 2G          a volume file
@@ -109,6 +110,7 @@ chaffvault-cli create-volume Vault.cvol --size 4G --deniable   hidden behind a d
 chaffvault-cli create-volume disk2 --erase                 a whole disk (its partitions are deleted)
 chaffvault-cli list-drives                                 partitions and disks, and which can be used
 chaffvault-cli mount Vault.cvol [F:]                       open it as a drive until Ctrl+C
+chaffvault-cli mount Vault.cvol [~/Private]                Linux: as a folder (default ~/ChaffVault/NAME)
 chaffvault-cli check-volume Vault.cvol                     read and check every part of it
 chaffvault-cli add-public-key Vault.cvol friend.pub        it also opens with that key's private key
 chaffvault-cli remove-public-key Vault.cvol friend.pub
@@ -119,8 +121,9 @@ chaffvault-cli mount Vault.cvol --with-decoy               a hidden volume, and 
 
 On **Linux**, a partition is given by its device (`/dev/sdb1`) and a whole disk by its own (`/dev/sdb`);
 `list-drives` lists them, and the tool must run as root (`sudo`), with nothing on the device mounted.
-Mounting is not available on Linux yet (`create-volume`, `check-volume`, `rekey-volume` and the key
-commands work).
+`mount` opens a volume as a folder: `~/ChaffVault/<label>` unless you give one (made if missing,
+otherwise it must be empty; a folder made for it is removed when it is locked). Names ignore case there
+too, as on Windows. **Ctrl+C** locks it, as does `kill` (SIGTERM) or closing the terminal (SIGHUP).
 
 * **Creating** asks for a new passphrase (or takes `--passphrase-file`, `--generate`...) and shows a
   12-word **recovery key** once (`--no-recovery-key` to skip it). `--label` names the drive; `--kdf` and

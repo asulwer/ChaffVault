@@ -809,7 +809,7 @@ void App::DrawAbout()
 
     Section("Credits");
     ImGui::TextWrapped("Built with Dear ImGui, Crypto++, the Argon2 reference implementation, mlkem-native (ML-KEM) "
-                       "and Monocypher (X25519); on Linux, libfido2 (security keys). "
+                       "and Monocypher (X25519); on Linux, libfido2 (security keys) and libfuse (volumes). "
                        "Passphrase words: EFF Large Wordlist (Electronic Frontier Foundation, CC BY 3.0 US).");
     ImGui::TextUnformatted("Volumes use WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos:");
     ImGui::SameLine();
@@ -2272,6 +2272,16 @@ chaff::MainPasswords KeyPasswords(const VolumesPage& v)
     return m;
 }
 
+// What the file manager opens for a mounted volume: "X:\" on Windows, its folder on Linux.
+std::string MountFolder(const std::string& where)
+{
+#ifdef _WIN32
+    return where + "\\";
+#else
+    return where;
+#endif
+}
+
 // Drive letters nothing uses, from Z: down (Windows).
 std::vector<char> FreeLetters()
 {
@@ -2447,7 +2457,7 @@ void App::DrawVolumes()
                                 (o.readOnly ? "  (read-only)" : "") + (info.hidden ? "  (hidden)" : "") + "  -  " +
                                 FormatBytes(info.freeBytes) + " bytes free of " + FormatBytes(info.totalBytes)).c_str());
         ImGui::SameLine();
-        if (ImGui::SmallButton("Show")) platform::OpenFolder(o.where + "\\");
+        if (ImGui::SmallButton("Show")) platform::OpenFolder(MountFolder(o.where));
         ImGui::SetItemTooltip("Open the drive in the file manager.");
         ImGui::SameLine();
         if (ImGui::SmallButton("Keys")) v.keysFor = v.keysFor == o.where ? std::string() : o.where;
@@ -2462,7 +2472,7 @@ void App::DrawVolumes()
                         o.decoy = o.volume->DecoyView();
                         o.decoyMount = std::make_unique<vol::Mount>(*o.decoy, std::string(), o.readOnly);
                         o.decoyWhere = o.decoyMount->Where();
-                        platform::OpenFolder(o.decoyWhere + "\\");
+                        platform::OpenFolder(MountFolder(o.decoyWhere));
                     } catch (const std::exception& e) {
                         o.HideDecoy();
                         ShowMessage("The decoy could not be shown", e.what());
@@ -2905,9 +2915,20 @@ void App::DrawUnlockVolume()
                           "volume; changes are saved every few seconds and when you lock it (Volumes page).");
     if (!mountWhy.empty()) {
         ColoredText(kAmber, mountWhy);
-        if (mountWhy.find("winfsp.dev") != std::string::npos)
+        if (!vol::Mount::WinFspInstaller().empty()) {
+            ImGui::BeginDisabled(m_job.Active());
+            if (ImGui::Button("Install WinFsp")) StartInstallWinFsp();
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            HelpMarker("Runs the WinFsp installer that comes with ChaffVault. WinFsp adds a driver that lets volumes "
+                       "appear as drives, so Windows asks for administrator rights.");
+        } else if (mountWhy.find("winfsp.dev") != std::string::npos) {
             ImGui::TextLinkOpenURL("Download WinFsp (winfsp.dev)", "https://winfsp.dev/rel/");
+        }
     }
+#ifndef _WIN32
+    ImGui::TextDisabled("It opens as a folder in ChaffVault in your home folder.");
+#endif
     const std::vector<char> letters = FreeLetters();
     if (!letters.empty()) {
         if (v.letter && std::find(letters.begin(), letters.end(), v.letter) == letters.end()) v.letter = 0;
@@ -2925,10 +2946,10 @@ void App::DrawUnlockVolume()
             ImGui::EndCombo();
         }
         ImGui::SameLine();
-        ImGui::Checkbox("Read-only", &v.readOnly);
-        ImGui::SameLine();
-        HelpMarker("Read-only: the files can be read and copied, but nothing on the drive can be changed.");
     }
+    ImGui::Checkbox("Read-only", &v.readOnly);
+    ImGui::SameLine();
+    HelpMarker("Read-only: the files can be read and copied, but nothing on the drive can be changed.");
     EndPage();
 
     const OpenedVolume* already = nullptr;
@@ -2961,7 +2982,12 @@ void App::DrawUnlockVolume()
         if (!uc.ok) credBlocker = Friendly(uc.message, !m_advanced);
     }
     const std::string openBlocker = !credBlocker.empty() ? credBlocker
-                                  : mountWhy.empty() ? std::string() : std::string("WinFsp is needed to open a volume.");
+                                  : mountWhy.empty() ? std::string()
+#ifdef _WIN32
+                                                     : std::string("WinFsp is needed to open a volume.");
+#else
+                                                     : std::string("FUSE is needed to open a volume.");
+#endif
     ImGui::Separator();
     if (BigButton("Unlock", openBlocker.empty() && !m_job.Active())) StartOpenVolume();
     ImGui::SetItemTooltip("Opens the volume as a drive.");
@@ -3042,8 +3068,14 @@ void App::StartOpenVolume()
             m_screen = Screen::Volumes;
             platform::SecureWipe(m_vol.recovery.s, sizeof(m_vol.recovery.s));
             platform::SecureWipe(m_vol.keyPass.s, sizeof(m_vol.keyPass.s));
-            platform::OpenFolder(where + "\\");
+            platform::OpenFolder(MountFolder(where));
         });
+}
+
+void App::StartInstallWinFsp()
+{
+    m_job.Start("Installing WinFsp", [](Job&) { vol::Mount::InstallWinFsp(); },
+                [] { (void)vol::Mount::Unavailable(); });
 }
 
 void App::StartCheckVolume()

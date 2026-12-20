@@ -15,8 +15,8 @@ void HardenProcess()
     // Not dumpable: no core dumps either way, and other processes of the same user cannot attach a
     // debugger or read this process's memory through /proc (Yama ptrace_scope aside).
     ::prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);
-    // Whatever the app starts (zenity, kdialog, xdg-open) can never gain privileges.
-    ::prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
+    // Not PR_SET_NO_NEW_PRIVS: opening a volume as a folder runs FUSE's fusermount3, which must gain
+    // its setuid rights to mount. The programs started otherwise (zenity, kdialog, xdg-open) have none.
 }
 
 // X11 and Wayland have no way for a window to opt out of screen capture.

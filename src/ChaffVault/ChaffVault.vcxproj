@@ -58,6 +58,9 @@
     <WinFspDir>$([MSBuild]::GetRegistryValueFromView('HKEY_LOCAL_MACHINE\SOFTWARE\WinFsp', 'InstallDir', null, RegistryView.Registry32))</WinFspDir>
     <HaveWinFsp Condition="'$(WinFspDir)'!='' and Exists('$(WinFspDir)inc\winfsp\winfsp.h')">true</HaveWinFsp>
   </PropertyGroup>
+  <Target Name="RequireWinFsp" BeforeTargets="PrepareForBuild" Condition="'$(RequireWinFsp)'=='true' and '$(HaveWinFsp)'!='true'">
+    <Error Text="WinFsp's developer files are missing (python packaging/winfsp.py --install): this build could not open volumes as drives." />
+  </Target>
   <ItemDefinitionGroup Condition="'$(HaveWinFsp)'=='true'">
     <ClCompile>
       <AdditionalIncludeDirectories>$(WinFspDir)inc;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>

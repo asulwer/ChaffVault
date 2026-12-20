@@ -27,7 +27,7 @@ Kubuntu), any file or folder, any size. Free and open source.
 * **Command line**: `chaffvault-cli` locks and unlocks from scripts.
 * **Volumes (experimental)**: an encrypted container that opens as a drive, in a file, a cloud folder, a
   USB drive or a whole disk; every block checked, crash-safe, indistinguishable from random data
-  (Windows, with [WinFsp](https://winfsp.dev)).
+  (Windows, with [WinFsp](https://winfsp.dev), whose installer is in the zip; Linux, as a folder with FUSE).
 
 ## Can I trust it?
 
@@ -66,7 +66,7 @@ git clone --recurse-submodules https://github.com/asulwer/ChaffVault.git
 ```
 
 Open `ChaffVault.slnx`, choose `Release | x64`, build. On Linux: `sudo apt install build-essential cmake
-libsdl2-dev libfido2-dev`, then `cmake -B build && cmake --build build -j`. Details:
+libsdl2-dev libfido2-dev libfuse3-dev`, then `cmake -B build && cmake --build build -j`. Details:
 [Building from source](https://asulwer.github.io/ChaffVault/building.html).
 
 ## License
@@ -76,5 +76,5 @@ ChaffVault is free software: you can redistribute it and/or modify it under the 
 of the License, or (at your option) any later version (`GPL-3.0-or-later`). Versions up to 2026.12.19
 were released under the MIT License. Third-party components: Dear ImGui (MIT), Crypto++ (Boost Software License 1.0),
 Argon2 (CC0 / Apache 2.0), mlkem-native (Apache 2.0 / ISC / MIT), Monocypher (CC0 / BSD 2-clause),
-libfido2 on Linux (BSD 2-clause),
-EFF Large Wordlist (CC BY 3.0 US).
+libfido2 and libfuse on Linux (BSD 2-clause; LGPL 2.1), the WinFsp installer in the Windows zip (GPLv3
+with a FLOSS exception), EFF Large Wordlist (CC BY 3.0 US).

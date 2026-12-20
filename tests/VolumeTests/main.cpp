@@ -7,7 +7,11 @@
 #define NOMINMAX
 #include <windows.h>
 #else
+#include <cerrno>
+#include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <unistd.h>
 #endif
 
 #include "Drives.h"
@@ -2398,6 +2402,189 @@ static void TestMount()
         mnt.Stop();
     }
 }
+#else
+// Linux: the same through FUSE, with POSIX calls.
+static bool PosixWrite(const std::string& path, const void* data, size_t n, int flags = O_WRONLY | O_CREAT | O_TRUNC)
+{
+    const int fd = ::open(path.c_str(), flags, 0644);
+    if (fd < 0) return false;
+    const uint8_t* p = static_cast<const uint8_t*>(data);
+    size_t done = 0;
+    while (done < n) {
+        const ssize_t w = ::write(fd, p + done, n - done);
+        if (w <= 0) break;
+        done += (size_t)w;
+    }
+    return ::close(fd) == 0 && done == n;
+}
+
+static bool PosixWrite(const std::string& path, const std::string& s, int flags = O_WRONLY | O_CREAT | O_TRUNC)
+{
+    return PosixWrite(path, s.data(), s.size(), flags);
+}
+
+static std::string PosixRead(const std::string& path)
+{
+    std::ifstream f(path, std::ios::binary);
+    if (!f) return "<missing>";
+    return std::string(std::istreambuf_iterator<char>(f), {});
+}
+
+static std::vector<std::string> PosixList(const std::string& dir)
+{
+    std::vector<std::string> out;
+    std::error_code ec;
+    for (const auto& e : std::filesystem::directory_iterator(dir, ec)) out.push_back(e.path().filename().string());
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+static void TestMount()
+{
+    namespace fs = std::filesystem;
+    std::printf("Mounted as a folder (FUSE)\n");
+    const std::string why = Mount::Unavailable();
+    if (!why.empty()) {
+        std::printf("    skipped: %s\n", why.c_str());
+        return;
+    }
+    MemoryStore s(0);
+    CreateOptions co;
+    co.label = "Test vault";
+    s.Bytes() = NewVolumeImage(64ull << 20, Pass(kPass), nullptr, co);
+    std::mt19937 rng(g_seed);
+    const std::vector<uint8_t> big = Bytes(20'000'000, rng);
+    const std::string text = "hello from Linux";
+    const fs::path base = fs::temp_directory_path() / ("chaffvault-mount-test-" + std::to_string(g_seed));
+    std::error_code ec;
+    fs::remove_all(base, ec);
+    fs::create_directories(base);
+    const std::string dir = (base / "mnt").string();
+    const uint64_t when = 130000000000000000ull;   // 2012, in the units of Attr
+    {
+        auto v = Volume::Open(s, Pass(kPass));
+        Mount mnt(*v, dir, false);
+        std::printf("    at %s\n", mnt.Where().c_str());
+        CHECK(mnt.Where() == dir);
+        const std::string root = dir + "/";
+
+        struct statvfs sv{};
+        CHECK(::statvfs(dir.c_str(), &sv) == 0 && (uint64_t)sv.f_blocks * sv.f_frsize == v->Info().totalBytes / kBlock * kBlock);
+
+        // Folders, files, any case, names kept as typed.
+        CHECK(::mkdir((root + "Docs").c_str(), 0755) == 0);
+        CHECK(::mkdir((root + "DOCS").c_str(), 0755) != 0 && errno == EEXIST);
+        CHECK(PosixWrite(root + "Docs/Note.txt", text));
+        CHECK(PosixRead(root + "docs/NOTE.TXT") == text);
+        CHECK(PosixList(root + "Docs") == std::vector<std::string>{ "Note.txt" });
+        CHECK(PosixWrite(root + "Docs/Déjà vu Ω.txt", "unicode"));
+        CHECK(PosixRead(root + "docs/DÉJÀ VU ω.TXT") == "unicode");
+        CHECK(::access((root + "Missing/x.txt").c_str(), F_OK) != 0 && errno == ENOENT);
+
+        // A large file, read back whole.
+        CHECK(PosixWrite(root + "big.bin", big.data(), big.size()));
+        const std::string back = PosixRead(root + "big.bin");
+        CHECK(back.size() == big.size() && std::memcmp(back.data(), big.data(), big.size()) == 0);
+
+        // Open files are listed, with their program, until it closes them.
+        {
+            const std::string bigPath = root + "big.bin";
+            auto listed = [&] {
+                for (const Mount::OpenFile& f : mnt.OpenFiles())
+                    if (!f.folder && f.path == bigPath) return f;
+                return Mount::OpenFile{};
+            };
+            const int fd = ::open(bigPath.c_str(), O_RDONLY);
+            const Mount::OpenFile f = listed();
+            CHECK(fd >= 0 && f.path == bigPath && f.pid == (uint32_t)::getpid() && f.program == "VolumeTests");
+            ::close(fd);
+            bool gone = false;
+            for (int i = 0; i < 100 && !gone; ++i) {
+                gone = listed().path.empty();
+                if (!gone) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            }
+            CHECK(gone);
+        }
+
+        // Append, truncate, overwrite.
+        CHECK(PosixWrite(root + "Docs/Note.txt", std::string("!!"), O_WRONLY | O_APPEND));
+        CHECK(PosixRead(root + "Docs/Note.txt") == text + "!!");
+        CHECK(::truncate((root + "big.bin").c_str(), 5000) == 0);
+        CHECK(PosixRead(root + "big.bin") == std::string(big.begin(), big.begin() + 5000));
+        CHECK(PosixWrite(root + "big.bin", "small"));
+        CHECK(PosixRead(root + "big.bin") == "small");
+        CHECK(PosixWrite(root + "big.bin", big.data(), big.size()));
+
+        // Rename, move, replace, delete.
+        CHECK(::rename((root + "Docs/Note.txt").c_str(), (root + "Moved.txt").c_str()) == 0);
+        CHECK(::access((root + "Docs/Note.txt").c_str(), F_OK) != 0);
+        CHECK(PosixWrite(root + "other.txt", "x"));
+        CHECK(::rename((root + "Moved.txt").c_str(), (root + "other.txt").c_str()) == 0);   // replaces, as POSIX does
+        CHECK(PosixRead(root + "other.txt") == text + "!!");
+        CHECK(::rename((root + "other.txt").c_str(), (root + "OTHER.txt").c_str()) == 0);   // case only
+        CHECK(PosixList(dir) == (std::vector<std::string>{ "Docs", "OTHER.txt", "big.bin" }));
+        CHECK(::unlink((root + "other.txt").c_str()) == 0);
+        CHECK(::rmdir((root + "Docs").c_str()) != 0 && errno == ENOTEMPTY);
+        CHECK(::unlink((root + "Docs").c_str()) != 0 && errno == EISDIR);
+        CHECK(::mkdir((root + "Empty").c_str(), 0755) == 0 && ::rmdir((root + "Empty").c_str()) == 0);
+        CHECK(::rename((root + "Docs").c_str(), (root + "Papers").c_str()) == 0);   // a folder
+
+        // A folder with many entries: every name once.
+        CHECK(::mkdir((root + "Many").c_str(), 0755) == 0);
+        std::vector<std::string> made;
+        for (int i = 0; i < 2000; ++i) {
+            char nm[64];
+            std::snprintf(nm, sizeof(nm), "File number %04d with a longer name.txt", i);
+            made.push_back(nm);
+            CHECK(PosixWrite(root + "Many/" + nm, ""));
+        }
+        std::sort(made.begin(), made.end());
+        CHECK(PosixList(root + "Many") == made);
+        for (const std::string& nm : made) ::unlink((root + "Many/" + nm).c_str());
+        CHECK(PosixList(root + "Many").empty() && ::rmdir((root + "Many").c_str()) == 0);
+
+        // Permissions, links, times.
+        struct stat st{};
+        CHECK(::chmod((root + "Papers/Déjà vu Ω.txt").c_str(), 0600) == 0);
+        CHECK(::stat((root + "Papers/Déjà vu Ω.txt").c_str(), &st) == 0 && (st.st_mode & 07777) == 0600 &&
+              S_ISREG(st.st_mode) && st.st_uid == ::getuid());
+        CHECK(::symlink("Papers/Déjà vu Ω.txt", (root + "link").c_str()) == 0);
+        char target[256] = {};
+        CHECK(::readlink((root + "link").c_str(), target, sizeof(target) - 1) > 0 && std::string(target) == "Papers/Déjà vu Ω.txt");
+        CHECK(PosixRead(root + "link") == "unicode");
+        CHECK(::unlink((root + "link").c_str()) == 0);
+        timespec times[2] = {};
+        times[0].tv_nsec = UTIME_OMIT;
+        times[1].tv_sec = (time_t)((when - 116444736000000000ull) / 10000000);
+        CHECK(::utimensat(AT_FDCWD, (root + "big.bin").c_str(), times, 0) == 0);
+        CHECK(::stat((root + "big.bin").c_str(), &st) == 0 && st.st_mtim.tv_sec == times[1].tv_sec);
+        mnt.Stop();
+        CHECK(!fs::exists(dir));   // the folder made for the mount is gone
+    }
+    {
+        // What Linux wrote, read through the engine.
+        auto v = Volume::Open(s, Pass(kPass));
+        const Attr b = v->Resolve("big.bin");
+        std::vector<uint8_t> got(big.size());
+        CHECK(b.size == big.size() && v->Read(b.ino, 0, got.data(), got.size()) == big.size() && got == big);
+        CHECK(b.modified == when);
+        const Attr n = v->Resolve("Papers/déjà vu ω.txt");
+        CHECK(n.mode == 0600);
+        CHECK(v->ReadDir(kRootIno).size() == 2);
+        CHECK(v->Check().empty());
+    }
+    {
+        // Read-only: everything reads, nothing changes.
+        auto v = Volume::Open(s, Pass(kPass), true);
+        Mount mnt(*v, dir, true);
+        const std::string root = dir + "/";
+        CHECK(PosixRead(root + "Papers/Déjà vu Ω.txt") == "unicode");
+        CHECK(::mkdir((root + "New").c_str(), 0755) != 0 && errno == EROFS);
+        CHECK(!PosixWrite(root + "big.bin", "no"));
+        mnt.Stop();
+    }
+    fs::remove_all(base, ec);
+}
 #endif
 
 static void Speed()
@@ -2432,6 +2619,7 @@ int main(int argc, char** argv)
     SetConsoleOutputCP(CP_UTF8);
 #endif
     chaff::detail::g_fastKdfForTests = true;
+    std::setvbuf(stdout, nullptr, _IONBF, 0);   // progress shows at once, also through a pipe (CI)
     std::printf("VolumeTests (seed %u%s)\n", g_seed, g_quick ? ", quick" : "");
     try {
         TestNames();
@@ -2458,9 +2646,7 @@ int main(int argc, char** argv)
         TestSmallCaches();
         TestRekey();
         TestRekeyCrashes();
-#ifdef _WIN32
         TestMount();
-#endif
         Speed();
     } catch (const std::exception& e) {
         ++g_failures;

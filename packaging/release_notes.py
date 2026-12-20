@@ -54,12 +54,14 @@ def main() -> int:
 
 ### Windows 10/11, 64-bit
 
-* **{zip_name}**: the app with its license files (recommended).
+* **{zip_name}**: the app with its license files and the WinFsp installer, which volumes need to open
+  as drives (recommended).
 * **ChaffVault.exe**: the app alone.
 * **chaffvault-cli.exe**: the [command-line tool](https://asulwer.github.io/ChaffVault/cli.html) alone, to
   lock and unlock from scripts. It is also in the zip.
 
-Portable executables: no installer, no registry keys or settings files.
+Portable executables: no installer, no registry keys or settings files. Only opening a volume as a drive
+needs WinFsp: the app offers to install it from the zip.
 
 > The executable is not code-signed, so Windows SmartScreen may show "Windows protected your PC".
 > Choose *More info* → *Run anyway*, or verify it as described below.

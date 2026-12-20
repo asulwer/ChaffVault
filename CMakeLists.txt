@@ -1,6 +1,6 @@
 # Linux build (Debian, Ubuntu, Kubuntu). On Windows, build ChaffVault.slnx with Visual Studio instead.
 #
-#   sudo apt install build-essential cmake libsdl2-dev libfido2-dev
+#   sudo apt install build-essential cmake libsdl2-dev libfido2-dev libfuse3-dev
 #   cmake -B build -DCMAKE_BUILD_TYPE=Release [-DCHAFFVAULT_VERSION=yyyy.MM.dd[.N]]
 #   cmake --build build -j
 #
@@ -111,6 +111,11 @@ file(GLOB CHAFFVOLUME_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/ChaffVo
 add_library(chaffvolume STATIC ${CHAFFVOLUME_SOURCES})
 target_include_directories(chaffvolume PUBLIC "${CMAKE_SOURCE_DIR}/src/ChaffVolume")
 target_link_libraries(chaffvolume PUBLIC chaffcore)
+# Volumes as folders: FUSE (libfuse 3), from the distribution (libfuse3-dev to build, fuse3 to mount).
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(FUSE3 REQUIRED IMPORTED_TARGET fuse3)
+target_link_libraries(chaffvolume PUBLIC PkgConfig::FUSE3)
+target_compile_definitions(chaffvolume PRIVATE CHAFF_HAVE_FUSE=1)
 add_executable(VolumeTests tests/VolumeTests/main.cpp)
 target_link_libraries(VolumeTests PRIVATE chaffvolume)
 
@@ -129,7 +134,6 @@ target_link_libraries(imgui PUBLIC SDL2::SDL2 OpenGL::GL ${CMAKE_DL_LIBS})
 
 set(APP "${CMAKE_SOURCE_DIR}/src/ChaffVault")
 # Security keys (FIDO2 hmac-secret): libfido2, from the distribution (libfido2-dev to build).
-find_package(PkgConfig REQUIRED)
 pkg_check_modules(FIDO2 REQUIRED IMPORTED_TARGET libfido2)
 add_library(chaffplatform STATIC ${APP}/Platform_linux.cpp ${APP}/Hardening_linux.cpp ${APP}/HiddenFolder.cpp ${APP}/FolderIO.cpp
   ${APP}/HardwareKey_linux.cpp)

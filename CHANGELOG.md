@@ -6,11 +6,24 @@ day). Every version opens files locked by all older versions; see
 
 ## Unreleased
 
+### Added
+- **Volumes on Linux open as a folder** (experimental), through FUSE: `chaffvault-cli mount VOLUME
+  [FOLDER]`, and **Unlock a file → A volume** in the app. By default the folder is `~/ChaffVault/<name>`,
+  removed again when the volume is locked. Names ignore case, as on Windows, so a volume opens the same
+  on both. The `.deb` now depends on `fuse3`.
+- **WinFsp comes with ChaffVault**: the Windows zip includes the WinFsp installer (2.2, unmodified), and
+  the app offers **Install WinFsp** when a volume is opened without it.
+
 ### Changed
 - **License**: ChaffVault is now released under the GNU General Public License, version 3 or later
   (`GPL-3.0-or-later`). Versions up to 2026.12.19 stay under the MIT License.
 
+- **Linux**: the app and the command-line tool no longer set "no new privileges" on themselves, which
+  kept FUSE's `fusermount3` from mounting a volume. Core dumps and debugging by other programs stay off.
+
 ### Fixed
+- **Volumes on Windows**: release 2026.12.19 was built without WinFsp, so it could not open volumes as
+  drives ("built without WinFsp"). Releases are now built with it, and the build fails if it is missing.
 - **Command-line tool**: `mount` says "Mounted at K:, … bytes free" instead of "Mounted at K::".
 
 ## 2026.12.19
