@@ -1092,12 +1092,12 @@ int MountVolume(const Options& o)
             } else {
                 decoy = vol->DecoyView();
                 decoyMount = std::make_unique<volume::Mount>(*decoy, std::string(), o.readOnly);
-                Say(o, "The decoy is at " + decoyMount->Where() + ": changing it from here does not use up its safe limit.");
+                Say(o, "The decoy is at " + decoyMount->Where() + ". Changing it from here does not use up its safe limit.");
             }
         }
         const volume::VolumeInfo info = vol->Info();
         if (!info.notice.empty()) std::fprintf(stderr, "%s\n", info.notice.c_str());
-        Say(o, "Mounted at " + mount.Where() + (o.readOnly ? " (read-only)" : "") + (info.hidden ? " (the hidden volume)" : "") + ": " +
+        Say(o, "Mounted at " + mount.Where() + (o.readOnly ? " (read-only)" : "") + (info.hidden ? " (the hidden volume)" : "") + ", " +
                    platform::FormatBytes(info.freeBytes) + " bytes free of " + platform::FormatBytes(info.totalBytes) +
                    ".\nPress Ctrl+C to lock it.");
         // An unfinished change of the volume key goes on while mounted (it is safe to stop at any time).

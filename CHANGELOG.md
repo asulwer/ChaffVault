@@ -10,6 +10,9 @@ day). Every version opens files locked by all older versions; see
 - **License**: ChaffVault is now released under the GNU General Public License, version 3 or later
   (`GPL-3.0-or-later`). Versions up to 2026.12.19 stay under the MIT License.
 
+### Fixed
+- **Command-line tool**: `mount` says "Mounted at K:, … bytes free" instead of "Mounted at K::".
+
 ## 2026.12.19
 
 Volumes (experimental): encrypted containers that open as drives.
