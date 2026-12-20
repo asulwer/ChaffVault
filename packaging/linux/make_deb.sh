@@ -109,7 +109,8 @@ printf 'chaffvault (%s) stable; urgency=medium\n\n  * ChaffVault %s. Changes:\n 
   "$VERSION" "$VERSION" "$DATE" | gzip -9n > "$DOC/changelog.gz"
 chmod 0644 "$DOC/changelog.gz"
 
-# Library dependencies of the binary, as Debian names them.
+# Library dependencies of the binary, as Debian names them (libfuse3 among them); fuse3 for
+# fusermount3, which mounts a volume as a folder without root.
 mkdir -p "$STAGE/debian"
 printf 'Source: chaffvault\n\nPackage: chaffvault\nArchitecture: amd64\n' > "$STAGE/debian/control"
 DEPENDS=$(cd "$STAGE" && dpkg-shlibdeps -O -e"pkg/usr/bin/chaffvault" -e"pkg/usr/bin/chaffvault-cli" | sed -n 's/^shlibs:Depends=//p')
@@ -123,7 +124,7 @@ Version: $VERSION
 Architecture: amd64
 Maintainer: asulwer <asulwer@users.noreply.github.com>
 Installed-Size: $SIZE
-Depends: $DEPENDS
+Depends: $DEPENDS, fuse3
 Recommends: zenity | kdialog
 Suggests: dbus-bin | dbus
 Section: utils
@@ -140,6 +141,9 @@ Description: layered file encryption hidden in noise, with deniable decoys
  .
  Key derivation: Argon2id or scrypt. Encryption: a cascade of 1 to 3 ciphers
  with independent keys, authenticated with HMAC-SHA512 and BLAKE2b.
+ .
+ Volumes (experimental): encrypted containers, in a file or on a drive, that
+ open as a folder (through FUSE).
 EOF
 chmod 0644 "$PKG/DEBIAN/control"
 (cd "$PKG" && find usr -type f | LC_ALL=C sort | xargs md5sum) > "$PKG/DEBIAN/md5sums"

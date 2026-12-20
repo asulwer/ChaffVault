@@ -125,9 +125,9 @@ Shows the version, the cipher names and the noise levels.
 .B help
 Shows the usage.
 .SH VOLUMES (EXPERIMENTAL)
-A volume is an encrypted container that opens as a drive. On Linux, volumes can
-be created, checked and given keys, but not yet mounted (that needs FUSE, which
-is to come); on Windows they are mounted with WinFsp. The format may still change.
+A volume is an encrypted container that opens as a drive. On Linux it opens as
+a folder through FUSE (the fuse3 package); on Windows as a drive, with WinFsp.
+The format may still change.
 .TP
 .BI "create\-volume " "FILE " "\-\-size " SIZE
 Creates a volume file of SIZE (16M or more; K, M, G or T). With
@@ -144,6 +144,17 @@ partitions are removed). Needs root, and nothing on the device may be mounted.
 .B list\-drives
 Lists partitions and disks, and why a volume may not go on one (mounted, the
 system is on it, swap, used by LVM, RAID or encryption).
+.TP
+.BI "mount " "VOLUME " \fR[\fPFOLDER\fR]\fP
+Opens the volume as a folder until Ctrl+C (or SIGTERM, SIGHUP), which locks it
+again: FOLDER (made if missing, otherwise it must be empty), or by default a new
+folder ~/ChaffVault/NAME, removed when it is locked. Names ignore case, as on
+Windows. Files belong to the user who opened it (also under sudo, needed for a
+volume on a device).
+.B \-\-read\-only
+changes nothing;
+.B \-\-with\-decoy
+also opens the decoy of a hidden volume, as a second folder.
 .TP
 .BI "check\-volume " VOLUME
 Reads and checks every part of the volume.

@@ -55,8 +55,11 @@ jobs:
           $sdk = $rc.VersionInfo.FileVersion.Split(' ')[0]
           "value=Visual Studio $vs (MSVC tools $tools, Windows SDK $sdk)" >> $env:GITHUB_OUTPUT
 
+      - name: WinFsp (volumes as drives; the pinned installer, with its developer files)
+        run: python packaging/winfsp.py --install
+
       - name: Build (Release x64)
-        run: msbuild ChaffVault.slnx /m /nologo /v:minimal /p:Configuration=Release /p:Platform=x64 /p:ChaffVaultVersion=${{ steps.version.outputs.value }}
+        run: msbuild ChaffVault.slnx /m /nologo /v:minimal /p:Configuration=Release /p:Platform=x64 /p:ChaffVaultVersion=${{ steps.version.outputs.value }} /p:RequireWinFsp=true
 
       - name: Core tests
         run: bin\x64\Release\CoreTests.exe
@@ -106,7 +109,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential cmake libsdl2-dev libfido2-dev dpkg-dev
+          sudo apt-get install -y --no-install-recommends build-essential cmake libsdl2-dev libfido2-dev libfuse3-dev fuse3 dpkg-dev
 
       - name: Toolset
         id: toolset

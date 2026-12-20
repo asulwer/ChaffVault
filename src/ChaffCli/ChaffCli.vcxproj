@@ -54,6 +54,9 @@
       <AdditionalOptions>/guard:cf /DEPENDENTLOADFLAG:0x800 %(AdditionalOptions)</AdditionalOptions>
     </Link>
   </ItemDefinitionGroup>
+  <Target Name="RequireWinFsp" BeforeTargets="PrepareForBuild" Condition="'$(RequireWinFsp)'=='true' and '$(HaveWinFsp)'!='true'">
+    <Error Text="WinFsp's developer files are missing (python packaging/winfsp.py --install): this build could not open volumes as drives." />
+  </Target>
   <ItemDefinitionGroup Condition="'$(HaveWinFsp)'=='true'">
     <ClCompile>
       <AdditionalIncludeDirectories>$(WinFspDir)inc;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>

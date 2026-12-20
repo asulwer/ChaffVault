@@ -14,7 +14,8 @@ nav_order: 13
 * **Windows**: Windows 10/11, 64-bit, and **Visual Studio 2026** with the **Desktop development with
   C++** workload (MSVC toolset v145 and a Windows 10/11 SDK).
 * **Linux**: Debian 12+ or Ubuntu 22.04+ (GCC 11 or later), CMake 3.16+ and SDL 2
-  (`sudo apt install build-essential cmake libsdl2-dev libfido2-dev git`).
+  (`sudo apt install build-essential cmake libsdl2-dev libfido2-dev libfuse3-dev git`; `fuse3` to open
+  volumes).
 * Git.
 
 ## Get the code
@@ -51,6 +52,16 @@ Outputs go to `bin\x64\Release\`:
 | `external/cryptopp/cryptlib.vcxproj` | `cryptlib.lib` | Crypto++ |
 
 The executables are statically linked (`/MT`): it needs no Visual C++ runtime on the target computer.
+
+Opening volumes as drives needs [WinFsp](https://winfsp.dev)'s developer files at build time (its DLL is
+loaded only when a volume is opened, so the programs run without it). The release uses a pinned version:
+
+```powershell
+python packaging/winfsp.py --install     # downloads it, checks its SHA-256, installs it (admin)
+```
+
+Without it the build still works, but cannot open volumes as drives; `-p:RequireWinFsp=true` (as CI and
+releases use) makes that an error. `packaging/make_release.py` puts the same installer in the zip.
 
 ## Build on Linux
 
@@ -198,6 +209,8 @@ Argon2 looks like a fix.
 | [Crypto++](https://github.com/weidai11/cryptopp) | 8.9.0 + upstream fixes (`5873a73`, 2026-10-02) | Boost Software License 1.0 |
 | [Argon2](https://github.com/P-H-C/phc-winner-argon2) | 20190702 | CC0 1.0 / Apache 2.0 |
 | [EFF Large Wordlist](https://www.eff.org/dice) | 2016 | CC BY 3.0 US (embedded in `src/ChaffCore/Wordlist.cpp`) |
+| [WinFsp](https://github.com/winfsp/winfsp) | 2.2 (2.2.26323, pinned in `packaging/winfsp.py`) | GPLv3 with a FLOSS exception (linked to its DLL; its installer is in the release zip) |
+| [libfuse](https://github.com/libfuse/libfuse) | 3, from the distribution | LGPL 2.1 (Linux) |
 
 Crypto++ is pinned to a commit of its `master` branch rather than the 8.9.0 release (2023), for fixes
 that are not released yet: among them a wrong ChaCha/XChaCha20 keystream on the SSE2 code path

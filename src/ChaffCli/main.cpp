@@ -40,6 +40,8 @@
 #define fileno _fileno
 #else
 #include <fcntl.h>
+#include <pthread.h>
+#include <signal.h>
 #include <termios.h>
 #include <unistd.h>
 #endif
@@ -64,7 +66,7 @@ const char kHelp[] =
 "  chaffvault-cli create-volume DRIVE: --keep-files   (the same, keeping the files on it)\n"
 "  chaffvault-cli create-volume diskN --erase    (on a whole disk: its partitions are deleted)\n"
 "  chaffvault-cli create-volume FOLDER --size SIZE --split   (as files of 8 MB, for a cloud folder)\n"
-"  chaffvault-cli mount VOLUME [DRIVE:] | check-volume VOLUME | list-drives   (VOLUME: FILE, DRIVE: or diskN)\n"
+"  chaffvault-cli mount VOLUME [DRIVE: | FOLDER] | check-volume VOLUME | list-drives   (VOLUME: FILE, DRIVE: or diskN)\n"
 "  chaffvault-cli rekey-volume VOLUME            (a new volume key: old keys and header copies stop working)\n"
 "  chaffvault-cli selftest | version | help\n"
 "\n"
@@ -97,7 +99,9 @@ const char kHelp[] =
 "  --key PRIVATE_KEY     unlock with your private key (asks for its passphrase)\n"
 "\n"
 "Volumes (EXPERIMENTAL: the format may still change; keep other copies of what you put in one):\n"
-"  A container file that opens as a drive. Mounting needs WinFsp (https://winfsp.dev).\n"
+"  A container file that opens as a drive. Windows: mounting needs WinFsp (https://winfsp.dev; its installer\n"
+"  comes in the release zip). Linux: it opens as a folder, ~/ChaffVault/NAME unless a FOLDER is given\n"
+"  (FUSE: the fuse3 package; names ignore case there too, as on Windows).\n"
 "  --size SIZE           create-volume: 16M or more (K, M, G or T)\n"
 "  --label NAME          create-volume: the drive's name (up to 32 characters)\n"
 "  --no-recovery-key     create-volume: no 12-word recovery key (shown once otherwise)\n"
@@ -1041,6 +1045,8 @@ int CreateVolume(const Options& o)
     return kExitOk;
 }
 
+// Stopping a mount: Ctrl+C asks (files still open are listed first); closing the window, logging
+// off, shutting down (Windows) or SIGTERM / SIGHUP (Linux) lock at once.
 #ifdef _WIN32
 HANDLE g_stopMount = nullptr, g_mountDone = nullptr;
 std::atomic<bool> g_closing{ false };   // the window is closing, or Windows is ending the session
@@ -1055,17 +1061,61 @@ BOOL WINAPI OnConsoleEvent(DWORD type)
         WaitForSingleObject(g_mountDone, 4500);
     return TRUE;
 }
+
+void PrepareStop()
+{
+    g_stopMount = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    g_mountDone = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    SetConsoleCtrlHandler(OnConsoleEvent, TRUE);
+}
+
+// Waits for a stop request; true if it must lock at once.
+bool WaitStop()
+{
+    WaitForSingleObject(g_stopMount, INFINITE);
+    ResetEvent(g_stopMount);
+    return g_closing;
+}
+
+void StopDone() { SetEvent(g_mountDone); }
+#else
+sigset_t g_stopSignals;
+
+// Before any thread starts (they inherit the mask): the signals are taken by sigwait only.
+void PrepareStop()
+{
+    sigemptyset(&g_stopSignals);
+    sigaddset(&g_stopSignals, SIGINT);
+    sigaddset(&g_stopSignals, SIGTERM);
+    sigaddset(&g_stopSignals, SIGHUP);
+    pthread_sigmask(SIG_BLOCK, &g_stopSignals, nullptr);
+}
+
+bool WaitStop()
+{
+    int sig = 0;
+    while (sigwait(&g_stopSignals, &sig) != 0) {}
+    return sig != SIGINT;
+}
+
+void StopDone() {}
 #endif
 
 int MountVolume(const Options& o)
 {
+#ifdef _WIN32
     if (o.inputs.empty() || o.inputs.size() > 2) throw UsageError("mount takes a volume and, optionally, a drive letter.");
     const std::string drive = o.inputs.size() == 2 ? DriveLetter(o.inputs[1]) : std::string();
+#else
+    if (o.inputs.empty() || o.inputs.size() > 2) throw UsageError("mount takes a volume and, optionally, a folder.");
+    const std::string drive = o.inputs.size() == 2 ? o.inputs[1] : std::string();
+#endif
     const std::string why = volume::Mount::Unavailable();
     if (!why.empty()) throw chaff::Error(why);
 #ifdef _WIN32
     if (!drive.empty() && volume::IsDriveLetter(o.inputs[0]) && volume::NormalizeDrive(o.inputs[0]) == drive)
         throw UsageError("Mount it at another letter than the drive it is on (or let a free one be chosen).");
+#endif
     std::unique_ptr<chaff::PrivateKey> privateKey;
     std::unique_ptr<volume::Volume> vol;
     std::unique_ptr<volume::Store> store;
@@ -1078,9 +1128,7 @@ int MountVolume(const Options& o)
         ConsoleProgress progress(!o.quiet);
         vol = volume::Volume::Open(*store, cred, o.readOnly, &progress);
     }
-    g_stopMount = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    g_mountDone = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    SetConsoleCtrlHandler(OnConsoleEvent, TRUE);
+    PrepareStop();
     {
         volume::Mount mount(*vol, drive, o.readOnly);
         // --with-decoy: the decoy of the hidden volume too, as a second drive (changed safely from here).
@@ -1118,8 +1166,8 @@ int MountVolume(const Options& o)
         // ending the session locks at once (there is no time to ask).
         bool warned = false;
         for (;;) {
-            WaitForSingleObject(g_stopMount, INFINITE);
-            if (g_closing || warned) break;
+            const bool closing = WaitStop();
+            if (closing || warned) break;
             std::string busy;
             for (const volume::Mount::OpenFile& f : mount.OpenFiles())
                 if (!f.folder) busy += "  " + f.path + (f.program.empty() ? std::string() : "   (" + f.program + ")") + "\n";
@@ -1127,7 +1175,6 @@ int MountVolume(const Options& o)
             std::fprintf(stderr, "Programs still have these files open:\n%sSave and close them, then press Ctrl+C. "
                                  "Press Ctrl+C now to lock anyway (unsaved changes in them may be lost).\n", busy.c_str());
             warned = true;
-            ResetEvent(g_stopMount);
         }
         Say(o, "Locking...");
         stopRekey = true;
@@ -1140,11 +1187,8 @@ int MountVolume(const Options& o)
     vol.reset();
     store.reset();
     Say(o, "Locked.");
-    SetEvent(g_mountDone);
+    StopDone();
     return kExitOk;
-#else
-    return kExitError;
-#endif
 }
 
 int CheckVolume(const Options& o)

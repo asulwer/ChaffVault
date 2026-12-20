@@ -20,6 +20,13 @@
 #pragma warning(pop)
 #include <sddl.h>
 #endif
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <shellapi.h>
+#endif
 
 #include "Mount.h"
 
@@ -588,11 +595,25 @@ const FSP_FILE_SYSTEM_INTERFACE& Interface()
 
 std::string Mount::Unavailable()
 {
-    static const NTSTATUS loaded = FspLoad(nullptr);
-    if (!NT_SUCCESS(loaded))
-        return "WinFsp is not installed. Volumes need it to appear as a drive: install it from "
-               "https://winfsp.dev/rel/ and try again.";
-    return {};
+    // Loaded once found; until then tried again every 2 seconds (WinFsp may be installed meanwhile).
+    static std::mutex mu;
+    static bool loaded = false;
+    static std::chrono::steady_clock::time_point tried{};
+    std::lock_guard<std::mutex> lock(mu);
+    if (!loaded) {
+        const auto now = std::chrono::steady_clock::now();
+        if (tried == std::chrono::steady_clock::time_point{} || now - tried >= std::chrono::seconds(2)) {
+            tried = now;
+            loaded = NT_SUCCESS(FspLoad(nullptr));
+        }
+    }
+    if (loaded) return {};
+    const std::string installer = WinFspInstaller();
+    if (!installer.empty())
+        return "WinFsp is not installed. Volumes need it to appear as a drive: install it with the installer "
+               "that comes with ChaffVault (" + installer + "), then try again.";
+    return "WinFsp is not installed. Volumes need it to appear as a drive: install it from "
+           "https://winfsp.dev/rel/ and try again.";
 }
 
 Mount::Mount(Volume& volume, const std::string& mountPoint, bool readOnly)
@@ -711,7 +732,7 @@ void Mount::Stop()
     m->vol.Commit();
 }
 
-#else // no WinFsp at build time
+#elif defined(_WIN32) || !defined(CHAFF_HAVE_FUSE)   // no WinFsp (or FUSE) at build time
 
 struct Mount::Impl {};
 
@@ -720,7 +741,7 @@ std::string Mount::Unavailable()
 #ifdef _WIN32
     return "This build of ChaffVault cannot mount volumes (it was built without WinFsp).";
 #else
-    return "Mounting volumes is not available on this system yet.";
+    return "This build of ChaffVault cannot mount volumes (it was built without FUSE).";
 #endif
 }
 
@@ -730,6 +751,71 @@ std::string Mount::Where() const { return {}; }
 std::vector<Mount::OpenFile> Mount::OpenFiles() const { return {}; }
 void Mount::Stop() {}
 
+#endif
+
+#ifdef _WIN32
+std::string Mount::WinFspInstaller()
+{
+    // Looked for once: the files next to the executable do not change while it runs.
+    static const std::string found = []() -> std::string {
+        // The release zip has the WinFsp installer next to the executables (winfsp-<version>.msi).
+        wchar_t exe[MAX_PATH] = {};
+        const DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
+        if (!n || n >= MAX_PATH) return {};
+        std::wstring dir(exe, n);
+        const size_t slash = dir.find_last_of(L'\\');
+        if (slash == std::wstring::npos) return {};
+        dir.resize(slash + 1);
+        WIN32_FIND_DATAW fd;
+        const HANDLE h = FindFirstFileW((dir + L"winfsp-*.msi").c_str(), &fd);
+        if (h == INVALID_HANDLE_VALUE) return {};
+        std::wstring best;
+        do {
+            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && std::wstring(fd.cFileName) > best) best = fd.cFileName;
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+        if (best.empty()) return {};
+        const std::wstring full = dir + best;
+        const int len = WideCharToMultiByte(CP_UTF8, 0, full.data(), (int)full.size(), nullptr, 0, nullptr, nullptr);
+        std::string out((size_t)std::max(len, 0), '\0');
+        if (len > 0) WideCharToMultiByte(CP_UTF8, 0, full.data(), (int)full.size(), out.data(), len, nullptr, nullptr);
+        return out;
+    }();
+    return found;
+}
+
+void Mount::InstallWinFsp()
+{
+    const std::string msi = WinFspInstaller();
+    if (msi.empty()) throw Error("The WinFsp installer is not next to ChaffVault: install WinFsp from https://winfsp.dev/rel/.");
+    const int len = MultiByteToWideChar(CP_UTF8, 0, msi.data(), (int)msi.size(), nullptr, 0);
+    std::wstring wmsi((size_t)std::max(len, 0), L'\0');
+    if (len > 0) MultiByteToWideChar(CP_UTF8, 0, msi.data(), (int)msi.size(), wmsi.data(), len);
+    wchar_t system[MAX_PATH] = {};
+    const UINT sn = GetSystemDirectoryW(system, MAX_PATH);
+    if (!sn || sn >= MAX_PATH) throw Error("Cannot find Windows Installer.");
+    const std::wstring msiexec = std::wstring(system, sn) + L"\\msiexec.exe";
+    const std::wstring params = L"/i \"" + wmsi + L"\"";
+    // Windows Installer shows its own window and asks for administrator rights (WinFsp has a driver).
+    SHELLEXECUTEINFOW sei{};
+    sei.cbSize = sizeof(sei);
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
+    sei.lpVerb = L"open";
+    sei.lpFile = msiexec.c_str();
+    sei.lpParameters = params.c_str();
+    sei.nShow = SW_SHOWNORMAL;
+    if (!ShellExecuteExW(&sei) || !sei.hProcess) throw Error("Cannot start the WinFsp installer.");
+    WaitForSingleObject(sei.hProcess, INFINITE);
+    DWORD code = 1;
+    GetExitCodeProcess(sei.hProcess, &code);
+    CloseHandle(sei.hProcess);
+    if (code == 1602) throw Error("The WinFsp installation was cancelled.");
+    if (code != 0 && code != 3010 && code != 1641)
+        throw Error("The WinFsp installer stopped with error " + std::to_string(code) + ".");
+}
+#else
+std::string Mount::WinFspInstaller() { return {}; }
+void Mount::InstallWinFsp() { throw Error("WinFsp is for Windows."); }
 #endif
 
 } // namespace chaff::volume

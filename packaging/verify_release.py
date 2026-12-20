@@ -9,7 +9,8 @@ It downloads SHA256SUMS.txt of release v<version> from GitHub and compares it wi
 your files: on Windows ChaffVault.exe, chaffvault-cli.exe (releases that list it) and the zip (made here with make_release.py, as the release
 does), on Linux the .deb in dist/. Exits with status 1 if any file differs.
 
-Only SHA256SUMS.txt is downloaded; nothing is uploaded. Uses only the standard library.
+Only SHA256SUMS.txt is downloaded, and on Windows the pinned WinFsp installer that goes in the zip
+(packaging/winfsp.py, checked against its SHA-256); nothing is uploaded. Uses only the standard library.
 """
 import argparse
 import hashlib
@@ -72,6 +73,8 @@ def main() -> int:
         if cli.is_file() and "chaffvault-cli.exe" in sums:   # releases after 2026.12.11 list it
             mine["chaffvault-cli.exe"] = cli
         tmp = tempfile.TemporaryDirectory()
+        if (ROOT / "packaging/winfsp.py").is_file():   # releases with the WinFsp installer in the zip
+            subprocess.run([sys.executable, str(ROOT / "packaging/winfsp.py")], check=True, stdout=subprocess.DEVNULL)
         subprocess.run([sys.executable, str(ROOT / "packaging/make_release.py"), v, "--exe", str(exe), "--out", tmp.name],
                        check=True, stdout=subprocess.DEVNULL)
         mine[f"ChaffVault-{v}-win-x64.zip"] = Path(tmp.name) / f"ChaffVault-{v}-win-x64.zip"

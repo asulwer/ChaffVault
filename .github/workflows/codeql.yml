@@ -29,6 +29,9 @@ jobs:
 
       - uses: microsoft/setup-msbuild@30375c66a4eea26614e0d39710365f22f8b0af57 # v3
 
+      - name: WinFsp (volumes as drives; the pinned installer, with its developer files)
+        run: python packaging/winfsp.py --install
+
       - name: Build Crypto++ (not analyzed)
         run: msbuild external\cryptopp\cryptlib.vcxproj /m /nologo /v:minimal /p:Configuration=Release /p:Platform=x64 /p:SolutionDir=%CD%\
         shell: cmd
@@ -40,7 +43,7 @@ jobs:
           queries: security-extended
 
       - name: Build ChaffVault
-        run: msbuild ChaffVault.slnx /m /nologo /v:minimal /p:Configuration=Release /p:Platform=x64
+        run: msbuild ChaffVault.slnx /m /nologo /v:minimal /p:Configuration=Release /p:Platform=x64 /p:RequireWinFsp=true
 
       - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:

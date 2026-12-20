@@ -3,7 +3,8 @@
     python packaging/make_release.py 2026.12.01 [--exe bin/x64/Release/ChaffVault.exe] [--out dist]
 
 Writes into the output folder:
-    ChaffVault-<version>-win-x64.zip   the app, the command-line tool, LICENSE, README.md and third-party licenses
+    ChaffVault-<version>-win-x64.zip   the app, the command-line tool, the WinFsp installer (volumes as
+                                       drives), LICENSE, README.md and third-party licenses
     ChaffVault.exe                     the app alone
     chaffvault-cli.exe                 the command-line tool alone
     SHA256SUMS.txt                     checksums of all three
@@ -12,6 +13,9 @@ The zip is reproducible: entries are sorted, every timestamp is the release date
 line endings, permissions are fixed and nothing is compressed (deflate output differs between zlib
 versions, so a compressed zip would depend on the Python build). The same exe always gives the same zip,
 byte for byte, with any Python 3.
+
+The WinFsp installer is the pinned one from packaging/winfsp.py (run that first; its SHA-256 is checked
+again here).
 """
 
 import argparse
@@ -21,6 +25,8 @@ import shutil
 import sys
 import zipfile
 from pathlib import Path
+
+import winfsp
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -32,6 +38,7 @@ TEXT_FILES = [
     ("licenses/CryptoPP-License.txt", "external/cryptopp/License.txt"),
     ("licenses/Dear-ImGui-LICENSE.txt", "external/imgui/LICENSE.txt"),
     ("licenses/EFF-Wordlist-NOTICE.txt", "packaging/EFF-Wordlist-NOTICE.txt"),
+    ("licenses/WinFsp-License.txt", "packaging/WinFsp-License.txt"),
 ]
 
 
@@ -57,6 +64,7 @@ def main() -> int:
     ap.add_argument("--exe", default=str(ROOT / "bin/x64/Release/ChaffVault.exe"))
     ap.add_argument("--cli", default=None, help="chaffvault-cli.exe (default: next to --exe)")
     ap.add_argument("--out", default=str(ROOT / "dist"))
+    ap.add_argument("--winfsp", default=str(winfsp.MSI), help="the WinFsp installer (default: from packaging/winfsp.py)")
     args = ap.parse_args()
 
     m = re.fullmatch(r"(\d{4})\.(\d{2})\.(\d{2})(?:\.\d+)?", args.version)
@@ -72,6 +80,12 @@ def main() -> int:
     cli = Path(args.cli) if args.cli else exe.with_name("chaffvault-cli.exe")
     entries = [(f"{folder}/ChaffVault.exe", exe.read_bytes()), (f"{folder}/chaffvault-cli.exe", cli.read_bytes())]
     entries += [(f"{folder}/{name}", crlf((ROOT / src).read_bytes())) for name, src in TEXT_FILES]
+    msi = Path(args.winfsp)
+    if not msi.exists():
+        sys.exit(f"{msi} is missing: run python packaging/winfsp.py first")
+    if sha256(msi) != winfsp.SHA256:
+        sys.exit(f"{msi} is not the pinned WinFsp installer (SHA-256 {winfsp.SHA256})")
+    entries.append((f"{folder}/{msi.name}", msi.read_bytes()))
     entries.sort(key=lambda e: e[0])
 
     zip_path = out / f"{folder}.zip"

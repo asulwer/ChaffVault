@@ -284,6 +284,7 @@ private:
     void StartExportPublicKey(bool save);
     void StartOpenVolume();
     void StartCheckVolume();
+    void StartInstallWinFsp();
     void StartCreateVolume();
     void DrawVolumeKeys(OpenedVolume& o);
     void StartVolumeKeys(OpenedVolume& o);
