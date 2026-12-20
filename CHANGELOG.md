@@ -4,6 +4,12 @@ Versions are named after their build date (`yyyy.MM.dd`, with `.N` for a further
 day). Every version opens files locked by all older versions; see
 [Versions and compatibility](https://asulwer.github.io/ChaffVault/versions.html).
 
+## Unreleased
+
+### Changed
+- **License**: ChaffVault is now released under the GNU General Public License, version 3 or later
+  (`GPL-3.0-or-later`). Versions up to 2026.12.19 stay under the MIT License.
+
 ## 2026.12.19
 
 Volumes (experimental): encrypted containers that open as drives.

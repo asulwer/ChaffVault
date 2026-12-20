@@ -49,7 +49,7 @@ Source: https://github.com/asulwer/ChaffVault
 
 Files: *
 Copyright: ChaffVault contributors
-License: MIT
+License: GPL-3.0+
 
 Files: external/cryptopp/*
 Copyright: Wei Dai and the Crypto++ project
@@ -75,9 +75,18 @@ Files: src/ChaffCore/Wordlist.cpp
 Copyright: Electronic Frontier Foundation
 License: CC-BY-3.0-US
 
+License: GPL-3.0+
+ This program is free software: you can redistribute it and/or modify it under
+ the terms of the GNU General Public License as published by the Free Software
+ Foundation, either version 3 of the License, or (at your option) any later
+ version.
+ .
+ On Debian systems, the complete text of the GNU General Public License version 3
+ can be found in "/usr/share/common-licenses/GPL-3".
+
 License: MIT
 EOF
-  indent "$ROOT_DIR/LICENSE"
+  indent "$ROOT_DIR/external/imgui/LICENSE.txt"
   printf '\nLicense: BSL-1.0\n'
   indent "$ROOT_DIR/external/cryptopp/License.txt"
   printf '\nLicense: CC0-1.0\n On Debian systems, the complete text of the CC0 1.0 Universal license can be\n found in "/usr/share/common-licenses/CC0-1.0".\n'
