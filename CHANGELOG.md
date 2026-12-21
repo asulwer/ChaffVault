@@ -4,7 +4,9 @@ Versions are named after their build date (`yyyy.MM.dd`, with `.N` for a further
 day). Every version opens files locked by all older versions; see
 [Versions and compatibility](https://asulwer.github.io/ChaffVault/versions.html).
 
-## Unreleased
+## 2026.12.21
+
+A Copy button for volume recovery keys; documentation and screenshots brought up to date.
 
 ### Added
 - **Copy recovery key**: the message that shows a volume's new recovery key (when it is created, from
