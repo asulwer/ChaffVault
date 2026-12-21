@@ -26,6 +26,9 @@ Fake containers are created when you lock a file, next to the locked file:
    (rename them as you like). Each one has as many blocks as the locked file and its own random tail, so
    the sizes are close but never identical.
 
+Fake containers are not offered when the shares are hidden in pictures or sounds, and the command-line
+tool does not make them.
+
 ![Shares and fake containers on the Lock page]({{ '/images/lock-shares.jpg' | relative_url }})
 
 The locked file and its fakes are kept only together: if locking fails or is cancelled, none of them is

@@ -14,9 +14,10 @@ nav_order: 13
 * **Windows**: Windows 10/11, 64-bit, and **Visual Studio 2026** with the **Desktop development with
   C++** workload (MSVC toolset v145 and a Windows 10/11 SDK).
 * **Linux**: Debian 12+ or Ubuntu 22.04+ (GCC 11 or later), CMake 3.16+ and SDL 2
-  (`sudo apt install build-essential cmake libsdl2-dev libfido2-dev libfuse3-dev git`; `fuse3` to open
+  (`sudo apt install build-essential cmake libsdl2-dev libfido2-dev libfuse3-dev pkg-config git`; `fuse3` to open
   volumes).
 * Git.
+* Python 3, for the WinFsp download, the command-line tests, packaging and release verification.
 
 ## Get the code
 
@@ -48,10 +49,12 @@ Outputs go to `bin\x64\Release\`:
 | `src/ChaffVault` | `ChaffVault.exe` | The application (Win32 + Direct3D 11 + Dear ImGui) |
 | `src/ChaffCli` | `chaffvault-cli.exe` | The command-line tool |
 | `src/ChaffCore` | `ChaffCore.lib` | The engine: key derivation, ciphers, noise, formats |
+| `src/ChaffVolume` | `ChaffVolume.lib` | Volumes: the encrypted file system and its WinFsp bridge |
 | `tests/CoreTests` | `CoreTests.exe` | Self tests |
+| `tests/VolumeTests` | `VolumeTests.exe` | Volume tests |
 | `external/cryptopp/cryptlib.vcxproj` | `cryptlib.lib` | Crypto++ |
 
-The executables are statically linked (`/MT`): it needs no Visual C++ runtime on the target computer.
+The executables are statically linked (`/MT`): they need no Visual C++ runtime on the target computer.
 
 Opening volumes as drives needs [WinFsp](https://winfsp.dev)'s developer files at build time (its DLL is
 loaded only when a volume is opened, so the programs run without it). The release uses a pinned version:
@@ -72,13 +75,15 @@ build/chaffvault
 ```
 
 `CMakeLists.txt` builds Crypto++ with its own makefile (from a copy, so the submodule stays clean),
-Argon2, the engine, Dear ImGui with its SDL2 and OpenGL 3 backends, and:
+Argon2, mlkem-native, Monocypher, the engine, the volume library (with libfuse 3), Dear ImGui with its
+SDL2 and OpenGL 3 backends, and:
 
 | Output | What |
 |---|---|
 | `build/chaffvault` | The application (SDL2 + OpenGL 3 + Dear ImGui) |
 | `build/chaffvault-cli` | The command-line tool |
 | `build/CoreTests` | Engine self tests (run from the repository root, for the golden files) |
+| `build/VolumeTests` | Volume tests (format, crash safety, and mounting through FUSE when it is available) |
 | `build/PlatformTests` | Tests of the Linux platform layer (output files, paths) |
 
 Everything is built with the usual hardening flags (stack protector, `_FORTIFY_SOURCE`, PIE, full RELRO,
@@ -91,8 +96,18 @@ default is today's date). `packaging/linux/make_deb.sh <version> build dist` pac
 ```powershell
 .\bin\x64\Release\CoreTests.exe          # everything (includes a 40 MB file)
 .\bin\x64\Release\CoreTests.exe --quick  # skips the large file test
+.\bin\x64\Release\VolumeTests.exe        # volumes (--quick for a shorter run; the drive test needs WinFsp)
 python tests\cli_test.py .\bin\x64\Release\chaffvault-cli.exe   # the command-line tool, end to end
 ```
+
+On Linux, from the repository root:
+
+```sh
+build/CoreTests && build/VolumeTests && build/PlatformTests
+python3 tests/cli_test.py build/chaffvault-cli
+```
+
+The volume tests skip the mount test when WinFsp (Windows) or FUSE (Linux) is missing.
 
 The tests cover every cipher and noise level, decoys, keyfiles, wrong passwords, tampering, streaming,
 format versions and statistics. They also open the **golden files** in `tests/CoreTests/golden/`: one
@@ -141,23 +156,29 @@ differs (`packaging/compare_builds.py`).
 
 To check an official release yourself, build its tag with the toolset named in the release notes, then
 run `packaging/verify_release.py`, which downloads the release's `SHA256SUMS.txt` and compares (here
-for a hypothetical version 2026.12.15):
+for a version 2026.12.20):
 
 ```powershell
-git clone --recurse-submodules --branch v2026.12.15 https://github.com/asulwer/ChaffVault.git
+git clone --recurse-submodules --branch v2026.12.20 https://github.com/asulwer/ChaffVault.git
 cd ChaffVault
-msbuild ChaffVault.slnx -p:Configuration=Release -p:Platform=x64 -p:ChaffVaultVersion=2026.12.15 -m
-python packaging/verify_release.py 2026.12.15
+python packaging/winfsp.py --install   # releases from 2026.12.20 on
+msbuild ChaffVault.slnx -p:Configuration=Release -p:Platform=x64 -p:ChaffVaultVersion=2026.12.20 -p:RequireWinFsp=true -m
+python packaging/verify_release.py 2026.12.20
 ```
+
+From 2026.12.20 on, releases are built with the pinned WinFsp's developer files installed, and a build
+without them gives a different exe. Version 2026.12.19 was built without WinFsp: rebuild it on a computer
+without WinFsp's developer files, and without `-p:RequireWinFsp=true`. Older releases do not use WinFsp.
+`verify_release.py` downloads the pinned WinFsp installer itself, to rebuild the zip.
 
 On Linux (Ubuntu 22.04, like the release):
 
 ```sh
-git clone --recurse-submodules --branch v2026.12.15 https://github.com/asulwer/ChaffVault.git
+git clone --recurse-submodules --branch v2026.12.20 https://github.com/asulwer/ChaffVault.git
 cd ChaffVault
-cmake -B build -DCMAKE_BUILD_TYPE=Release -DCHAFFVAULT_VERSION=2026.12.15 && cmake --build build -j"$(nproc)"
-packaging/linux/make_deb.sh 2026.12.15 build dist
-python3 packaging/verify_release.py 2026.12.15
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DCHAFFVAULT_VERSION=2026.12.20 && cmake --build build -j"$(nproc)"
+packaging/linux/make_deb.sh 2026.12.20 build dist
+python3 packaging/verify_release.py 2026.12.20
 ```
 
 On Windows the release notes name the Visual Studio version, the MSVC tools version and the Windows SDK
@@ -195,11 +216,13 @@ This confirms that the file was built by this repository's release workflow, and
 
 ## Continuous integration
 
-Every push and pull request is built and tested (`ci.yml`), and the code is scanned by CodeQL
-(`codeql.yml`). The Linux job builds on Ubuntu 22.04, runs both test programs, builds the `.deb`,
-checks it with `lintian`, installs it and starts the app on a virtual display. `fuzz.yml` fuzzes the engine for 5 minutes on every pull request that changes it or a library under `external/` (before merging), for 15 minutes after each such change reaches main, and for 30 minutes every night. Dependabot keeps the workflow actions current, and `dependencies.yml` opens an issue when
-Crypto++, Dear ImGui or Argon2 publish a new release, and when a commit after the pinned one in Crypto++ or
-Argon2 looks like a fix.
+Every push to main and every pull request is built and tested (`ci.yml`), and the code is scanned by
+CodeQL (`codeql.yml`). The Windows job installs the pinned WinFsp and builds with
+`-p:RequireWinFsp=true`. Both jobs run the engine, volume and command-line tests. The Linux job builds on
+Ubuntu 22.04, also runs `PlatformTests`, builds the `.deb`, checks it with `lintian`, installs it and
+starts the app on a virtual display. `fuzz.yml` fuzzes the engine for 5 minutes on every pull request that changes it or a library under `external/` (before merging), for 15 minutes after each such change reaches main, and for 30 minutes every night. Dependabot keeps the workflow actions current, and `dependencies.yml` checks every week and opens an
+issue when Crypto++, Dear ImGui, Argon2, mlkem-native or Monocypher publish a new release, and when a
+commit after the pinned one in Crypto++, Argon2, mlkem-native or Monocypher looks like a fix.
 
 ## Third-party code
 
@@ -208,9 +231,13 @@ Argon2 looks like a fix.
 | [Dear ImGui](https://github.com/ocornut/imgui) | v1.93.1 | MIT |
 | [Crypto++](https://github.com/weidai11/cryptopp) | 8.9.0 + upstream fixes (`5873a73`, 2026-10-02) | Boost Software License 1.0 |
 | [Argon2](https://github.com/P-H-C/phc-winner-argon2) | 20190702 | CC0 1.0 / Apache 2.0 |
+| [mlkem-native](https://github.com/pq-code-package/mlkem-native) | v2.1.0 | Apache 2.0 / ISC / MIT |
+| [Monocypher](https://github.com/LoupVaillant/Monocypher) | 4.0.3 + 2 commits (`55158d3`) | CC0 1.0 / BSD 2-clause |
 | [EFF Large Wordlist](https://www.eff.org/dice) | 2016 | CC BY 3.0 US (embedded in `src/ChaffCore/Wordlist.cpp`) |
 | [WinFsp](https://github.com/winfsp/winfsp) | 2.2 (2.2.26323, pinned in `packaging/winfsp.py`) | GPLv3 with a FLOSS exception (linked to its DLL; its installer is in the release zip) |
 | [libfuse](https://github.com/libfuse/libfuse) | 3, from the distribution | LGPL 2.1 (Linux) |
+| [libfido2](https://github.com/Yubico/libfido2) | from the distribution | BSD 2-clause (Linux; Windows uses its WebAuthn API) |
+| [SDL 2](https://www.libsdl.org/) | from the distribution | zlib (Linux) |
 
 Crypto++ is pinned to a commit of its `master` branch rather than the 8.9.0 release (2023), for fixes
 that are not released yet: among them a wrong ChaCha/XChaCha20 keystream on the SSE2 code path

@@ -4,6 +4,21 @@ Versions are named after their build date (`yyyy.MM.dd`, with `.N` for a further
 day). Every version opens files locked by all older versions; see
 [Versions and compatibility](https://asulwer.github.io/ChaffVault/versions.html).
 
+## Unreleased
+
+### Changed
+- **Documentation** brought up to date with volumes on Windows and Linux: every page now covers them
+  where they apply (getting started, lock and unlock, advanced options, security, design, versions,
+  security keys, public keys, FAQ, comparison, Linux, building), and the command-line page and manual
+  pages list every command and option. The security and design pages describe the volume format and its
+  limits: an open volume is readable by every program on your account, a complete older copy of a volume
+  opens without a warning, and SSDs and flash drives may keep old data.
+- **Linux app**: the Lock page no longer offers folders of small files and drives for volumes, which the
+  Linux app does not make; it points to `chaffvault-cli create-volume`.
+
+### Fixed
+- **Windows zip**: includes the license files of mlkem-native and Monocypher.
+
 ## 2026.12.20
 
 Volumes open on Windows (WinFsp is included) and on Linux (as a folder); the license is now GPLv3.

@@ -809,7 +809,7 @@ void App::DrawAbout()
 
     Section("Credits");
     ImGui::TextWrapped("Built with Dear ImGui, Crypto++, the Argon2 reference implementation, mlkem-native (ML-KEM) "
-                       "and Monocypher (X25519); on Linux, libfido2 (security keys) and libfuse (volumes). "
+                       "and Monocypher (X25519); on Linux, SDL2, libfido2 (security keys) and libfuse (volumes). "
                        "Passphrase words: EFF Large Wordlist (Electronic Frontier Foundation, CC BY 3.0 US).");
     ImGui::TextUnformatted("Volumes use WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos:");
     ImGui::SameLine();
@@ -1083,8 +1083,13 @@ void App::DrawLock()
 
     BeginPage("##lock", footer);
     Section("1. What to lock", p.volume
+#ifdef _WIN32
         ? "A volume (experimental) is a new, empty encrypted drive: a container file, a folder of small files for "
           "a cloud folder, or a whole USB drive, partition or disk. It opens on the Unlock page."
+#else
+        ? "A volume (experimental) is a new, empty encrypted container file that opens as a folder. It opens on "
+          "the Unlock page. A folder of small files or a whole drive is made with chaffvault-cli create-volume."
+#endif
         : "Any file or folder, any size. A folder is locked as one file holding everything in it: names and "
           "contents, not dates or permissions.");
     int what = p.volume ? 1 : 0;

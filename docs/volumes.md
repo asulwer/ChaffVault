@@ -10,13 +10,13 @@ nav_order: 7.95
 {:toc}
 
 {: .warning }
-> Volumes are **experimental**: their format may still change before they are declared stable, and an
-> outside review of it has not been done yet. Keep other copies of what you put in a volume.
+> Volumes are **experimental**: their format may still change before they are declared stable. Keep
+> other copies of what you put in a volume.
 
-A **volume** is an encrypted container that opens as a **drive**. While it is open, you use it like any
-other drive: save, open, rename and delete files with any program. Everything written to it is encrypted
-before it reaches the disk. When you **lock** it, the drive disappears and nothing on it can be read
-without your passphrase.
+A **volume** is an encrypted container that opens as a **drive** (on Linux, as a folder). While it is
+open, you use it like any other drive: save, open, rename and delete files with any program. Everything
+written to it is encrypted before it reaches the disk. When you **lock** it, the drive (or folder)
+disappears and nothing on it can be read without your passphrase.
 
 Locking a file ([Lock](lock.html)) is best for sending or archiving one file or folder. A volume is better
 for files you work on every day.
@@ -28,7 +28,8 @@ for files you work on every day.
   WinFsp** (Windows asks for administrator rights, since WinFsp adds a driver). ChaffVault works without
   it; only opening volumes needs it.
 * **Linux**: FUSE, from the `fuse3` package (the `.deb` installs it). A volume opens as a folder,
-  `~/ChaffVault/<its name>`, removed again when it is locked; `mount` also takes a folder of your own.
+  `~/ChaffVault/<its name>` (`Volume` if it has no name; ` 2` is added if the folder is taken), removed
+  again when it is locked; `mount` also takes a folder of your own.
 * **macOS**: not yet. The format is the same everywhere: a volume made on Windows opens on Linux and the
   other way round.
 
@@ -38,18 +39,19 @@ for files you work on every day.
 |---|---|---|
 | **A file** | One file of the size you choose (16 MB or more), for example `Vault.cvol` | Most uses; easy to copy and back up |
 | **A folder of small files** | Files of 8 MB with random names, in a folder | A folder that OneDrive, Dropbox or another cloud service syncs: only the files that changed are uploaded |
-| **A whole drive** | A partition, such as a USB drive (`E:`) | A USB drive that is only a vault |
-| **A whole disk** | A disk with no partitions left (`disk2`) | A second disk or a USB drive; Windows shows no drive letter for it |
+| **A whole drive** | A partition, such as a USB drive (`E:`; on Linux `/dev/sdb1`) | A USB drive that is only a vault |
+| **A whole disk** | A disk with no partitions left (`disk2`; on Linux `/dev/sdb`) | A second disk or a USB drive; Windows shows no drive letter for it |
 
 Every kind is filled with random data when created. Nobody can tell how much of it is used, and nothing
 in it says that it is a ChaffVault volume: no header, no name, no marker.
 
 {: .warning }
 > **Drives and disks are erased** when a volume is created on them, unless you keep a partition's files
-> (below), and Windows asks for administrator rights each time one is opened. Afterwards Windows sees a partition as unformatted and offers to format
-> it, or Disk Management offers to initialize a disk: **never accept**. Formatting erases the volume. A
-> whole-disk volume keeps a backup copy of its keys away from the end of the disk, so it still opens if
-> the disk is initialized by mistake.
+> (below). Windows asks for administrator rights each time one is opened; on Linux, run the command-line
+> tool as root (`sudo`). Afterwards the system sees a partition as unformatted and may offer to format
+> it, or offers to initialize (create a partition table on) a disk: **never accept**. Formatting erases
+> the volume. A whole-disk volume keeps a backup copy of its keys away from the end of the disk, so it
+> still opens if the disk is initialized by mistake.
 
 ## Create a volume
 
@@ -66,6 +68,10 @@ In the app: **Home → Lock a file → A volume (an encrypted drive)**.
 5. Keep **Make a recovery key** ticked: 12 words, shown once, that open the volume on their own if the
    passphrase is lost. Write them down and keep them apart from the volume.
 6. Press **Lock**. The space is filled with random data first, which takes a moment for a large volume.
+
+On Linux the app creates a volume file. A folder of small files, a partition or a disk is created with
+the [command-line tool](cli.html#volumes-experimental): `create-volume FOLDER --size 2G --split`,
+`sudo chaffvault-cli create-volume /dev/sdb1 --erase`.
 
 ### Deniable volumes (a decoy)
 
@@ -94,7 +100,8 @@ that the volume was made in this mode.
 (the hidden volume keeps its data out of the way, but only while it is open). The page shows how long
 the decoy can be used on its own before the sweep can reach hidden data: the sweep may cover a fifth of
 the volume's space, so a larger volume or less chaff gives more time (at Medium, about 80 minutes for a
-1 GB volume, about 6 days for 64 GB; very little for a volume of less than 100 MB). Opening the hidden volume
+1 GB volume, about 6 days for 64 GB; very little for a volume of less than 100 MB). A deniable volume
+needs at least 16 MB at Low, 41 MB at Medium and 161 MB at High. Opening the hidden volume
 resets it (keep it open for a few minutes; it says how long). When the hidden volume opens it tells you
 how much of the limit was used; past the limit, some hidden files can be lost.
 
@@ -115,7 +122,7 @@ decoy, which does not know they exist, may overwrite one copy when it adds keys 
 ### Keep a drive's files (encrypt it in place)
 
 For a USB drive or partition that already holds files, choose **Keep its files** (instead of **Erase it**).
-A volume is a file system of its own, so the files cannot be encrypted where they lie: ChaffVault moves
+This is on Windows only for now; on Linux a partition is always erased. A volume is a file system of its own, so the files cannot be encrypted where they lie: ChaffVault moves
 them.
 
 1. They are copied into a **temporary volume** on this computer, encrypted with the same passphrase:
@@ -135,12 +142,14 @@ are moved. A whole disk is always erased.
 ## Open and lock
 
 **Open a volume**: **Home → Unlock a file → A volume**. Choose the volume (a file, the folder of a split
-volume, or a drive), then what opens it: **the passphrase** (with passwords B, C, D, keyfile and security
-key under **Advanced options**, as it was locked), the **recovery key**, **your private key** (if the
-volume was shared with your public key), or **shares**. Press **Unlock**: the drive appears, Explorer
-opens it, and the app shows the **Volumes** page, which lists the volumes open now.
+volume, or, on Windows, a drive), then what opens it: **the passphrase** (with passwords B, C, D, keyfile
+and security key under **Advanced options**, as it was locked), the **recovery key**, **your private
+key** (if the volume was shared with your public key), or **shares**. Press **Unlock**: the drive
+appears (on Linux, the folder `~/ChaffVault/<its name>`), the file manager opens it, and the app shows
+the **Volumes** page, which lists the volumes open now. On Linux, a volume on a partition or disk is
+opened with the command-line tool: `sudo chaffvault-cli mount /dev/sdb1`.
 
-* **Drive letter**: the next free letter, or one you choose.
+* **Drive letter** (Windows): the next free letter, or one you choose.
 * **Read-only**: files can be read and copied, but nothing can be changed.
 * **Check for damage** reads every part of the volume and checks it, without changing anything.
 
@@ -220,8 +229,9 @@ change.
   which is why a crash leaves the volume intact.
 * The keys are made with Argon2id (256 MiB, or 1 GiB with Advanced options), as for files. The key slots
   and two copies of the header look like random data.
-* Only you can open files on the drive while it is open (and the system account); decrypted data is
-  removed from Windows' file cache when a file is closed.
+* Only you can open files on the drive while it is open (on Windows, also the system account; on Linux,
+  only you, also when it was opened with `sudo`). On Windows, decrypted data is removed from the file
+  cache when a file is closed.
 
 ## Limits
 
@@ -231,13 +241,13 @@ change.
   owners and groups are not kept. A volume on a partition or disk (`/dev/sdb1`, `/dev/sdb`) needs root
   to open (`sudo chaffvault-cli mount /dev/sdb1`); its folder still belongs to you.
 * Shortcuts and symbolic links made on other systems show as small files; Windows' alternate data
-  streams, permissions (ACLs) and extended attributes are not kept.
+  streams, permissions (ACLs) and extended attributes are not kept. On Linux, permission bits (rwx) and
+  symbolic links are kept; owners, groups and extended attributes are not.
 * A deleted file's blocks are not overwritten at once on the disk below (an SSD may keep old copies of
   any data anyway); they are encrypted like everything else.
 * A deleted file stays readable under the volume key until its blocks are reused; [changing the volume
   key](#change-the-volume-key) overwrites all free space.
-* Deniable volumes: see [their limits](#deniable-volumes-a-decoy). Deniable mode has not been reviewed
-  by anyone outside the project yet.
+* Deniable volumes: see [their limits](#deniable-volumes-a-decoy).
 
 ## Command line
 

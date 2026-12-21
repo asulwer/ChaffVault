@@ -9,13 +9,15 @@ nav_order: 8
 1. TOC
 {:toc}
 
-Tick **Advanced options** (top right of every page) to show the settings below. When it is off,
+Tick **Advanced options** (top right of every page, at the bottom of the home screen) to show the
+settings below. When it is off,
 ChaffVault uses the defaults shown here and ignores anything changed in Advanced mode.
 
 | Setting | Default |
 |---|---|
 | Passwords | Password A only |
 | Keyfile | None |
+| Security key | None |
 | Decoy | None |
 | Encryption | AES-256 + Serpent-256 + XChaCha20 |
 | Key derivation | Argon2id |
@@ -24,12 +26,20 @@ ChaffVault uses the defaults shown here and ignores anything changed in Advanced
 | Shares | Off (one locked file) |
 | Fake containers | None |
 
-Unlocking detects the encryption, key derivation and noise level automatically. Only the passwords and
-the keyfile must be provided.
+Unlocking detects the encryption, key derivation and noise level automatically. Only the passwords, the
+keyfile and the security key (if one was required) must be provided.
+
+With **Lock with: Public keys**, there is no decoy and no key derivation choice: each person's private
+key protects the file.
 
 ## Extra passwords and keyfile
 
 See [Passphrases and keyfiles]({% link passphrases.md %}).
+
+## Security key
+
+**Also require my security key**: a YubiKey or another FIDO2 key is needed as well as the passphrase.
+See [Security keys]({% link hardware-key.md %}).
 
 ## Decoy
 
@@ -128,3 +138,13 @@ Compression needs container format 4 or later. Files locked by earlier versions 
   [Hidden shares]({% link hidden-shares.md %}).
 * **Fake containers** (0 to 10): noise files sized like the locked file, saved next to it: see
   [Fake containers]({% link fake-containers.md %}).
+
+## Volumes
+
+When locking a [volume]({% link volumes.md %}) (experimental), Advanced options adds:
+
+* **Decoy (optional)**: **Hide this volume behind a decoy volume**, with the decoy's own passwords and
+  the **Chaff** level (Low, **Medium**, the default, or High): how much random data is written every 5
+  seconds while the volume is open. See [Deniable volumes]({% link volumes.md %}#deniable-volumes-a-decoy).
+* **Encryption**: the cipher layers, as for files, and the key derivation: **Argon2id** (default) or
+  **Argon2id 1 GiB**. There is no scrypt and no noise level for volumes.

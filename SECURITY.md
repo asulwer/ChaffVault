@@ -22,15 +22,19 @@ security advisory with credit to the reporter (unless you prefer to stay anonymo
 
 Only the [latest release](https://github.com/asulwer/ChaffVault/releases/latest) receives fixes.
 Updating never requires re-locking files: every version opens files from all older versions.
+(Volumes are experimental: their format may still change.)
 
 ## Scope
 
-In scope: the ChaffVault application and the ChaffCore engine in this repository, the container format,
-the key derivation and the cryptographic constructions.
+In scope: the ChaffVault application, the command-line tool (`chaffvault-cli`), the ChaffCore engine and
+the volume code (ChaffVolume) in this repository, the container and volume formats, the key derivation
+and the cryptographic constructions.
 
 Out of scope: vulnerabilities in the third-party libraries themselves (report them upstream:
 [Crypto++](https://github.com/weidai11/cryptopp), [Argon2](https://github.com/P-H-C/phc-winner-argon2),
-[Dear ImGui](https://github.com/ocornut/imgui)), and attacks that require control of the user's
+[Dear ImGui](https://github.com/ocornut/imgui), [Monocypher](https://github.com/LoupVaillant/Monocypher),
+[mlkem-native](https://github.com/pq-code-package/mlkem-native), [libfido2](https://github.com/Yubico/libfido2),
+[WinFsp](https://github.com/winfsp/winfsp), [libfuse](https://github.com/libfuse/libfuse)), and attacks that require control of the user's
 computer (malware, keyloggers).
 
 ## Status

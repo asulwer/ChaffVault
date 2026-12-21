@@ -24,8 +24,9 @@ finds the shares by itself, whatever the files are called and whatever else is i
    [Choosing the files](#choosing-the-files)).
 2. On the **Lock a file** page, turn on **Advanced options**, tick **Write as shares**, and choose the
    number of **Shares** and how many are **Needed**.
-3. Tick **Hide the shares in pictures or sounds** and **Browse** to the folder. ChaffVault says how many
-   usable files it found, how large each share is and whether the files are large enough.
+3. Tick **Hide the shares in pictures or sounds** and **Browse** to the folder (only when locking with a
+   passphrase: password D, or the passphrase, is what finds the shares). ChaffVault says how many usable
+   files it found, how large each share is and whether the files are large enough.
 4. Under **Save the pictures and sounds in**, choose another, preferably empty, folder. Copies of the
    chosen files, each holding one share, are written there under their original names, with the
    original's modification date. The originals are never changed.
@@ -78,6 +79,8 @@ many it found and creates nothing.
 * **Password D finds the shares.** The places where a share hides, and its encryption, come from password
   D alone (or the passphrase, when D is not used), through an Argon2id derivation. Without it the shares
   cannot even be found. With D but not the other passwords, the shares can be found, not opened.
+* **In the app only.** The command-line tool cannot hide or find shares, and fake containers are not
+  made with hidden shares.
 * **Newer files.** Hidden shares need a version of ChaffVault released after 2026.12.06.3 to unlock.
 
 ## How it works

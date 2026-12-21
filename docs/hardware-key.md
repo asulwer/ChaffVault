@@ -36,6 +36,8 @@ locked with the old entry can no longer be opened.
 * **Private key:** on the Keys page, tick **Also require my security key** when creating your keys. Then
   tick **It also needs my security key** under your private key on the Unlock page (*Unlock with: My
   private key*) and in *Your public key again*.
+* **Volume:** when creating a [volume]({% link volumes.md %}), or adding a passphrase to one, tick the
+  security key under *Advanced options*, as for a file. A backup key works the same way.
 
 Windows shows its own window to insert the key, enter the PIN and touch it. On Linux, ChaffVault asks for
 the PIN, then shows *Touch your security key*.
@@ -60,7 +62,7 @@ Nothing in the file shows that it can be opened with two keys, or with any key a
 own random secret, which the file carries twice, once for each key; the keys' own secrets never leave them.
 
 {: .note }
-Versions of ChaffVault from before backup keys cannot open files locked with one. With a keyfile too, the
+Versions of ChaffVault from before backup keys (2026.12.17) cannot open files locked with one. With a keyfile too, the
 keyfile is still needed with either key.
 
 ## Do not lose the key
@@ -112,3 +114,7 @@ Unlock with a key tries both slots (two HKDFs and two MACs, before the memory-ha
 opens, the key's digest is used as for any other file. The slots are uniform bytes like the tail they
 replace, which stays under one block, so the container size and layout do not change: a decoy still opens
 without any key. The tail of such a file is at least 256 bytes long (any length from 0 otherwise).
+
+**Volumes.** A volume's key slot uses the same key material as a file (the key's digest, combined with a
+keyfile if there is one). A backup key gets a key slot of its own in the volume header, so either key
+opens the volume; there is no per-file secret and nothing in a tail.

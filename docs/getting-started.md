@@ -18,15 +18,20 @@ nav_order: 2
   for a fraction of a second while the passphrase is hashed (this is deliberately memory-hungry). The
   optional *Argon2id 1 GiB* setting needs 1 GiB instead.
 * Disk space for the output file (shown before you start).
+* For [volumes]({% link volumes.md %}) (experimental) only: WinFsp on Windows (its installer is in the zip,
+  and the app offers to run it), FUSE on Linux (installed with the `.deb`).
 
 ## Download
 
 On Linux, see [Install on Linux]({% link linux.md %}). On Windows, go to the [latest release](https://github.com/asulwer/ChaffVault/releases/latest) and download either:
 
-* **ChaffVault-…-win-x64.zip**: the app with its license files (recommended), or
-* **ChaffVault.exe**: the app alone.
+* **ChaffVault-…-win-x64.zip**: the app, the [command-line tool]({% link cli.md %}), the WinFsp installer
+  (for volumes) and the license files (recommended), or
+* **ChaffVault.exe**: the app alone, or
+* **chaffvault-cli.exe**: the command-line tool alone.
 
-The zip also holds `chaffvault-cli.exe`, the [command-line tool]({% link cli.md %}). There is no installer. Put `ChaffVault.exe` anywhere (a folder, a USB stick) and run it.
+ChaffVault itself needs no installation. Put `ChaffVault.exe` anywhere (a folder, a USB stick) and run it.
+The WinFsp installer in the zip is only needed to open [volumes]({% link volumes.md %}) as drives.
 
 ### Check the download (optional)
 
@@ -61,19 +66,22 @@ The executable is not code-signed, so Windows SmartScreen may block the first st
 
 | Button | What it does |
 |---|---|
-| **Lock a file** | Encrypts a copy of a file. See [Lock a file]({% link lock.md %}). |
-| **Unlock a file** | Restores the original from a locked file. See [Unlock a file]({% link unlock.md %}). |
-| **About** | Version, credits and (on Windows) the screen-capture setting. |
+| **Lock a file** | Encrypts a copy of a file or folder, or creates a volume. See [Lock a file]({% link lock.md %}). |
+| **Unlock a file** | Restores the original from a locked file, or opens a volume. See [Unlock a file]({% link unlock.md %}). |
+| **Keys** | Create your key pair, check a public key, set up a security key. See [Public keys]({% link public-keys.md %}). |
+| **Volumes** | The volumes open now: show, lock, change their keys (experimental). See [Volumes]({% link volumes.md %}). |
+| **About** | Version, credits, the startup self test and (on Windows) the screen-capture setting. |
 
 {: .tip }
-Drop a file on the window to go straight to the right page: a `.locked` file opens **Unlock**, any other
-file opens **Lock**.
+Drop a file on the window to go straight to the right page: a `.locked` file opens **Unlock**, a `.cvol`
+volume opens **Unlock** with **A volume** chosen, any other file or folder opens **Lock**.
 
 ### Advanced options
 
-Every page has an **Advanced options** checkbox (top right). When it is **off** (the default), ChaffVault
-uses one passphrase and safe defaults. When it is **on**, you can add extra passwords, a keyfile, a decoy,
-and choose the ciphers, key derivation and noise level. See [Advanced options]({% link advanced.md %}).
+Every page has an **Advanced options** checkbox (top right; on the home screen, at the bottom). When it
+is **off** (the default), ChaffVault uses one passphrase and safe defaults. When it is **on**, you can add
+extra passwords, a keyfile, a security key, a decoy, shares and fake containers, and choose the ciphers,
+key derivation, noise level and compression. See [Advanced options]({% link advanced.md %}).
 
 {: .note }
 Settings you change in Advanced mode are **ignored** when Advanced options is turned off. Nothing you
@@ -81,7 +89,12 @@ cannot see is ever applied.
 
 ## Removing ChaffVault
 
-Delete `ChaffVault.exe`. It writes nothing else to your computer: no registry keys, no settings files.
+On Windows, delete `ChaffVault.exe` (and `chaffvault-cli.exe`). It writes nothing else to your computer:
+no registry keys, no settings files. If you installed WinFsp for volumes, it is a separate program:
+remove it from **Settings → Apps** if nothing else uses it.
+
+On Linux: `sudo apt remove chaffvault`. Volumes opened by the app use folders under `~/ChaffVault`,
+removed when they are locked.
 
 {: .warning }
 Deleting the program does not delete your locked files, and it does not affect them: any later version

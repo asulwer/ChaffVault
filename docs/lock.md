@@ -15,7 +15,9 @@ Locking creates a **new, encrypted copy** of a file. The original file is never 
 
 ## Step 1: choose the file or folder
 
-Click **File…** or **Folder…**, or drop a file or folder on the window. Any file type and any size works.
+Under **1. What to lock**, keep **A file or folder** (choose **A volume (an encrypted drive)** to create a
+volume instead: see [Volumes]({% link volumes.md %})). Click **File…** or **Folder…**, or drop a file or
+folder on the window. Any file type and any size works.
 
 A folder is locked as one file holding everything in it, subfolders included: names and contents, not
 dates, owners or permissions. Links and shortcuts to other places (symbolic links, junctions) are skipped,
@@ -57,16 +59,16 @@ You can type another name or click **Change…**.
 A progress window shows what is happening and the remaining time. You can cancel at any moment; a
 cancelled or failed operation never leaves a partial file behind, even if the computer crashes, and never
 damages an existing file you chose to replace. While it runs, the data goes to a hidden temporary file
-(`name.xxxxxxxx.partial`) next to the output, which becomes the output only when it is complete.
+(`name.xxxxxxxx.partial`; on Linux `.name.xxxxxxxx.partial`) next to the output, which becomes the output only when it is complete.
 
 When it is done, the summary shows the size, the encryption used and the noise level. **Open folder**
-shows the new file in File Explorer.
+shows the new file in File Explorer (Windows) or your file manager (Linux).
 
 ## Good practice
 
 * Keep the original only if you need it. ChaffVault does not delete it; deleting a file on an SSD may not
   erase it physically, so for sensitive files consider creating them inside an encrypted drive in the
-  first place.
+  first place, such as a [volume]({% link volumes.md %}).
 * Test once: unlock the locked file to a temporary place and check it before deleting the original.
 * Keep a backup of important locked files. They are ordinary files: copy them anywhere, any name.
 * Consider [fake containers]({% link fake-containers.md %}) and a [decoy]({% link decoy.md %}) if you
@@ -74,8 +76,8 @@ shows the new file in File Explorer.
 
 ## With Advanced options
 
-Advanced mode adds extra passwords, a keyfile, a decoy file, the cipher choice, the key derivation, the
-noise level and compression to this same page. See [Advanced options]({% link advanced.md %}).
+Advanced mode adds extra passwords, a keyfile, a [security key]({% link hardware-key.md %}), a decoy file,
+the cipher choice, the key derivation, the noise level and compression to this same page. See [Advanced options]({% link advanced.md %}).
 
 ![Lock with Advanced options]({{ '/images/lock-advanced.jpg' | relative_url }})
 

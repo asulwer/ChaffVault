@@ -19,7 +19,8 @@ ChaffVault locks a copy of any file or folder with a passphrase, or for someone'
 file has no header, no name and no visible structure: it looks like random bytes. You can hide a second,
 harmless **decoy** file in the same locked file, create **fake containers** that nobody can tell apart from
 real ones, and write the locked file as **shares**, any few of which unlock it, even hidden inside your
-own photos. Free and open source, for Windows and Linux.
+own photos. **Volumes** (experimental) are encrypted containers that open as a drive. Free and open
+source, for Windows and Linux.
 
 ![ChaffVault home screen]({{ '/images/home.jpg' | relative_url }})
 
@@ -30,6 +31,10 @@ own photos. Free and open source, for Windows and Linux.
 * **Unlock**: choose the locked file, type the passphrase. Everything else is detected.
 * **Optionally, while locking**: hide a decoy, require a security key, write the locked file as shares,
   create fake containers.
+* **Keys**: create your key pair, so people can lock files for you without a passphrase, and set up a
+  security key.
+* **Volumes (experimental)**: an encrypted container that opens as a drive on Windows (with WinFsp) or as
+  a folder on Linux (FUSE), in a file, a cloud folder, a USB drive or a whole disk.
 * **From a script**: `chaffvault-cli` locks and unlocks from a terminal.
 
 ## Why it is different
@@ -46,8 +51,8 @@ own photos. Free and open source, for Windows and Linux.
 * **Hidden shares**: the shares of a locked file can be hidden inside copies of your own photos (PNG, BMP)
   or recordings (WAV).
 * **Easy**: one passphrase is enough; a button generates memorable random words.
-* **Portable on Windows**: nothing to install, no registry keys, no settings files. On Linux: a `.deb` and
-  a signed APT repository.
+* **Portable on Windows**: nothing to install, no registry keys, no settings files (volumes also need
+  WinFsp, whose installer is in the zip). On Linux: a `.deb` and a signed APT repository.
 
 ## Can I trust it?
 
@@ -78,6 +83,7 @@ own photos. Free and open source, for Windows and Linux.
 | Hide the shares in my photos or recordings | [Hidden shares]({% link hidden-shares.md %}) |
 | Lock a file for someone without sharing a passphrase | [Public keys]({% link public-keys.md %}) |
 | Require a security key (YubiKey...) to unlock | [Security keys]({% link hardware-key.md %}) |
+| Use an encrypted drive I can work in | [Volumes (experimental)]({% link volumes.md %}) |
 | Lock and unlock from a terminal or a script | [Command line]({% link cli.md %}) |
 | Pick ciphers, key derivation, noise | [Advanced options]({% link advanced.md %}) |
 | Understand the protection and its limits | [Security]({% link security.md %}) |

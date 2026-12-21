@@ -37,6 +37,8 @@ TEXT_FILES = [
     ("licenses/Argon2-LICENSE.txt", "external/argon2/LICENSE"),
     ("licenses/CryptoPP-License.txt", "external/cryptopp/License.txt"),
     ("licenses/Dear-ImGui-LICENSE.txt", "external/imgui/LICENSE.txt"),
+    ("licenses/mlkem-native-LICENSE.txt", "external/mlkem-native/LICENSE"),
+    ("licenses/Monocypher-LICENCE.md", "external/monocypher/LICENCE.md"),
     ("licenses/EFF-Wordlist-NOTICE.txt", "packaging/EFF-Wordlist-NOTICE.txt"),
     ("licenses/WinFsp-License.txt", "packaging/WinFsp-License.txt"),
 ]

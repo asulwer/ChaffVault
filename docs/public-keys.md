@@ -91,4 +91,11 @@ pictures (finding hidden shares takes password D).
 * **Removing a recipient** means locking the file again without them: copies already sent stay readable
   by everyone they were locked for.
 
+## Volumes
+
+A [volume]({% link volumes.md %}#passphrases-recovery-keys-public-keys-and-shares) can be opened with
+your private key too: the volume's owner adds your public key (**Keys** next to the open volume, or
+`chaffvault-cli add-public-key`), and you open it with **My private key** instead of a passphrase. Check
+the six words before adding someone's key, as for a file.
+
 The details are in [Design and threat model]({% link design.md %}#public-keys).

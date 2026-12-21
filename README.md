@@ -27,7 +27,8 @@ Kubuntu), any file or folder, any size. Free and open source.
 * **Command line**: `chaffvault-cli` locks and unlocks from scripts.
 * **Volumes (experimental)**: an encrypted container that opens as a drive, in a file, a cloud folder, a
   USB drive or a whole disk; every block checked, crash-safe, indistinguishable from random data
-  (Windows, with [WinFsp](https://winfsp.dev), whose installer is in the zip; Linux, as a folder with FUSE).
+  (Windows, with [WinFsp](https://winfsp.dev), whose installer is in the zip; Linux, as a folder with FUSE,
+  where folders of small files and whole drives are made from the command line).
 
 ## Can I trust it?
 
@@ -44,7 +45,8 @@ Kubuntu), any file or folder, any size. Free and open source.
 
 ## Use
 
-1. Windows: run `ChaffVault.exe` (portable, nothing to install). Linux: install the `.deb` or use the
+1. Windows: run `ChaffVault.exe` (portable, nothing to install; volumes also need WinFsp, whose installer
+   is in the zip). Linux: install the `.deb` or use the
    [APT repository](https://asulwer.github.io/ChaffVault/linux.html), then start *ChaffVault* from the menu.
 2. **Lock a file**: choose a file or folder, type a passphrase (or press *Words*), press *Lock*.
 3. **Unlock a file**: choose the locked file, type the passphrase, press *Unlock*.
@@ -59,7 +61,8 @@ key *ChaffVault APT repository*, fingerprint `8FF5 B249 9486 36D8 44D4  4576 347
 
 ## Build
 
-Windows: Visual Studio 2026 with the *Desktop development with C++* workload. Linux: GCC 11+ and CMake.
+Windows: Visual Studio 2026 with the *Desktop development with C++* workload, and WinFsp's developer files
+for volumes (`python packaging/winfsp.py --install`). Linux: GCC 11+ and CMake.
 
 ```
 git clone --recurse-submodules https://github.com/asulwer/ChaffVault.git
@@ -76,5 +79,5 @@ ChaffVault is free software: you can redistribute it and/or modify it under the 
 of the License, or (at your option) any later version (`GPL-3.0-or-later`). Versions up to 2026.12.19
 were released under the MIT License. Third-party components: Dear ImGui (MIT), Crypto++ (Boost Software License 1.0),
 Argon2 (CC0 / Apache 2.0), mlkem-native (Apache 2.0 / ISC / MIT), Monocypher (CC0 / BSD 2-clause),
-libfido2 and libfuse on Linux (BSD 2-clause; LGPL 2.1), the WinFsp installer in the Windows zip (GPLv3
+SDL2, libfido2 and libfuse on Linux (zlib; BSD 2-clause; LGPL 2.1), the WinFsp installer in the Windows zip (GPLv3
 with a FLOSS exception), EFF Large Wordlist (CC BY 3.0 US).

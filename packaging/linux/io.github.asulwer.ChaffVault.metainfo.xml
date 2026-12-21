@@ -7,10 +7,14 @@
   <summary>Layered file encryption hidden in noise, with deniable decoys</summary>
   <description>
     <p>
-      ChaffVault locks a copy of any file with a passphrase. The locked file has no header, no name and no
+      ChaffVault locks a copy of any file or folder with a passphrase, or for someone's public key. The locked file has no header, no name and no
       visible structure: it looks like random bytes. A second, harmless decoy file can be hidden in the same
       locked file, the locked file can be written as shares (any chosen number of which unlock it), and fake
       containers that nobody can tell apart from real ones can be created next to it.
+    </p>
+    <p>
+      Volumes (experimental) are encrypted containers that open as a folder (FUSE). A security key
+      (YubiKey or another FIDO2 key) can be required, and a command-line tool, chaffvault-cli, is included.
     </p>
   </description>
   <launchable type="desktop-id">chaffvault.desktop</launchable>
