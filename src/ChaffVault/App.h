@@ -295,7 +295,9 @@ private:
     void ConfirmOverwrite(const std::string& path, std::function<void()> go);
 
     // Modals
-    void ShowMessage(const std::string& title, const std::string& text, const std::string& revealPath = {});
+    // copyText: a recovery key shown in the message, offered with a Copy button.
+    void ShowMessage(const std::string& title, const std::string& text, const std::string& revealPath = {},
+                     const std::string& copyText = {});
     void DrawModals();
 
     platform::WindowHandle m_hwnd;
@@ -319,7 +321,8 @@ private:
     Job m_job;
 
     bool m_msgPending = false;
-    std::string m_msgTitle, m_msgText, m_msgReveal;
+    std::string m_msgTitle, m_msgText, m_msgReveal, m_msgCopy;
+    bool m_msgCopied = false;
 
     bool m_confirmPending = false;
     std::string m_confirmTitle = "Replace file?", m_confirmButton = "Replace";

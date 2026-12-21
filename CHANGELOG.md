@@ -6,6 +6,12 @@ day). Every version opens files locked by all older versions; see
 
 ## Unreleased
 
+### Added
+- **Copy recovery key**: the message that shows a volume's new recovery key (when it is created, from
+  Keys, or when its key is changed) has a button that copies the 12 words, to paste into a password
+  manager. As with everything the app copies, Windows keeps it out of clipboard history and cloud sync, and
+  the clipboard is cleared after 30 seconds.
+
 ### Changed
 - **Documentation** brought up to date with volumes on Windows and Linux: every page now covers them
   where they apply (getting started, lock and unlock, advanced options, security, design, versions,
