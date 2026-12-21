@@ -4,7 +4,9 @@ Versions are named after their build date (`yyyy.MM.dd`, with `.N` for a further
 day). Every version opens files locked by all older versions; see
 [Versions and compatibility](https://asulwer.github.io/ChaffVault/versions.html).
 
-## Unreleased
+## 2026.12.20
+
+Volumes open on Windows (WinFsp is included) and on Linux (as a folder); the license is now GPLv3.
 
 ### Added
 - **Volumes on Linux open as a folder** (experimental), through FUSE: `chaffvault-cli mount VOLUME
@@ -17,7 +19,6 @@ day). Every version opens files locked by all older versions; see
 ### Changed
 - **License**: ChaffVault is now released under the GNU General Public License, version 3 or later
   (`GPL-3.0-or-later`). Versions up to 2026.12.19 stay under the MIT License.
-
 - **Linux**: the app and the command-line tool no longer set "no new privileges" on themselves, which
   kept FUSE's `fusermount3` from mounting a volume. Core dumps and debugging by other programs stay off.
 
