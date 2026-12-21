@@ -3225,7 +3225,7 @@ void App::StartCreateVolume()
                     text += "\n\nRecovery key (shown only now: write it down and keep it apart from the volume):\n\n    " +
                             *recovery + (deniable ? "\n\nIt opens the hidden volume if the passphrase is lost."
                                                   : "\n\nIt opens the volume if the passphrase is lost.");
-                ShowMessage("Volume created", text, drive.empty() ? out : std::string());
+                ShowMessage("Volume created", text, drive.empty() ? out : std::string(), *recovery);
                 if (split) {
                     m_vol.openDrive = false;
                     m_vol.file = FilePick();
@@ -3649,7 +3649,7 @@ void App::StartVolumeKeys(OpenedVolume& o)
             case 2:
                 ShowMessage("Recovery key made", "New recovery key for " + where + " (shown only now: write it down and keep "
                             "it apart from the volume):\n\n    " + *words + "\n\nIt opens the volume if the passphrase is "
-                            "lost." + count);
+                            "lost." + count, {}, *words);
                 WipeString(*words);
                 break;
             case 4:
@@ -3669,7 +3669,7 @@ void App::StartVolumeKeys(OpenedVolume& o)
                             "passphrase you entered" + std::string(words->empty() ? "" : " and this new recovery key (shown "
                             "only now: write it down and keep it apart from the volume):\n\n    " + *words) +
                             "\n\nAdd other passphrases, public keys and shares again if they are still wanted. Copies of the "
-                            "volume file made before still open with the old keys: delete them." + count);
+                            "volume file made before still open with the old keys: delete them." + count, {}, *words);
                 WipeString(*words);
                 break;
             case 5:
@@ -3686,11 +3686,16 @@ void App::StartVolumeKeys(OpenedVolume& o)
         });
 }
 
-void App::ShowMessage(const std::string& title, const std::string& text, const std::string& revealPath)
+void App::ShowMessage(const std::string& title, const std::string& text, const std::string& revealPath,
+                      const std::string& copyText)
 {
     m_msgTitle = title;
+    WipeString(m_msgText);
     m_msgText = text;
     m_msgReveal = revealPath;
+    WipeString(m_msgCopy);
+    m_msgCopy = copyText;
+    m_msgCopied = false;
     m_msgPending = true;
 }
 
@@ -3816,15 +3821,32 @@ void App::DrawModals()
         ImGui::TextUnformatted(m_msgText.c_str());
         ImGui::PopTextWrapPos();
         ImGui::Spacing();
+        bool close = false;
+        if (!m_msgCopy.empty()) {
+            // Through the app's clipboard hook: kept out of clipboard history and cloud sync (Windows),
+            // and cleared after 30 s unless something else was copied since.
+            if (ImGui::Button(m_msgCopied ? "Copied###msgcopy" : "Copy recovery key###msgcopy", ImVec2(fs * 10.0f, 0))) {
+                ImGui::SetClipboardText(m_msgCopy.c_str());
+                m_msgCopied = true;
+            }
+            ImGui::SetItemTooltip("Copies the 12 words, to paste into a password manager. The clipboard is cleared after "
+                                  "30 seconds.");
+            ImGui::SameLine();
+        }
         if (!m_msgReveal.empty()) {
             if (ImGui::Button("Open folder", ImVec2(fs * 7.0f, 0))) {
                 platform::RevealInExplorer(m_msgReveal);
-                ImGui::CloseCurrentPopup();
+                close = true;
             }
             ImGui::SameLine();
         }
         if (ImGui::Button("OK", ImVec2(fs * 7.0f, 0)) || ImGui::IsKeyPressed(ImGuiKey_Enter))
+            close = true;
+        if (close) {
+            WipeString(m_msgText);
+            WipeString(m_msgCopy);
             ImGui::CloseCurrentPopup();
+        }
         ImGui::EndPopup();
     }
 }

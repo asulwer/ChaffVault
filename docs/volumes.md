@@ -68,7 +68,8 @@ In the app: **Home → Lock a file → A volume (an encrypted drive)**.
    key that can open it too), all of them needed to unlock. Also the ciphers, a stronger key
    derivation and a **decoy** ([below](#deniable-volumes-a-decoy)).
 5. Keep **Make a recovery key** ticked: 12 words, shown once, that open the volume on their own if the
-   passphrase is lost. Write them down and keep them apart from the volume.
+   passphrase is lost. Write them down and keep them apart from the volume. **Copy recovery key** puts
+   them on the clipboard for a password manager (cleared after 30 seconds).
 6. Press **Lock**. The space is filled with random data first, which takes a moment for a large volume.
 
 On Linux the app creates a volume file. A folder of small files, a partition or a disk is created with
