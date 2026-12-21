@@ -51,7 +51,10 @@ everything locked with it.
 
 | Option | |
 |---|---|
-| `-o OUT`, `--out OUT` | Output file (or folder, when unlocking a folder) |
+| `-o OUT`, `--out OUT` | Output file (or folder, when unlocking a folder); for `keygen` and `add-shares`, the start of the file names |
+| `--passphrase-file F` | The passphrase is the first line of `F` |
+| `--passphrase-stdin` | The passphrase is the first line of standard input |
+| `--generate` | Lock, keygen or create-volume with a new seven-word passphrase, shown once |
 | `--keyfile F` | A keyfile too: both are needed to unlock |
 | `--security-key` | Also require (lock) or use (unlock) your [security key]({% link hardware-key.md %}) |
 | `--backup-key` | Lock or keygen: a second security key can open it too (implies `--security-key`) |
@@ -61,7 +64,8 @@ everything locked with it.
 | `--kdf NAME` | `argon2id` (default), `argon2id-1g` or `scrypt` |
 | `--ciphers A,B,C` | 1 to 3 ciphers, outer layer first: `aes,serpent,xchacha20` by default. A name or its start: `threefish,kalyna,lea` |
 | `--no-compress` | Store the data as it is |
-| `--shares N --needed K` | Write N shares (`OUT.1` … `OUT.N`), any K of which unlock |
+| `--shares N --needed K` | Write N shares (`OUT.1` … `OUT.N`), any K of which unlock (2 ≤ K ≤ N ≤ 16) |
+| `--name NAME` | Keygen: the name in the key |
 | `--force` | Replace an existing output file |
 | `-q`, `--quiet` | No progress or summary |
 
@@ -105,12 +109,12 @@ with FUSE (the `fuse3` package).
 chaffvault-cli create-volume Vault.cvol --size 2G          a volume file
 chaffvault-cli create-volume CloudFolder --size 2G --split  files of 8 MB, for a synced folder
 chaffvault-cli create-volume E: --erase                    a whole partition (a USB drive)
-chaffvault-cli create-volume E: --keep-files               the same, keeping its files (in place)
+chaffvault-cli create-volume E: --keep-files               the same, keeping its files (in place; Windows only)
 chaffvault-cli create-volume Vault.cvol --size 4G --deniable   hidden behind a decoy (asks for both)
 chaffvault-cli create-volume disk2 --erase                 a whole disk (its partitions are deleted)
 chaffvault-cli list-drives                                 partitions and disks, and which can be used
 chaffvault-cli mount Vault.cvol [F:]                       open it as a drive until Ctrl+C
-chaffvault-cli mount Vault.cvol [~/Private]                Linux: as a folder (default ~/ChaffVault/NAME)
+chaffvault-cli mount Vault.cvol [~/Private]                Linux: as a folder (default ~/ChaffVault/LABEL)
 chaffvault-cli check-volume Vault.cvol                     read and check every part of it
 chaffvault-cli add-public-key Vault.cvol friend.pub        it also opens with that key's private key
 chaffvault-cli remove-public-key Vault.cvol friend.pub
@@ -121,45 +125,51 @@ chaffvault-cli mount Vault.cvol --with-decoy               a hidden volume, and 
 
 On **Linux**, a partition is given by its device (`/dev/sdb1`) and a whole disk by its own (`/dev/sdb`);
 `list-drives` lists them, and the tool must run as root (`sudo`), with nothing on the device mounted.
-`mount` opens a volume as a folder: `~/ChaffVault/<label>` unless you give one (made if missing,
-otherwise it must be empty; a folder made for it is removed when it is locked). Names ignore case there
+`mount` opens a volume as a folder: `~/ChaffVault/<label>` (`Volume` if it has no label; ` 2` is added if
+the folder is taken) unless you give one (made if missing, otherwise it must be empty; a folder made for
+it is removed when it is locked). Names ignore case there
 too, as on Windows. **Ctrl+C** locks it, as does `kill` (SIGTERM) or closing the terminal (SIGHUP).
 
 * **Creating** asks for a new passphrase (or takes `--passphrase-file`, `--generate`...) and shows a
-  12-word **recovery key** once (`--no-recovery-key` to skip it). `--label` names the drive; `--kdf` and
-  `--ciphers` work as for `lock`. A volume never replaces a file; drives and disks need `--erase`, and
-  when the tool is used at a terminal it also asks you to type `ERASE`. `--keep-files` keeps a
-  partition's files instead: they go through a temporary volume (same passphrase) in `--temp FOLDER`
-  (default: the temp folder; on another drive), and are copied back and checked (see
+  12-word **recovery key** once (`--no-recovery-key` to skip it). `--label` names the drive (up to 32
+  characters); `--kdf` (`argon2id` or `argon2id-1g`, not `scrypt`) and `--ciphers` work as for `lock`. A
+  volume never replaces a file; drives and disks need `--erase`, and when the tool is used at a terminal
+  it also asks you to type `ERASE` (not with `--passphrase-stdin`). `--keep-files` (Windows only for now;
+  on Linux use `--erase`) keeps a partition's files instead: at a terminal it asks you to type `YES`;
+  they go through a temporary volume (same passphrase) in `--temp FOLDER` (default: the temp folder; on
+  another drive), and are copied back and checked (see
   [Keep a drive's files](volumes.html#keep-a-drives-files-encrypt-it-in-place)).
   `--deniable` hides the volume behind a decoy: the passphrase opens the hidden volume, a decoy
   passphrase (asked for next, or `--decoy-passphrase-file FILE`) only the decoy; `--chaff low|medium|high`
   sets the chaff written every 5 seconds for the first 5 minutes open (it then slows down to an eighth, at least 128 KB). It prints the decoy's safe limit (see
   [Deniable volumes](volumes.html#deniable-volumes-a-decoy)). `mount` says when the hidden volume opened
   and how much of that limit decoy-only use took.
-* **Opening** (`mount`, `check-volume`, `add-...`) takes the passphrase as usual, or `--recovery-key`,
-  `--key PRIVATE_KEY` (with the private key's passphrase), or `--share FILE` repeated (enough shares of
-  one set). `mount --read-only` changes nothing.
+* **Opening** (`mount`, `check-volume`, `add-public-key`, `remove-public-key`, `add-shares`) takes the
+  passphrase as usual, or `--recovery-key` (the 12 words, typed at the prompt or given with
+  `--passphrase-file` or `--passphrase-stdin`), `--key PRIVATE_KEY` (with the private key's passphrase),
+  or `--share FILE` repeated (enough shares of one set). `mount --read-only` changes nothing.
 * **`mount`** keeps running: **Ctrl+C** locks the volume. If programs still have files open on the
   drive, the first Ctrl+C lists them and the second locks anyway. Closing the window locks at once.
-* **Drives and disks** (`E:`, `disk2`) need administrator rights: Windows asks for them each time one
-  is opened, and the volume is still mounted in your own session.
+* On **Windows**, **drives and disks** (`E:`, `disk2`) need administrator rights: Windows asks for them
+  each time one is opened, and the volume is still mounted in your own session.
 * **`rekey-volume`** [changes the volume key](volumes.html#change-the-volume-key): every block is moved to
   a new key and the free space is overwritten, so removed passphrases, recovery keys, shares, public keys
   and old copies of the header no longer open the volume. It opens the volume with the passphrase it
   keeps (with `--keyfile`, `--security-key`; `--backup-key` keeps a backup key too), shows a new
-  recovery key unless `--no-recovery-key`, and `--ciphers` changes the ciphers. Other ways to open it
-  must be added again. Stopping it is safe: run it again, or `mount` the volume, and it goes on.
+  recovery key unless `--no-recovery-key`, and `--kdf` and `--ciphers` change the key derivation and
+  the ciphers. It does not take `--recovery-key`, `--key` or `--share`. Other ways to open it must be
+  added again. Stopping it is safe: run it again, or `mount` the volume, and it goes on.
 * Changing passphrases and recovery keys, and removing shares, is on the app's Keys button for now.
 
 ## Other commands
 
 * `chaffvault-cli selftest` runs the startup self test (known-answer tests of every cipher and hash on
-  this processor). `lock`, `unlock` and `keygen` run it first and stop if it fails.
-* `chaffvault-cli version` shows the version, the cipher names and the noise levels.
-* `chaffvault-cli help` shows the usage and every option.
+  this processor). Every command that locks, unlocks, makes a key or opens a volume runs it first and
+  stops if it fails.
+* `chaffvault-cli version` (or `--version`) shows the version, the cipher names and the noise levels.
+* `chaffvault-cli help` (or `--help`, `-h`) shows the usage and every option.
 
 ## In the app only
 
-Passwords B, C and D, decoys, fake containers and hidden shares are in the app. A file that needs them
+Passwords B, C and D, decoy files, fake containers and hidden shares are in the app. A file that needs them
 unlocks there.

@@ -126,6 +126,23 @@ The locked file reveals nothing, but other things can:
 * **Bugs.** ChaffVault has not been audited by an independent security firm, and neither has every library
   it uses. Its tests, fuzzing and public source reduce the risk, not remove it.
 
+### Volumes (experimental)
+
+A [volume]({% link volumes.md %}) protects its contents while it is locked. While it is open, it is an
+ordinary drive or folder:
+
+* **Every program running on your account can read it**, including search indexers, antivirus,
+  thumbnailers and cloud sync clients. Other user accounts are not given access. Lock a volume when you are
+  not using it.
+* **An older copy is not detected.** Every part of a volume is checked, but someone who can replace the
+  whole volume (on a USB drive, in a cloud folder, from a backup) with a complete older copy of it can
+  bring back that older state, and it opens without a warning.
+* **SSDs and flash drives keep old data.** Encrypting a drive in place, deleting files from a volume and
+  changing the volume key all overwrite the old data as far as the computer can, but the drive may keep
+  old copies (including the original, unencrypted files) where nothing can reach them.
+* **Volumes rely on more software**: WinFsp, a driver installed for the whole computer, on Windows, and
+  FUSE on Linux. Their format may still change.
+
 ### People
 
 * **Coercion.** A decoy helps against someone who cannot prove that more is hidden. It is no protection
@@ -143,8 +160,9 @@ Keep backups of the locked file and the keyfile, and write the passphrase down s
 
 ## Randomness
 
-Salts, noise and generated passwords come from the Windows cryptographic random generator mixed with the
-processor's hardware generator (RDSEED/RDRAND) when available.
+Salts, noise and generated passwords come from the operating system's cryptographic random generator
+(Windows' system generator, `/dev/urandom` on Linux) mixed with the processor's hardware generator
+(RDSEED/RDRAND) when available.
 
 ## Protection of the running program
 
@@ -160,15 +178,19 @@ processor's hardware generator (RDSEED/RDRAND) when available.
 * **Private clipboard.** Text you copy from ChaffVault is kept out of Windows clipboard history (Win+V)
   and cloud clipboard sync, and is wiped from the clipboard after 30 seconds.
 * **No DLL planting.** ChaffVault loads system libraries from the Windows folder only, so a malicious
-  DLL placed next to it (for example in your Downloads folder) is ignored. Control Flow Guard, CET shadow
-  stacks and other Windows exploit protections are enabled.
+  DLL placed next to it (for example in your Downloads folder) is ignored. The only other library it
+  loads is WinFsp's, from WinFsp's own installation folder, when a volume is opened. Control Flow Guard,
+  CET shadow stacks and other Windows exploit protections are enabled.
 * **Safe output files.** A locked or unlocked file appears only when it is complete. A failure, cancel,
   crash or power loss leaves no partial file and never damages an existing file you chose to replace.
 
 On **Linux**, keys are likewise kept in locked memory (`mlock`, never swapped, left out of core dumps),
 core dumps are disabled, other programs of your user cannot attach a debugger to ChaffVault or read its
-memory, output files are created through an unnamed temporary file and are readable by your user only,
-and the clipboard is wiped after 30 seconds. Linux desktops cannot hide a window from screen capture, and
+memory, output files are created through an unnamed temporary file and are readable by your user only
+(on FAT, exFAT and NTFS drives, which have no unnamed files, through a hidden temporary file that is
+deleted on failure or cancel, but not if the program is killed), and the clipboard is wiped after 30
+seconds. Since 2026.12.20 ChaffVault no longer blocks itself from gaining privileges ("no new
+privileges"), because FUSE needs that to mount a volume; core dumps and debugging stay off. Linux desktops cannot hide a window from screen capture, and
 clipboard managers may keep their own history: see [Install on Linux]({% link linux.md %}).
 
 These measures make some local attacks harder, but none of them protects against malware that already
@@ -178,13 +200,18 @@ runs on your account (see above).
 
 ChaffVault uses well-known, reviewed implementations: [Crypto++](https://www.cryptopp.com/) (8.9.0 with later upstream fixes) for the
 ciphers, HMAC, HKDF and scrypt, and the [Argon2 reference implementation](https://github.com/P-H-C/phc-winner-argon2).
+For public keys it uses [Monocypher](https://monocypher.org/) (X25519, Elligator 2) and
+[mlkem-native](https://github.com/pq-code-package/mlkem-native) (ML-KEM-768); for security keys on Linux,
+[libfido2](https://github.com/Yubico/libfido2); for volumes, [WinFsp](https://winfsp.dev/) on Windows and
+[libfuse](https://github.com/libfuse/libfuse) 3 on Linux.
 The source code is public: [github.com/asulwer/ChaffVault](https://github.com/asulwer/ChaffVault).
 
 The libraries are used as published, at pinned commits, not as modified copies: upstream fixes can be
 taken as they appear. At every start ChaffVault checks them on your computer with known-answer tests:
 each of the nine block ciphers (one block, and CTR over 4 KiB in one call and in uneven pieces), XChaCha20
 and XSalsa20 (including the counter carry of the ChaCha fault), SHA-512, HMAC-SHA512, HKDF-SHA512,
-keyed BLAKE2b, Argon2id (RFC 9106), scrypt (RFC 7914) and DEFLATE. It takes about 50 ms.
+keyed BLAKE2b, Argon2id (RFC 9106), scrypt (RFC 7914), DEFLATE, ML-KEM-768 (FIPS 203), X25519
+(RFC 7748) and Elligator 2. It takes about 50 ms.
 
 ChaffVault has not been audited by an independent security firm. The full construction is described in
 [Design and threat model]({% link design.md %}). To report a vulnerability privately, see the

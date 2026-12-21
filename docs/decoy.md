@@ -21,18 +21,19 @@ photos, so that revealing them looks like the end of the story.
 
 ## Set up a decoy
 
-Turn on **Advanced options** on the **Lock a file** page.
+Turn on **Advanced options** on the **Lock a file** page, with **Lock with: A passphrase** (decoys are not
+available with public keys).
 
 ![Decoy and encryption settings]({{ '/images/decoy-and-encryption.jpg' | relative_url }})
 
-1. Choose the **secret** file and its passphrase (password A), as usual.
+1. Choose the **secret** file or folder and its passphrase (password A), as usual.
 2. Turn on **Use D** and give password D. A decoy needs password D, because D protects the noise layer
    that the secret and the decoy share.
-3. In **Decoy**, tick **Hide a decoy file in the same container** and choose the decoy file.
+3. In **Decoy**, tick **Hide a decoy file in the same container** and choose the decoy file or folder.
 4. Enter the decoy's own **Passphrase** (and optionally **Password B**, **Password C**) in the Decoy
    section. They have the same names as on the Unlock page, and must be different from the secret's
    passwords.
-5. Optionally choose a different encryption for the decoy (**Decoy encryption**).
+5. Optionally choose different encryption layers for the decoy (**Decoy layers**).
 6. Press **Lock**.
 
 ### Decoy size
@@ -43,7 +44,7 @@ The decoy must fit in the container: it can be at most about the size of the sec
   locked file. This is the most believable setup.
 * **Fits** (amber): a smaller decoy works too (the rest is padding), but someone who knows how ChaffVault
   works could wonder why the locked file is bigger than the decoy needs.
-* **Too large** (red): choose a smaller decoy or a smaller noise level.
+* **The decoy is too large** (red): ChaffVault shows the largest size that fits. Choose a smaller decoy.
 
 ## Open the decoy
 
@@ -55,6 +56,9 @@ On **Unlock a file**, with **Advanced options** on:
 * no keyfile (a keyfile only ever protects the secret).
 
 To open the secret, enter the secret's passwords (and keyfile) as usual.
+
+Decoys are made and opened in the app, not with the command-line tool. Volumes have their own decoys:
+see [Deniable volumes]({% link volumes.md %}#deniable-volumes-a-decoy).
 
 ## Limits — read this
 

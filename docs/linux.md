@@ -50,6 +50,9 @@ sudo apt install ./chaffvault_*_amd64.deb
 (or double-click it to open it in the Software app or Discover). A .deb installed this way is not updated
 automatically: install the next one the same way, or use the APT repository.
 
+Either way, the package also installs the command-line tool `chaffvault-cli` (`man chaffvault-cli`), and
+pulls in `fuse3` for volumes.
+
 To check that the file was built by this project's release workflow from the tagged source, with the
 [GitHub CLI](https://cli.github.com/):
 
@@ -61,7 +64,7 @@ gh attestation verify chaffvault_*_amd64.deb --repo asulwer/ChaffVault
 
 Find **ChaffVault** in the applications menu, or run `chaffvault` in a terminal. You can also right-click
 a file in the file manager and choose *Open With → ChaffVault*: a `.locked` file opens on the Unlock page,
-any other file on the Lock page.
+a `.cvol` volume on *Unlock a file → A volume*, any other file on the Lock page.
 
 ## Differences from Windows
 
@@ -77,6 +80,10 @@ any other file on the Lock page.
   locking fails or ChaffVault is killed, and replace the destination only when complete. On USB drives
   formatted FAT, exFAT or NTFS, a hidden `.name.xxxxxxxx.partial` file is used instead; it is deleted on
   failure or cancel, but can stay behind if ChaffVault is killed.
+* **Volumes** (experimental) open as a folder, `~/ChaffVault/<name>`, through FUSE instead of as a drive
+  letter. The folder is removed again when the volume is locked, and only you can use it. A volume on a
+  partition or disk needs root: `sudo chaffvault-cli mount /dev/sdb1` (its folder still belongs to you).
+  See [Volumes]({% link volumes.md %}).
 * **Protection of the running program**: no core dumps, and other programs of your user cannot attach a
   debugger to ChaffVault or read its memory; keys stay in memory that is never swapped to disk.
 

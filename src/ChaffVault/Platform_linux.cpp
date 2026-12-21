@@ -238,8 +238,7 @@ bool OpenUrl(const std::string& url)
 {
     if (url.rfind("https://", 0) != 0) return false;
     // The desktop portal asks the session to open the address, so the browser starts outside this
-    // process. A browser started as a child would inherit PR_SET_NO_NEW_PRIVS (Hardening_linux.cpp),
-    // which breaks browsers that need it to start, such as the Firefox snap on Ubuntu.
+    // process, in the user's session rather than as a child of ChaffVault.
     if (InPath("gdbus") &&
         Run({ "gdbus", "call", "--session", "--dest", "org.freedesktop.portal.Desktop",
               "--object-path", "/org/freedesktop/portal/desktop",

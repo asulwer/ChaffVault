@@ -18,7 +18,11 @@ Unlocking creates a **new, decrypted copy** of a locked file. The locked file is
 Click **Browse…** or drop it on the window. The name does not matter: locked files can be renamed.
 
 If the file was locked as [shares]({% link shares.md %}), choose **Shares of a locked file** and add at
-least as many shares as were needed, in any order.
+least as many shares as were needed, in any order. If the shares were hidden in pictures or sounds, choose
+**Shares hidden in pictures or sounds** and the folder that holds them (subfolders are searched too): see
+[Hidden shares]({% link hidden-shares.md %}).
+
+To open a volume, choose **A volume**: see [Volumes]({% link volumes.md %}).
 
 ## Step 2: type the passphrase
 
@@ -26,8 +30,9 @@ Type the passphrase used when locking.
 
 * **Nothing else to remember**: the ciphers, the key derivation, the noise level and the file format are
   all detected automatically.
-* **Extra passwords or a keyfile?** If the file was locked with passwords B, C, D or a keyfile, turn on
-  **Advanced options** and enter them exactly as when locking (same "Use" boxes, same keyfile).
+* **Extra passwords, a keyfile or a security key?** If the file was locked with passwords B, C, D, a
+  keyfile or a security key, turn on **Advanced options** and enter them exactly as when locking (same
+  "Use" boxes, same keyfile; tick **It also needs my security key**).
 * **Opening a decoy?** Enter the decoy passwords instead, together with the same password D.
   See [Decoys]({% link decoy.md %}).
 * **Locked for your public key?** Choose **Unlock with: My private key**, select your private key file and
@@ -50,7 +55,7 @@ synced, such as one outside your OneDrive or Dropbox folder.
 ## Press Unlock
 
 When it is done, the summary shows the size and what was detected (encryption, noise level, format).
-**Open folder** shows the file in File Explorer.
+**Open folder** shows the file in File Explorer (Windows) or your file manager (Linux).
 
 {: .warning }
 The unlocked copy is **not encrypted**. Delete it when you no longer need it, and remember that deleting
@@ -62,7 +67,8 @@ The message is always the same: *wrong passwords or keyfile, or not a locked con
 deliberately the same for every cause, so it reveals nothing to someone trying to guess. Check, in order:
 
 1. **The passphrase**: spaces, capital letters, the keyboard layout. Turn on **Show**.
-2. **Advanced settings**: were passwords B, C, D or a keyfile used when locking? The "Use" boxes must match.
+2. **Advanced settings**: were passwords B, C, D, a keyfile or a security key used when locking? The "Use"
+   boxes must match.
    A disabled password is not the same as an empty one.
 3. **The keyfile**: it must be the exact same file, byte for byte. An edited, re-saved or re-encoded copy
    (for example a photo re-compressed by a messaging app) does not work.

@@ -94,5 +94,6 @@ A FIDO2 security key can be required too: it works like a keyfile that cannot be
 
 ## Clipboard
 
-Text copied from ChaffVault is wiped from the Windows clipboard after 30 seconds (unless you copied
-something else in the meantime). Password fields cannot be copied while hidden.
+Text copied from ChaffVault is wiped from the clipboard after 30 seconds, on Windows and Linux (unless
+you copied something else in the meantime). On Linux, a clipboard manager may keep its own copy. Password
+fields cannot be copied while hidden.

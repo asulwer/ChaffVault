@@ -10,17 +10,23 @@ opens the ChaffVault window. It locks a copy of any file with a passphrase: the
 locked file has no header, no name and no visible structure, and looks like
 random bytes. Optionally, a decoy file is hidden in the same locked file, the
 locked file is written as shares (any chosen number of which unlock it), and
-fake containers are created next to it.
+fake containers are created next to it. It also locks folders, locks for
+public keys, uses FIDO2 security keys, and creates and opens volumes
+(experimental): encrypted containers that open as a folder in ~/ChaffVault,
+through FUSE (the fuse3 package).
 .PP
 If
 .I file
 is given, it opens on the Unlock page if its name ends in
 .BR .locked ,
-on the Lock page otherwise.
+as a volume to open if it ends in
+.BR .cvol ,
+and on the Lock page otherwise.
 .SH ENVIRONMENT
 .TP
 .B CHAFFVAULT_SCALE
 Display scale of the window (for example 1.5), instead of the one derived from
 the display DPI.
 .SH SEE ALSO
+.BR chaffvault\-cli (1),
 https://asulwer.github.io/ChaffVault/

@@ -17,10 +17,10 @@ popular alternatives. Corrections are welcome through
 
 | | ChaffVault | VeraCrypt | 7-Zip (AES-256) | age | Cryptomator |
 |---|---|---|---|---|---|
-| **What it protects** | Individual files | Volumes (container file or disk, mounted as a drive) | Archives | Individual files | Folders synced to the cloud |
+| **What it protects** | Individual files and folders; volumes (experimental) that open as a drive | Volumes (container file or disk, mounted as a drive) | Archives | Individual files | Folders synced to the cloud |
 | **Locked data recognizable?** | No: no header, random-looking, any size | No signature, but a fixed-size container | Yes (7z signature; file names visible unless "encrypt file names") | Yes (text header) | Yes (vault structure) |
-| **Deniable hidden data** | Yes (decoy file) | Yes (hidden volumes) | No | No | No |
-| **Key derivation** | Argon2id (default) or scrypt | PBKDF2 (default), Argon2id optional in recent versions | Iterated SHA-256 | scrypt (passphrases) | scrypt |
+| **Deniable hidden data** | Yes (decoy file, decoy volume) | Yes (hidden volumes) | No | No | No |
+| **Key derivation** | Argon2id (default), Argon2id 1 GiB or scrypt | PBKDF2 (default), Argon2id optional in recent versions | Iterated SHA-256 | scrypt (passphrases) | scrypt |
 | **Authenticated encryption** | Yes (HMAC-SHA512 and BLAKE2b) | Integrity not authenticated (disk-style encryption) | No (CRC only) | Yes | Yes |
 | **Multiple ciphers** | 1–3 cascade, user choice | Cascades available | AES only | ChaCha20-Poly1305 | AES |
 | **Public keys / sharing** | Yes (X25519 + ML-KEM-768, post-quantum hybrid) | No (passwords, keyfiles) | No | Yes (X25519, SSH keys; ML-KEM in recent versions) | No |
@@ -29,7 +29,7 @@ popular alternatives. Corrections are welcome through
 | **Size overhead** | ~4× and more (noise), of the compressed size | Container preallocated | Usually smaller (compression) | Tiny | Small |
 | **Secret sharing (k of n)** | Yes (locked file as shares) | No | No | No | No |
 | **Steganography** | Yes (shares hidden in PNG, BMP, WAV) | No | No | No | No |
-| **Installation** | None on Windows (portable exe); `.deb` or APT on Linux | Installer + driver (admin rights to mount) | Installer | Single binary | Installer / app |
+| **Installation** | None on Windows (portable exe; volumes need WinFsp); `.deb` or APT on Linux | Installer + driver (admin rights to mount) | Installer | Single binary | Installer / app |
 
 ## When to choose ChaffVault
 
@@ -37,14 +37,15 @@ popular alternatives. Corrections are welcome through
   recognizable size.
 * You may be **forced to reveal a password** and want a believable decoy inside the same file.
 * You want **strong defaults without choices**: memory-hard Argon2id, three ciphers, authentication.
-* You need **no installation and no admin rights**: a single portable executable.
+* You need **no installation and no admin rights**: a single portable executable (volumes need WinFsp,
+  which needs admin rights to install).
 
 ## When to choose something else
 
-* **You need to work on files in place** (open, edit, save): use an encrypted volume such as
-  **VeraCrypt**, or **Cryptomator** for cloud folders. ChaffVault always produces copies.
-* **You need cross-platform or mobile access**: ChaffVault is Windows-only today.
-* **You need to send files to other people with public keys**: use **age** (or OpenPGP).
+* **You need a mature encrypted volume** to work on files in place: ChaffVault's volumes are
+  experimental. **VeraCrypt**, or **Cryptomator** for cloud folders, are the established choices.
+* **You need macOS or mobile access**: ChaffVault runs on Windows and Linux only.
+* **You need a small, scriptable public-key tool with tiny output**: use **age** (or OpenPGP).
 * **Size matters**: ChaffVault's noise makes locked files at least ~4× larger (of the compressed size, for
   data that compresses). **age** adds almost nothing.
 * **You need an audited tool**: VeraCrypt and Cryptomator have had independent security audits;

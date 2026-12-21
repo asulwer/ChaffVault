@@ -47,6 +47,13 @@ MAC cannot detect it because it checks the encrypted data. If you locked large f
 computer without AVX2, unlock them with the version and the computer that locked them, and lock them again
 with the current version.
 
+{: .note }
+**Volumes are the exception.** [Volumes]({% link volumes.md %}) are experimental and have a format of
+their own, which may still change: a later version may not open a volume made by an earlier one, and you
+may have to copy its files into a new volume. Volumes need ChaffVault 2026.12.19 or later; opening them as
+a drive on Windows works from 2026.12.20 (the Windows build of 2026.12.19 lacked WinFsp), and as a folder
+on Linux from 2026.12.20.
+
 ## Can an old version open new files?
 
 Not necessarily. If a newer version introduces a new format (for example to raise the security settings),
@@ -61,6 +68,12 @@ to get the folder back. The `tar` built into Windows skips names that are not pl
 
 ## Updating
 
-Download the [latest release](https://github.com/asulwer/ChaffVault/releases/latest) and replace
-`ChaffVault.exe`. There is nothing else to migrate: no settings, no registry keys. Your locked files do
-not need to be re-locked.
+* **Windows:** download the [latest release](https://github.com/asulwer/ChaffVault/releases/latest) and
+  replace `ChaffVault.exe`, and `chaffvault-cli.exe` if you use the command-line tool. The WinFsp
+  installer in the zip is needed only for volumes, and the app offers it when a volume is opened without
+  WinFsp.
+* **Linux:** `sudo apt update && sudo apt upgrade` with the [APT repository]({% link linux.md %}), or
+  install the new `.deb`.
+
+There is nothing else to migrate: no settings, no registry keys. Your locked files do not need to be
+re-locked.

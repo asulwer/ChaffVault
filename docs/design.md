@@ -8,7 +8,8 @@ nav_order: 10
 
 A technical description for reviewers. The user-level summary is on the [Security]({% link security.md %})
 page. The implementation is in [`src/ChaffCore`](https://github.com/asulwer/ChaffVault/tree/main/src/ChaffCore)
-(`Crypto.cpp`, `Engine.cpp`, `Whitening.cpp`). Critique is welcome; see the
+(`Crypto.cpp`, `Engine.cpp`, `Whitening.cpp`), and volumes in
+[`src/ChaffVolume`](https://github.com/asulwer/ChaffVault/tree/main/src/ChaffVolume) (see [Volumes](#volumes-experimental)). Critique is welcome; see the
 [security policy](https://github.com/asulwer/ChaffVault/blob/main/SECURITY.md).
 
 1. TOC
@@ -39,10 +40,10 @@ for confidentiality.
 | Shares (optional) | Shamir over GF(2^8), byte-wise over the container, with a SHA-512 check |
 | Public keys (optional) | X25519 (Elligator 2 encoded) + ML-KEM-768, combined with HKDF-SHA512 |
 | Keyed permutations / PRF | AES-256-CTR keystream |
-| Randomness | Windows system RNG mixed with RDSEED/RDRAND through SHA-512, expanded with AES-256-CTR |
+| Randomness | Operating system generator (Windows system RNG, Linux `/dev/urandom`) mixed with RDSEED/RDRAND through SHA-512, expanded with AES-256-CTR |
 
 Libraries: Crypto++ 8.9.0 with later upstream fixes (commit `5873a73`), Argon2 reference implementation (20190702),
-Monocypher 4.0.3 (X25519, Elligator 2) and mlkem-native v2.1.0 (ML-KEM-768), the last two for public keys only.
+Monocypher 4.0.3 with a later upstream fix (commit `55158d3`) (X25519, Elligator 2) and mlkem-native v2.1.0 (ML-KEM-768), the last two for public keys only.
 
 ## Container layout
 
@@ -218,7 +219,7 @@ Optional, with shares: the shares are hidden in lossless cover files instead of 
 ## Public keys
 
 Optional: a file locked for 1 to 8 public keys instead of passwords. Libraries: X25519 and Elligator 2 from
-Monocypher 4.0.3, ML-KEM-768 from mlkem-native v2.1.0 (portable C backend, no assembly).
+Monocypher 4.0.3 (with commit `55158d3`), ML-KEM-768 from mlkem-native v2.1.0 (portable C backend, no assembly).
 
 * **Key pair.** A 64-byte random seed. HKDF-SHA512 (no salt) expands it: `x25519` → the X25519 secret
   key, `ml-kem-768` → the FIPS 203 key-generation seed `d || z`. Public key = X25519 public key (32) ||
@@ -275,6 +276,58 @@ first, most expensive last); each pair shares one derivation, so a wrong passphr
 as before formats 4–6 existed. The 1 GiB formats derive their keys one after the other rather than in
 parallel, so they never need more than 1 GiB at once; if that memory is not available, Unlock skips them
 and says so.
+
+## Volumes (experimental)
+
+A volume is a container that opens as a drive (Windows, through WinFsp) or a folder (Linux, through
+FUSE). It is separate from the file format above: its own layout, its own KDF labels, and a format that
+may still change while volumes are experimental. User documentation: [Volumes]({% link volumes.md %}).
+
+* **Layout.** A 64 KiB header area, a pool of 4,096-byte blocks, and a second copy of the header area
+  right after the pool. Header area: `salt[48] || 48 key slots of 1,312 bytes || root record A || root
+  record B || random`, the root records at offsets 63,488 and 64,000 (512 bytes each). Nothing is in
+  clear; unused slots and filler are random bytes.
+* **Keys.** A random 64-byte volume key. Each key slot (`nonce[32] || body[1,216] || tags[64]`) seals it
+  for one set of credentials. Passwords, keyfile and security key go through the file engine's set
+  derivation with the volume formats 101 (`CVV1`, Argon2id 256 MiB, t = 4, p = 4) and 102 (`CVV2`,
+  Argon2id 1 GiB, t = 3, p = 4); no scrypt. Unlike files, an unused password B, C or D counts as empty,
+  not as A. A 12-word recovery key and a set of shares are random secrets, expanded with HKDF-SHA512 (no
+  memory-hard derivation). A public key gets a recipient slot as in [Public keys](#public-keys). A backup
+  security key has its own key slot. Every volume key is expanded with HKDF-SHA512 under the prefix
+  `ChaffVault volume v1/`.
+* **Blocks.** Every write draws a fresh 16-byte random nonce. The IV of cipher `k` is
+  `BLAKE2b(ivKey_k, nonce || addr || gen)`, cut to the cipher's IV size; the ciphertext is
+  `plaintext XOR K1 XOR K2 [XOR K3]` with the same cipher cascade and independent keys as files. Tags:
+  HMAC-SHA512 cut to 32 bytes, then keyed BLAKE2b-256, over `"CVB1" || type || addr || gen || nonce ||
+  ciphertext`, so a block cannot be moved, replayed at another address or generation, or read as another
+  kind of block.
+* **Tree.** A block pointer (128 bytes: address, generation, nonce, tags, key epoch) lives in the node
+  that points to the block, up to the root record (a Merkle tree). Root records and key slots carry both
+  MACs too. Writes are copy-on-write: new blocks go to free space, then the root record (in the slot not
+  holding the current commit, in both header copies) switches to them. Open takes the newest valid root
+  record of either copy, so a crash leaves the last committed state.
+* **Re-keying** moves every block to a new volume key (the epoch in each pointer says which key sealed
+  it), erases the old key slots and overwrites the free space.
+* **Deniable volumes** hide a second volume key in slots the decoy counts as unused; a timer writes
+  chaff every 5 seconds that carries the hidden volume's changes. See [Volumes]({% link volumes.md %}).
+
+**Limits of the threat model:**
+
+* **No rollback detection.** Every part of a volume is authenticated, but nothing outside the volume
+  records its newest state. Someone who replaces the whole volume (header and pool) with a complete older
+  copy of it is not detected: it opens as that older state. Mixing parts of two states is detected.
+* **While it is open**, the volume is an ordinary drive or folder. On Windows every file gets one
+  security descriptor: full access for the user who mounted it and SYSTEM, nobody else. On Linux it is
+  mounted without `allow_other` and with `default_permissions`, so only that user gets in; mounted with
+  `sudo` (a volume on a drive), `allow_other` is set and the permission bits, which name the user who ran
+  `sudo`, keep other users out. Every program running as that user can read the files, including
+  indexers, antivirus, thumbnailers and sync clients. Decrypted data may stay in the system's file cache:
+  Windows removes it when the last handle to a file is closed (`FlushAndPurgeOnCleanup`).
+* **Flash storage.** Encrypting a partition in place, deleting files and re-keying all write new data
+  over old logically, but an SSD or flash drive may keep old copies (plaintext from before an in-place
+  encryption, old header copies with removed key slots, old blocks) in cells the host cannot address.
+* **Experimental.** The format may still change; the WinFsp driver (Windows) or FUSE (Linux) is part of
+  what is trusted while a volume is open.
 
 ## Threat model
 
@@ -340,7 +393,9 @@ and says so.
 * **No crash dumps**: an unhandled exception terminates the process immediately instead of letting
   Windows Error Reporting write a memory dump.
 * **DLL loading** from System32 only (`/DEPENDENTLOADFLAG:0x800`, `SetDefaultDllDirectories`): a DLL
-  placed next to the executable, for example in a Downloads folder, is never loaded.
+  placed next to the executable, for example in a Downloads folder, is never loaded. The one exception is
+  WinFsp's DLL (volumes), delay-loaded on first use from WinFsp's installation folder as recorded in HKLM
+  (`FspLoad`), never from the application folder.
 * **Exploit mitigations**: Control Flow Guard, CET shadow stacks, ASLR and DEP; process policies that
   refuse remote and low-integrity images, disable legacy extension points (AppInit DLLs, global hooks)
   and terminate on invalid handles.
@@ -353,9 +408,14 @@ and says so.
   damages an existing file with the same name.
 * **Linux** (`Hardening_linux.cpp`, `Platform_linux.cpp`): keys in `mmap` pages locked with `mlock` and
   marked `MADV_DONTDUMP` / `MADV_DONTFORK`; `RLIMIT_CORE` 0 and `PR_SET_DUMPABLE` 0 (no core dumps, no
-  ptrace or `/proc/pid/mem` access by other processes of the user); `PR_SET_NO_NEW_PRIVS` for the dialog
-  helpers it starts; outputs written to an `O_TMPFILE` (mode 600) linked into place and renamed over the
-  destination on commit; built with stack protector, `_FORTIFY_SOURCE`, PIE, full RELRO and CET. No
+  ptrace or `/proc/pid/mem` access by other processes of the user); since 2026.12.20 not
+  `PR_SET_NO_NEW_PRIVS`, which kept FUSE's setuid `fusermount3` from mounting volumes; outputs written to
+  an `O_TMPFILE` (mode 600) linked into place and renamed over the destination on commit (on file systems
+  without `O_TMPFILE`, such as FAT, exFAT and NTFS drives, a hidden `.name.xxxxxxxx.partial` file, deleted
+  on failure or cancel but left behind if the process is killed); built with stack protector, `_FORTIFY_SOURCE`, PIE, full RELRO and CET. No
   screen-capture protection exists on X11 or Wayland.
 * **Fuzzing**: `tests/Fuzz` runs the engine under libFuzzer and AddressSanitizer with random, damaged and
-  round-trip inputs, in CI on every engine change and weekly.
+  round-trip inputs: 5 minutes on every pull request that changes the engine or a library under
+  `external/`, before it is merged, 15 minutes after it is merged, and 30 minutes every night. The volume
+  code is not fuzzed; `tests/VolumeTests` checks it with random operations, crashes at every write and
+  damaged blocks.

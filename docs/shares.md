@@ -10,8 +10,9 @@ nav_order: 7.5
 {:toc}
 
 When locking, ChaffVault can write the locked file as several **shares** instead of one file. You choose
-how many shares to make and how many are needed: any that many shares, together with the passphrase,
-unlock the file, and fewer reveal nothing about it, not even a single byte.
+how many shares to make and how many are needed: any that many shares, together with the passphrase (or
+the private key, for a file locked for public keys), unlock the file, and fewer reveal nothing about it,
+not even a single byte.
 
 Example: lock a file as 3 shares, any 2 of which are needed. Keep one at home, one at work and one with
 someone you trust. Losing one share loses nothing; anyone who finds one share learns nothing, and even
@@ -37,11 +38,21 @@ unlocked, by anyone.
 1. On the **Unlock a file** page, choose **Shares of a locked file**.
 2. Add the shares with **Add a share** (or drop them on the window), in any order: at least the number that
    was needed. More do no harm.
-3. Type the passphrase, choose where to save and press **Unlock**. The shares are combined while
-   unlocking; the whole locked file is never written to disk.
+3. Type the passphrase (or choose **My private key**, for a file locked for public keys), choose where to
+   save and press **Unlock**. The shares are combined while unlocking; the whole locked file is never
+   written to disk.
 
 If the shares cannot rebuild the locked file (too few, from different locks, or one is damaged),
 ChaffVault says so and creates nothing.
+
+## On the command line
+
+```sh
+chaffvault-cli lock report.pdf --shares 3 --needed 2     # report.pdf.locked.1 .. report.pdf.locked.3
+chaffvault-cli unlock report.pdf.locked.1 report.pdf.locked.3
+```
+
+See [Command line]({% link cli.md %}).
 
 ## Hide the shares in pictures or sounds
 

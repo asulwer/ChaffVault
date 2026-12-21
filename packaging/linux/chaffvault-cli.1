@@ -23,6 +23,42 @@ chaffvault-cli \- lock and unlock files and folders with ChaffVault from a termi
 .B chaffvault-cli
 .RB { key\-setup | key\-test }
 .br
+.B chaffvault-cli create\-volume
+.I file
+.B \-\-size
+.I size
+.RI [ options ]
+.br
+.B chaffvault-cli create\-volume
+.I device
+.B \-\-erase
+.RI [ options ]
+.br
+.B chaffvault-cli mount
+.I volume
+.RI [ folder ]
+.RI [ options ]
+.br
+.B chaffvault-cli
+.RB { check\-volume | rekey\-volume }
+.I volume
+.RI [ options ]
+.br
+.B chaffvault-cli
+.RB { add\-public\-key | remove\-public\-key }
+.I volume public-key
+.br
+.B chaffvault-cli add\-shares
+.I volume
+.B \-\-shares
+.I n
+.B \-\-needed
+.I k
+.B \-o
+.I base
+.br
+.B chaffvault-cli list\-drives
+.br
 .B chaffvault-cli
 .RB { selftest | version | help }
 .SH DESCRIPTION
@@ -45,7 +81,8 @@ Read the passphrase from the first line of
 Read the passphrase from the first line of standard input.
 .TP
 .B \-\-generate
-Lock (or create a key) with a new seven-word passphrase, shown on standard error.
+Lock, create a key or create a volume with a new seven-word passphrase, shown on
+standard error.
 .TP
 .BI \-\-keyfile " f"
 Use a keyfile too; both are then needed to unlock.
@@ -69,7 +106,14 @@ Output file (lock: default
 .IR input .locked;
 unlock: the input without
 .BR .locked ,
-or with a number added for a folder whose name is taken).
+or with a number added for a folder whose name is taken). For
+.B keygen
+and
+.BR add\-shares ,
+the start of the file names.
+.TP
+.BI \-\-name " name"
+Keygen: the name in the key.
 .TP
 .BI \-\-to " public-key"
 Lock for this public key file instead of a passphrase (repeat for up to 8).
@@ -83,6 +127,7 @@ Noise added, as a percentage of the data: 300 (default), 400, 500, 900, 1100,
 .TP
 .BI \-\-kdf " name"
 .BR argon2id " (default), " argon2id\-1g " or " scrypt .
+Volumes use argon2id or argon2id\-1g.
 .TP
 .BI \-\-ciphers " a,b,c"
 One to three ciphers, outer layer first (default aes,serpent,xchacha20;
@@ -100,7 +145,7 @@ shares, any
 of which unlock (2 <= k <= n <= 16).
 .TP
 .B \-\-force
-Replace an existing output file;
+Replace an existing output file (also for keygen and add\-shares);
 .BR key\-setup :
 replace the key's ChaffVault entry without asking.
 .TP
@@ -124,6 +169,17 @@ Shows the version, the cipher names and the noise levels.
 .TP
 .B help
 Shows the usage.
+.B \-\-help
+and
+.B \-h
+do the same;
+.B \-\-version
+is
+.BR version .
+.TP
+.BI "keygen \-\-name " "NAME " "\-o " BASE
+Writes BASE.key (the private key, locked with a passphrase) and BASE.pub (the
+public key to give to others), and shows the public key's six words.
 .SH VOLUMES (EXPERIMENTAL)
 A volume is an encrypted container that opens as a drive. On Linux it opens as
 a folder through FUSE (the fuse3 package); on Windows as a drive, with WinFsp.
@@ -135,11 +191,27 @@ Creates a volume file of SIZE (16M or more; K, M, G or T). With
 FILE is a new or empty folder that gets files of 8 MiB with random names, for a
 folder a cloud service syncs.
 .BR \-\-label ", " \-\-kdf ", " \-\-ciphers " and " \-\-no\-recovery\-key
-apply. A 12\-word recovery key is shown once.
+apply (the label has at most 32 characters). A 12\-word recovery key is shown
+once.
 .TP
 .BI "create\-volume " "DEVICE " \-\-erase
 Creates a volume on a whole partition (/dev/sdb1) or disk (/dev/sdb; its
 partitions are removed). Needs root, and nothing on the device may be mounted.
+At a terminal it asks you to type ERASE (not with
+.BR \-\-passphrase\-stdin ).
+.B \-\-keep\-files
+(keeping a partition's files) is on Windows only.
+.TP
+.B \-\-deniable
+With create\-volume: hides the volume behind a decoy. The passphrase opens the
+hidden volume; a decoy passphrase, asked for next or read with
+.BI \-\-decoy\-passphrase\-file " FILE" \fR,
+opens only the decoy. While open, the volume writes random chaff every 5
+seconds that carries the hidden volume's changes:
+.B \-\-chaff
+.BR low ", " medium " (default) or " high
+(256 KB, 1 MB, 4 MB for the first 5 minutes open, then slowing down to an
+eighth, at least 128 KB). The decoy's safe limit is printed.
 .TP
 .B list\-drives
 Lists partitions and disks, and why a volume may not go on one (mounted, the
@@ -148,8 +220,9 @@ system is on it, swap, used by LVM, RAID or encryption).
 .BI "mount " "VOLUME " \fR[\fPFOLDER\fR]\fP
 Opens the volume as a folder until Ctrl+C (or SIGTERM, SIGHUP), which locks it
 again: FOLDER (made if missing, otherwise it must be empty), or by default a new
-folder ~/ChaffVault/NAME, removed when it is locked. Names ignore case, as on
-Windows. Files belong to the user who opened it (also under sudo, needed for a
+folder ~/ChaffVault/LABEL (Volume if it has no label), removed when it is
+locked. Names ignore case, as on Windows. Files belong to the user who opened
+it (also under sudo, needed for a
 volume on a device).
 .B \-\-read\-only
 changes nothing;
@@ -174,9 +247,10 @@ copies of the header no longer open it. Opened with the passphrase it keeps
 .B \-\-backup\-key
 keeps a backup key too). A new recovery key is shown unless
 .BR \-\-no\-recovery\-key ;
-.B \-\-ciphers
-changes the ciphers. Other ways to open the volume must be added again. If
-stopped, run it again.
+.BR \-\-kdf " and " \-\-ciphers
+change the key derivation and the ciphers. It does not take
+.BR \-\-recovery\-key ", " \-\-key " or " \-\-share .
+Other ways to open the volume must be added again. If stopped, run it again.
 .PP
 To open a volume, these commands take the passphrase as for
 .BR unlock ,
@@ -185,7 +259,10 @@ or
 .BI \-\-key " PRIVATE_KEY" \fR,
 or
 .BI \-\-share " FILE"
-(repeated).
+(repeated). The recovery key is typed at the prompt, or read with
+.B \-\-passphrase\-file
+or
+.BR \-\-passphrase\-stdin .
 .SH EXIT STATUS
 0 when done, 1 when it failed (wrong passphrase, damaged file, existing output),
 2 for wrong usage. On failure nothing is left behind.
