@@ -57,6 +57,8 @@ in it says that it is a ChaffVault volume: no header, no name, no marker.
 
 In the app: **Home → Lock a file → A volume (an encrypted drive)**.
 
+![Lock a volume]({{ '/images/lock-volume.jpg' | relative_url }})
+
 1. Choose **A new file**, **A folder of small files** or **A drive or disk**, and where. For a drive
    holding files, choose **Keep its files** or **Erase it** (below).
 2. For a file or a folder, choose the size. A volume does not grow: pick room for what you will keep.
@@ -149,9 +151,13 @@ appears (on Linux, the folder `~/ChaffVault/<its name>`), the file manager opens
 the **Volumes** page, which lists the volumes open now. On Linux, a volume on a partition or disk is
 opened with the command-line tool: `sudo chaffvault-cli mount /dev/sdb1`.
 
+![Unlock a volume]({{ '/images/unlock-volume.jpg' | relative_url }})
+
 * **Drive letter** (Windows): the next free letter, or one you choose.
 * **Read-only**: files can be read and copied, but nothing can be changed.
 * **Check for damage** reads every part of the volume and checks it, without changing anything.
+
+![The Volumes page with one volume open]({{ '/images/volumes.jpg' | relative_url }})
 
 **Lock** (Volumes page, under *Open now*) removes the drive. If programs still have files open on it, ChaffVault lists
 them first: save and close them, or lock anyway. Quitting ChaffVault locks every open volume, and so does
@@ -163,6 +169,8 @@ power cut or a crash loses at most the last few seconds; the volume itself alway
 ## Passphrases, recovery keys, public keys and shares
 
 Press **Keys** next to an open volume. Up to 48 ways to open it, each enough on its own:
+
+![The keys of an open volume]({{ '/images/volume-keys.jpg' | relative_url }})
 
 * **Change the passphrase**: the new one is added first, then the current one removed. With **Advanced
   options**, "passphrase" means the whole set: passwords B, C, D, keyfile and security key.

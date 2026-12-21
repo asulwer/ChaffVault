@@ -13,6 +13,8 @@ day). Every version opens files locked by all older versions; see
   pages list every command and option. The security and design pages describe the volume format and its
   limits: an open volume is readable by every program on your account, a complete older copy of a volume
   opens without a warning, and SSDs and flash drives may keep old data.
+- **Screenshots** retaken from 2026.12.20, with new ones of volumes: Lock a volume, Unlock a volume, the
+  Volumes page and a volume's keys.
 - **Linux app**: the Lock page no longer offers folders of small files and drives for volumes, which the
   Linux app does not make; it points to `chaffvault-cli create-volume`.
 
