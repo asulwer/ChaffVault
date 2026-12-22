@@ -2618,6 +2618,7 @@ void App::DrawLockVolume()
         target = FindDrive(v, v.createDriveLetter);
         if (v.eraseConfirmedFor != v.createDriveLetter) {
             v.eraseConfirmed = false;
+            v.quickCreate = false;
             v.eraseConfirmedFor = v.createDriveLetter;
         }
         const bool canKeep = target && !target->disk && !target->fileSystem.empty();
@@ -2677,6 +2678,21 @@ void App::DrawLockVolume()
             else
                 ColoredText(kRed, "Everything on " + target->letter + " will be erased: the volume takes the whole partition.");
             ImGui::Checkbox("I understand: erase it", &v.eraseConfirmed);
+            if (m_advanced) {
+                if (v.deniable) v.quickCreate = false;
+                ImGui::BeginDisabled(v.deniable);
+                ImGui::Checkbox("Quick create: do not overwrite the whole drive##quick", &v.quickCreate);
+                ImGui::EndDisabled();
+                ImGui::SameLine();
+                HelpMarker("Normally the whole drive is filled with random data first, which can take hours on a large "
+                           "one. Quick create leaves that out: it takes seconds. What you put in the volume is encrypted "
+                           "in the same way.\n\nFor a new drive, or one that never held anything private. To overwrite the "
+                           "rest later, use Change the volume key (Volumes, Keys): the drive stays usable meanwhile.\n\n"
+                           "Not with a decoy, which depends on the random data.");
+                if (v.quickCreate)
+                    ColoredText(kAmber, "Files that were on it before may be recovered until new data replaces them, and "
+                                        "it shows how much of the volume was used.");
+            }
         }
         if (target) {
             ImGui::TextDisabled("%s", target->disk
@@ -3163,6 +3179,7 @@ void App::StartCreateVolume()
     const std::string hwPin = v.create.hw.pin.Str(), backupPin = v.create.hw.backupPin.Str();
     const vol::DriveInfo* picked = FindDrive(v, drive);
     const bool keep = picked && !picked->disk && !picked->fileSystem.empty() && v.keepFiles && !opt.deniable;
+    opt.quick = m_advanced && v.quickCreate && !drive.empty() && !keep && !opt.deniable;
     const std::string tempDir = v.tempFolder.empty() ? platform::FromPath(std::filesystem::temp_directory_path()) : v.tempFolder;
     auto go = [this, drive, split, out, bytes, opt, mIn, hwPin, backupPin, keep, tempDir] {
         auto recovery = std::make_shared<std::string>();
@@ -3243,6 +3260,7 @@ void App::StartCreateVolume()
                     m_vol.openDriveLetter = drive;
                     m_vol.createDriveLetter.clear();
                     m_vol.eraseConfirmed = false;
+                    m_vol.quickCreate = false;
                     RefreshDrives(m_vol);
                 }
                 WipePasswords(m_vol.create);

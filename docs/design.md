@@ -308,6 +308,10 @@ may still change while volumes are experimental. User documentation: [Volumes]({
   record of either copy, so a crash leaves the last committed state.
 * **Re-keying** moves every block to a new volume key (the epoch in each pointer says which key sealed
   it), erases the old key slots and overwrites the free space.
+* **Creating** fills the store with random data (AES-256-CTR keystream). **Quick create** (drives only,
+  never deniable) fills just the first and last 16 MiB and 1 MiB in the middle, where file systems and
+  partition tables keep their headers and backups; the rest keeps its old contents until it is written
+  or the volume is re-keyed, so the used blocks can be told from the unused ones.
 * **Deniable volumes** hide a second volume key in slots the decoy counts as unused; a timer writes
   chaff every 5 seconds that carries the hidden volume's changes. See [Volumes]({% link volumes.md %}).
 

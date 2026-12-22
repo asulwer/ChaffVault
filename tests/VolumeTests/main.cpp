@@ -933,6 +933,63 @@ private:
     uint32_t m_s;
 };
 
+// Quick create: the old headers go, the rest of the store is left alone, and the volume works; changing
+// the volume key overwrites what was left.
+static void TestQuickCreate()
+{
+    std::printf("Quick create\n");
+    constexpr uint64_t kMiB = 1ull << 20;
+    const auto old = [](const std::vector<uint8_t>& b, uint64_t from, uint64_t to) {
+        uint64_t n = 0;
+        for (uint64_t i = from; i < to; ++i) n += b[(size_t)i] == 0xA5;
+        return (double)n / (double)(to - from);
+    };
+    MemoryStore st(64 * kMiB + 4096);   // the end is not a multiple of 1 MiB
+    std::fill(st.Bytes().begin(), st.Bytes().end(), (uint8_t)0xA5);
+    CreateOptions o;
+    o.quick = true;
+    const CreateResult r = Create(st, Pass(kPass), o);
+    CHECK(!r.recoveryKey.empty());
+    const std::vector<uint8_t>& b = st.Bytes();
+    const uint64_t size = st.Size(), mid = size / 2;
+    CHECK(old(b, 0, 16 * kMiB) < 0.01);
+    CHECK(old(b, size - 16 * kMiB, size) < 0.01);
+    CHECK(old(b, size - 512, size) < 0.1);                    // NTFS's spare boot sector
+    CHECK(old(b, mid - 4096, mid + 4096) < 0.05);             // and that of older versions
+    CHECK(old(b, 17 * kMiB, 31 * kMiB) > 0.9);                // left as it was
+    Model model;
+    model.type = NodeType::Folder;
+    Walker w(g_seed + 77);
+    std::string why;
+    {
+        auto v = Volume::Open(st, Pass(kPass));
+        for (int i = 0; i < 400; ++i) w.Step(*v, model);
+        v->Commit();
+    }
+    {
+        auto v = Volume::Open(st, Pass(kPass));
+        CHECK(Same(*v, kRootIno, model, why));
+        CHECK(v->Check().empty());
+        v->StartRekey(Pass(kPass), Kdf::Argon2id, false, nullptr);
+        while (v->RekeyStep()) {}
+        CHECK(Same(*v, kRootIno, model, why));
+        CHECK(v->Check().empty());
+    }
+    CHECK(old(b, 0, size) < 0.01);
+    // A small one is filled completely.
+    MemoryStore small(kMinVolumeSize);
+    std::fill(small.Bytes().begin(), small.Bytes().end(), (uint8_t)0xA5);
+    Create(small, Pass(kPass), o);
+    CHECK(old(small.Bytes(), 0, small.Size()) < 0.01);
+    CHECK(Volume::Open(small, Pass(kPass))->Check().empty());
+    // Never with a decoy; nothing is written.
+    MemoryStore d(64 * kMiB);
+    o.deniable = true;
+    o.decoy = Pass("quarrel stadium lantern copper meadow violin harbor").main;
+    CHECK(Throws([&] { Create(d, Pass(kPass), o); }));
+    CHECK(std::all_of(d.Bytes().begin(), d.Bytes().end(), [](uint8_t x) { return x == 0; }));
+}
+
 static void TestSectors()
 {
     std::printf("Sector-aligned access (drives)\n");
@@ -2635,6 +2692,7 @@ int main(int argc, char** argv)
         TestFull();
         TestFileStore();
         TestSectors();
+        TestQuickCreate();
         TestTargets();
         TestSplitStore();
 #ifdef _WIN32

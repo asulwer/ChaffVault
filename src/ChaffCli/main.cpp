@@ -118,6 +118,9 @@ const char kHelp[] =
 "                        it. Drives and disks need administrator rights: Windows asks each time.\n"
 "                        On Linux a drive is its partition device (/dev/sdb1) and a disk its device\n"
 "                        (/dev/sdb); run as root (sudo), with nothing on it mounted.\n"
+"  --quick               with --erase: seconds instead of hours on a large drive, by not filling it with\n"
+"                        random data first. Files that were on it may be recovered until new data\n"
+"                        replaces them (rekey-volume overwrites the rest later). Not with --deniable.\n"
 "  --keep-files          create-volume on a partition (E:): keeps its files, encrypting it in place. They\n"
 "                        are copied into a temporary volume (same passphrase), the drive becomes the\n"
 "                        volume, and they are copied back and checked. Needs free space for them in:\n"
@@ -217,6 +220,7 @@ struct Options {
     std::string size, label;
     bool readOnly = false, recoveryKey = false, noRecoveryKey = false, erase = false, split = false;
     bool keepFiles = false;
+    bool quick = false;
     std::string tempFolder;
     bool deniable = false, withDecoy = false;
     std::string decoyPassFile, chaff;
@@ -360,6 +364,7 @@ Options Parse(int argc, char** argv)
         else if (a == "--recovery-key") o.recoveryKey = true;
         else if (a == "--no-recovery-key") o.noRecoveryKey = true;
         else if (a == "--erase") o.erase = true;
+        else if (a == "--quick") o.quick = true;
         else if (a == "--keep-files") o.keepFiles = true;
         else if (a == "--temp") o.tempFolder = value();
         else if (a == "--deniable") o.deniable = true;
@@ -861,6 +866,7 @@ void ApplyDeniable(const Options& o, volume::CreateOptions& opt)
         return;
     }
     if (o.keepFiles) throw UsageError("--deniable cannot keep a drive's files: use --erase.");
+    if (o.quick) throw UsageError("--quick does not go with --deniable, which depends on the random data.");
     opt.deniable = true;
     if (o.chaff.empty() || o.chaff == "medium") opt.chaffBlocks = volume::kChaffMedium;
     else if (o.chaff == "low") opt.chaffBlocks = volume::kChaffLow;
@@ -899,6 +905,8 @@ int CreateVolumeOnDrive(const Options& o, const std::string& driveIn)
     const bool disk = volume::IsDiskTarget(drive);
     if (!o.size.empty()) throw UsageError("A volume on a drive takes all of it: no --size.");
     if (o.erase && o.keepFiles) throw UsageError("--erase or --keep-files, not both.");
+    if (o.quick && o.keepFiles) throw UsageError("--quick goes with --erase: with --keep-files the unencrypted files would stay on the drive.");
+    if (o.quick && o.deniable) throw UsageError("--quick does not go with --deniable, which depends on the random data.");
     if (o.keepFiles && disk) throw UsageError("--keep-files is for a partition (a drive letter such as E:), not a whole disk.");
 #ifndef _WIN32
     if (o.keepFiles) throw UsageError("--keep-files is available on Windows only for now: use --erase.");
@@ -917,6 +925,7 @@ int CreateVolumeOnDrive(const Options& o, const std::string& driveIn)
     opt.label = o.label;
     if (opt.label.size() > 32) throw UsageError("--label: at most 32 characters.");
     opt.makeRecoveryKey = !o.noRecoveryKey;
+    opt.quick = o.quick;
 
     if (o.keepFiles) {
         if (o.deniable) throw UsageError("--deniable cannot keep a drive's files: use --erase.");
@@ -960,6 +969,8 @@ int CreateVolumeOnDrive(const Options& o, const std::string& driveIn)
 
     std::fprintf(stderr, "Everything on %s will be erased%s.\n", DescribeDrive(*it).c_str(),
                  disk && !it->letters.empty() ? ", and its partitions deleted" : "");
+    if (o.quick)
+        std::fprintf(stderr, "Quick: files that were on it before may be recovered until new data replaces them.\n");
     if (InteractiveInput() && !o.passStdin) {
         std::fprintf(stderr, "Type ERASE to continue: ");
         if (TrimLine(ReadLineFrom(stdin)) != "ERASE") throw chaff::Error("Nothing was changed.");
@@ -1002,6 +1013,7 @@ int CreateVolume(const Options& o)
     if (o.inputs.size() != 1) throw UsageError("create-volume takes the path of the new container file, or a drive.");
     if (IsDriveTarget(o.inputs[0])) return CreateVolumeOnDrive(o, o.inputs[0]);
     if (o.erase || o.keepFiles) throw UsageError(std::string(o.erase ? "--erase" : "--keep-files") + " is for a volume on a drive.");
+    if (o.quick) throw UsageError("--quick is for a volume on a drive, with --erase.");
     if (o.size.empty()) throw UsageError("create-volume needs --size, for example --size 2G.");
     const std::string path = o.inputs[0];
     const uint64_t size = ParseSize(o.size);

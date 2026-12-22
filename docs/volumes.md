@@ -42,8 +42,9 @@ for files you work on every day.
 | **A whole drive** | A partition, such as a USB drive (`E:`; on Linux `/dev/sdb1`) | A USB drive that is only a vault |
 | **A whole disk** | A disk with no partitions left (`disk2`; on Linux `/dev/sdb`) | A second disk or a USB drive; Windows shows no drive letter for it |
 
-Every kind is filled with random data when created. Nobody can tell how much of it is used, and nothing
-in it says that it is a ChaffVault volume: no header, no name, no marker.
+Every kind is filled with random data when created (unless you choose [Quick create](#quick-create)).
+Nobody can tell how much of it is used, and nothing in it says that it is a ChaffVault volume: no header,
+no name, no marker.
 
 {: .warning }
 > **Drives and disks are erased** when a volume is created on them, unless you keep a partition's files
@@ -70,11 +71,29 @@ In the app: **Home → Lock a file → A volume (an encrypted drive)**.
 5. Keep **Make a recovery key** ticked: 12 words, shown once, that open the volume on their own if the
    passphrase is lost. Write them down and keep them apart from the volume. **Copy recovery key** puts
    them on the clipboard for a password manager (cleared after 30 seconds).
-6. Press **Lock**. The space is filled with random data first, which takes a moment for a large volume.
+6. Press **Lock**. The space is filled with random data first. For a large drive this takes as long as
+   writing all of it: about 3 hours for a 512 GB flash drive that writes 47 MB a second. It happens only
+   once, and [Quick create](#quick-create) leaves it out.
 
 On Linux the app creates a volume file. A folder of small files, a partition or a disk is created with
 the [command-line tool](cli.html#volumes-experimental): `create-volume FOLDER --size 2G --split`,
 `sudo chaffvault-cli create-volume /dev/sdb1 --erase`.
+
+### Quick create
+
+For a drive or a disk that you erase, **Advanced options** has **Quick create** (`--erase --quick` with the
+command-line tool). It overwrites only the places where the old file system kept its headers, not the whole
+drive, so it takes seconds instead of hours. What you put in the volume is encrypted in the same way. The
+difference is what is around it:
+
+* **Files that were on the drive before may be recovered** with special tools, until new data replaces them.
+* Someone who examines the drive can see how much of the volume was used, and that the used part looks
+  random.
+
+Choose it for a new drive, or one that never held anything private. To overwrite the rest later, use
+[Change the volume key](#change-the-volume-key): the drive stays usable meanwhile, and it can be stopped and
+goes on the next time. It is not available with a decoy, which depends on the random data, nor when keeping a
+drive's files.
 
 ### Deniable volumes (a decoy)
 

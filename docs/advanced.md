@@ -146,5 +146,7 @@ When locking a [volume]({% link volumes.md %}) (experimental), Advanced options 
 * **Decoy (optional)**: **Hide this volume behind a decoy volume**, with the decoy's own passwords and
   the **Chaff** level (Low, **Medium**, the default, or High): how much random data is written every 5
   seconds while the volume is open. See [Deniable volumes]({% link volumes.md %}#deniable-volumes-a-decoy).
+* **Quick create**, when erasing a drive or disk: seconds instead of hours, without overwriting what was on
+  it. See [Quick create]({% link volumes.md %}#quick-create).
 * **Encryption**: the cipher layers, as for files, and the key derivation: **Argon2id** (default) or
   **Argon2id 1 GiB**. There is no scrypt and no noise level for volumes.

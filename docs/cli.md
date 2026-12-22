@@ -109,6 +109,7 @@ with FUSE (the `fuse3` package).
 chaffvault-cli create-volume Vault.cvol --size 2G          a volume file
 chaffvault-cli create-volume CloudFolder --size 2G --split  files of 8 MB, for a synced folder
 chaffvault-cli create-volume E: --erase                    a whole partition (a USB drive)
+chaffvault-cli create-volume E: --erase --quick            the same in seconds, without overwriting all of it
 chaffvault-cli create-volume E: --keep-files               the same, keeping its files (in place; Windows only)
 chaffvault-cli create-volume Vault.cvol --size 4G --deniable   hidden behind a decoy (asks for both)
 chaffvault-cli create-volume disk2 --erase                 a whole disk (its partitions are deleted)
@@ -134,7 +135,9 @@ too, as on Windows. **Ctrl+C** locks it, as does `kill` (SIGTERM) or closing the
   12-word **recovery key** once (`--no-recovery-key` to skip it). `--label` names the drive (up to 32
   characters); `--kdf` (`argon2id` or `argon2id-1g`, not `scrypt`) and `--ciphers` work as for `lock`. A
   volume never replaces a file; drives and disks need `--erase`, and when the tool is used at a terminal
-  it also asks you to type `ERASE` (not with `--passphrase-stdin`). `--keep-files` (Windows only for now;
+  it also asks you to type `ERASE` (not with `--passphrase-stdin`). `--quick`, with `--erase`, does not fill
+  the drive with random data first: files that were on it may be recovered until new data replaces them (see
+  [Quick create](volumes.html#quick-create)). `--keep-files` (Windows only for now;
   on Linux use `--erase`) keeps a partition's files instead: at a terminal it asks you to type `YES`;
   they go through a temporary volume (same passphrase) in `--temp FOLDER` (default: the temp folder; on
   another drive), and are copied back and checked (see
