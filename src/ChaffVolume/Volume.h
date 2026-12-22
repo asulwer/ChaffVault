@@ -93,7 +93,12 @@ struct CreateOptions {
     CipherSuite suite;         // default AES-256 + Serpent-256 + XChaCha20, as files
     std::string label;         // volume name shown by the system (up to 32 characters)
     bool makeRecoveryKey = true;
-    bool skipRandomFill = false;   // tests only: the pool is not filled with random data first
+    bool skipRandomFill = false;   // tests and temporary copies: nothing is filled with random data first
+    // Quick create: only the places where file systems and partition tables keep their headers are
+    // overwritten (the first and last 16 MiB, and 1 MiB in the middle), not the whole store. What was
+    // there before stays readable until it is written over, and it shows how much of the volume was ever
+    // used. Not with `deniable`, which depends on the fill. Changing the volume key overwrites the rest.
+    bool quick = false;
     // Deniable mode: the credentials of Create open the hidden volume (and the recovery key is for it);
     // `decoy` (passwords, keyfile, security key, as `main`) opens only the decoy. Each opens a volume
     // of its own; nothing shows that the hidden one exists.

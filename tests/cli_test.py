@@ -142,6 +142,16 @@ def main():
         check(run("lock", "data.bin", "--to", "me.pub", "--security-key", "-o", "z")[0] == 2,
               "public keys and a security key together are a usage error")
 
+        print("[volumes: quick create]")
+        check(run("create-volume", "q.cvol", "--size", "16M", "--quick", "--passphrase-file", "pass.txt")[0] == 2
+              and not os.path.exists("q.cvol"), "--quick is only for drives")
+        drive = "Q:" if os.name == "nt" else "/dev/chaffvault-none"
+        check(run("create-volume", drive, "--erase", "--quick", "--deniable", "--passphrase-file", "pass.txt")[0] == 2,
+              "--quick does not go with --deniable")
+        check(run("create-volume", drive, "--keep-files", "--quick", "--passphrase-file", "pass.txt")[0] == 2,
+              "--quick does not go with --keep-files")
+        check(run("create-volume", drive, "--quick", "--passphrase-file", "pass.txt")[0] == 2, "--quick needs --erase")
+
         print("[volumes: re-keying]")
         code, out = run("create-volume", "v.cvol", "--size", "16M", "--passphrase-file", "pass.txt")
         old_rk = [l.split(":", 1)[1].strip() for l in out.splitlines() if l.startswith("Recovery key:")]

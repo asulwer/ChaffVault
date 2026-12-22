@@ -140,6 +140,8 @@ ordinary drive or folder:
 * **SSDs and flash drives keep old data.** Encrypting a drive in place, deleting files from a volume and
   changing the volume key all overwrite the old data as far as the computer can, but the drive may keep
   old copies (including the original, unencrypted files) where nothing can reach them.
+* **Quick create leaves old data on the drive.** A drive made into a volume with this option keeps the
+  unencrypted files it held before, until new data replaces them. The default overwrites the whole drive.
 * **Volumes rely on more software**: WinFsp, a driver installed for the whole computer, on Windows, and
   FUSE on Linux. Their format may still change.
 

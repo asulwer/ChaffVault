@@ -187,6 +187,7 @@ struct VolumesPage {
     std::string createDriveLetter;
     bool eraseConfirmed = false;
     std::string eraseConfirmedFor; // the drive the box was ticked for
+    bool quickCreate = false;      // advanced, erasing a drive: its old contents are not overwritten
     bool keepFiles = true;         // a partition holding files: keep them (encrypt it in place) rather than erase it
     std::string tempFolder;        // where the temporary encrypted copy goes meanwhile; empty: the system's temp folder
     std::string out;

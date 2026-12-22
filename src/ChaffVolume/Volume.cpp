@@ -1677,6 +1677,31 @@ void FillRandom(Store& store, KeyStream& rng, Progress* progress)
     }
 }
 
+// Quick create: random data only over the headers an earlier file system or partition table may have
+// left, so that no system takes the volume for it. The backups count too: NTFS keeps its spare boot
+// sector in the last sector (older versions in the middle), GPT its spare table at the end.
+void FillEdges(Store& store, KeyStream& rng, Progress* progress)
+{
+    constexpr uint64_t kMiB = 1ull << 20, kEdge = 16 * kMiB;
+    const uint64_t size = store.Size();
+    std::vector<byte> buf((size_t)kMiB);
+    auto fill = [&](uint64_t pos, uint64_t end) {
+        while (pos < end) {
+            CheckCancel(progress);
+            const size_t n = (size_t)std::min<uint64_t>(buf.size(), end - pos);
+            rng.Generate(buf.data(), n);
+            store.Write(pos, buf.data(), n);
+            pos += n;
+        }
+    };
+    Report(progress, "Overwriting the old headers", 0.0);
+    if (size <= 2 * kEdge + kMiB) { fill(0, size); return; }
+    fill(0, kEdge);
+    const uint64_t middle = (size / 2 - kMiB / 2) / kBlock * kBlock;
+    fill(middle, middle + kMiB);
+    fill((size - kEdge) / kBlock * kBlock, size);
+}
+
 } // namespace
 
 uint64_t MinDeniableSize(uint32_t chaffBlocks)
@@ -1712,6 +1737,7 @@ CreateResult Create(Store& store, const Credentials& cred, const CreateOptions& 
     const CheckResult check = CheckMainPasswords(cred.main);
     if (!check.ok) throw Error(check.message);
     if (opt.deniable) {
+        if (opt.quick) throw Error("A deniable volume cannot be created quickly: it depends on the random data that fills it.");
         const CheckResult dc = CheckMainPasswords(opt.decoy);
         if (!dc.ok) throw Error("Decoy: " + dc.message);
         if (opt.chaffBlocks < kChaffLow || opt.chaffBlocks > kChaffHigh) throw Error("The chaff rate is not valid.");
@@ -1725,7 +1751,8 @@ CreateResult Create(Store& store, const Credentials& cred, const CreateOptions& 
                     std::to_string((MinDeniableSize(opt.chaffBlocks) + (1 << 20) - 1) >> 20) + " MiB.");
 
     auto rng = NewNoiseStream();
-    if (!opt.skipRandomFill) FillRandom(store, *rng, progress);
+    if (opt.quick) FillEdges(store, *rng, progress);
+    else if (!opt.skipRandomFill) FillRandom(store, *rng, progress);
 
     // Keys and header area.
     std::array<byte, kSalt> salt{};

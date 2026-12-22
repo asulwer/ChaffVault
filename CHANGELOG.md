@@ -4,6 +4,14 @@ Versions are named after their build date (`yyyy.MM.dd`, with `.N` for a further
 day). Every version opens files locked by all older versions; see
 [Versions and compatibility](https://asulwer.github.io/ChaffVault/versions.html).
 
+## Unreleased
+
+### Added
+- **Quick create** for volumes on a drive or disk (Advanced options, or `create-volume --erase --quick`): does
+  not fill the drive with random data first, so it takes seconds instead of hours on a large one. Off by
+  default: files that were on the drive before may be recovered until new data replaces them, and it shows how
+  much of the volume was used. **Change the volume key** overwrites the rest later. Not with a decoy.
+
 ## 2026.12.21
 
 A Copy button for volume recovery keys; documentation and screenshots brought up to date.
