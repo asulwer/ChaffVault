@@ -4,7 +4,9 @@ Versions are named after their build date (`yyyy.MM.dd`, with `.N` for a further
 day). Every version opens files locked by all older versions; see
 [Versions and compatibility](https://asulwer.github.io/ChaffVault/versions.html).
 
-## Unreleased
+## 2026.12.24
+
+Creating a volume on a fast SSD is quicker.
 
 ### Changed
 - **Creating a volume** on a fast SSD is quicker: the random data that fills it is made by several threads
