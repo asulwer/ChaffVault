@@ -1663,15 +1663,97 @@ namespace {
 
 uint8_t BitmapHeight(uint64_t pages) { return pages <= 1 ? 0 : HeightFor(pages - 1); }
 
-void FillRandom(Store& store, KeyStream& rng, Progress* progress)
+// Pieces of random data made ahead by a few threads, each with a stream of its own (its own random key),
+// while the caller writes: a fast drive does not wait for them. Which thread made a piece does not matter,
+// and each piece is handed out once.
+class RandomPieces {
+public:
+    static constexpr size_t kPiece = 1u << 20;
+    RandomPieces()
+    {
+        const size_t threads = std::clamp<size_t>(std::thread::hardware_concurrency() / 2, 1, 4);
+        m_buffers.resize(2 * threads + 1);
+        for (auto& b : m_buffers) {
+            b.resize(kPiece);
+            m_empty.push_back(&b);
+        }
+        try {
+            for (size_t i = 0; i < threads; ++i) m_threads.emplace_back([this] { Work(); });
+        } catch (...) {
+            Stop();
+            throw;
+        }
+    }
+    ~RandomPieces() { Stop(); }
+    RandomPieces(const RandomPieces&) = delete;
+    RandomPieces& operator=(const RandomPieces&) = delete;
+
+    // The next piece; the one handed out before is made again.
+    const std::vector<byte>& Next()
+    {
+        std::unique_lock<std::mutex> lock(m_mu);
+        if (m_out) {
+            m_empty.push_back(m_out);
+            m_out = nullptr;
+            m_wake.notify_one();
+        }
+        m_done.wait(lock, [&] { return !m_ready.empty() || m_error; });
+        if (m_error) std::rethrow_exception(m_error);
+        m_out = m_ready.back();
+        m_ready.pop_back();
+        return *m_out;
+    }
+private:
+    void Work()
+    {
+        try {
+            const std::unique_ptr<KeyStream> rng = NewNoiseStream();
+            std::unique_lock<std::mutex> lock(m_mu);
+            for (;;) {
+                m_wake.wait(lock, [&] { return m_stop || !m_empty.empty(); });
+                if (m_stop) return;
+                std::vector<byte>* b = m_empty.back();
+                m_empty.pop_back();
+                lock.unlock();
+                rng->Generate(b->data(), b->size());
+                lock.lock();
+                m_ready.push_back(b);
+                m_done.notify_one();
+            }
+        } catch (...) {
+            std::lock_guard<std::mutex> lock(m_mu);
+            if (!m_error) m_error = std::current_exception();
+            m_done.notify_one();
+        }
+    }
+    void Stop()
+    {
+        {
+            std::lock_guard<std::mutex> lock(m_mu);
+            m_stop = true;
+        }
+        m_wake.notify_all();
+        for (std::thread& t : m_threads) t.join();
+        m_threads.clear();
+    }
+    std::mutex m_mu;
+    std::condition_variable m_wake, m_done;
+    std::vector<std::vector<byte>> m_buffers;
+    std::vector<std::vector<byte>*> m_empty, m_ready;
+    std::vector<byte>* m_out = nullptr;
+    std::exception_ptr m_error;
+    bool m_stop = false;
+    std::vector<std::thread> m_threads;
+};
+
+void FillRandom(Store& store, Progress* progress)
 {
     const uint64_t size = store.Size();
-    std::vector<byte> buf(1 << 20);
+    RandomPieces pieces;
     for (uint64_t pos = 0; pos < size;) {
         CheckCancel(progress);
-        const size_t n = (size_t)std::min<uint64_t>(buf.size(), size - pos);
-        rng.Generate(buf.data(), n);
-        store.Write(pos, buf.data(), n);
+        const size_t n = (size_t)std::min<uint64_t>(RandomPieces::kPiece, size - pos);
+        store.Write(pos, pieces.Next().data(), n);
         pos += n;
         Report(progress, "Filling the volume with random data", (double)pos / (double)size);
     }
@@ -1752,7 +1834,7 @@ CreateResult Create(Store& store, const Credentials& cred, const CreateOptions& 
 
     auto rng = NewNoiseStream();
     if (opt.quick) FillEdges(store, *rng, progress);
-    else if (!opt.skipRandomFill) FillRandom(store, *rng, progress);
+    else if (!opt.skipRandomFill) FillRandom(store, progress);
 
     // Keys and header area.
     std::array<byte, kSalt> salt{};
