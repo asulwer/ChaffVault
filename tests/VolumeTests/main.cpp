@@ -933,6 +933,70 @@ private:
     uint32_t m_s;
 };
 
+// The fill: every byte once, no piece written twice, and it stops at a cancel or a failed write.
+class FillStore : public MemoryStore {
+public:
+    using MemoryStore::MemoryStore;
+    void Write(uint64_t pos, const uint8_t* data, size_t len) override
+    {
+        if (++writes == failAt) throw Error("Simulated full disk.");
+        MemoryStore::Write(pos, data, len);
+    }
+    int writes = 0, failAt = -1;
+};
+
+class CancelAt : public chaff::Progress {
+public:
+    explicit CancelAt(int n) : m_n(n) {}
+    void Report(const std::string&, double f) override { ++m_reports; ordered = ordered && f >= m_last; m_last = f; }
+    bool Cancelled() const override { return m_reports >= m_n; }
+    bool ordered = true;
+private:
+    int m_n, m_reports = 0;
+    double m_last = 0;
+};
+
+static void TestFill()
+{
+    std::printf("Filling with random data\n");
+    constexpr uint64_t kMiB = 1ull << 20;
+    CreateOptions o;
+    o.makeRecoveryKey = false;
+    {
+        FillStore st(70 * kMiB + 12345);   // the last piece is short
+        std::fill(st.Bytes().begin(), st.Bytes().end(), (uint8_t)0xA5);
+        Create(st, Pass(kPass), o);
+        const std::vector<uint8_t>& b = st.Bytes();
+        std::set<std::string> seen;
+        uint64_t hist[256] = {};
+        for (uint8_t x : b) ++hist[x];
+        size_t blocks = 0;
+        for (size_t i = 0; i + 32 <= b.size(); i += 4096, ++blocks) seen.emplace((const char*)b.data() + i, 32);
+        // The two copies of the header are alike (16 blocks each); nothing else is.
+        CHECK(seen.size() + 16 >= blocks);
+        const double expect = (double)b.size() / 256;
+        double chi = 0;
+        for (uint64_t h : hist) chi += ((double)h - expect) * ((double)h - expect) / expect;
+        CHECK(chi < 400);   // 255 degrees of freedom: far beyond 1 in a million
+        CHECK(!std::all_of(b.end() - 64, b.end(), [](uint8_t x) { return x == 0xA5; }));
+        CHECK(Volume::Open(st, Pass(kPass))->Check().empty());
+    }
+    for (const int at : { 0, 1, 7, 40 }) {
+        FillStore st(64 * kMiB);
+        CancelAt p(at);
+        bool cancelled = false;
+        try { Create(st, Pass(kPass), o, &p); } catch (const chaff::Cancelled&) { cancelled = true; }
+        CHECK(cancelled && st.writes == at && p.ordered);
+    }
+    for (const int at : { 1, 2, 30, 64 }) {
+        FillStore st(64 * kMiB);
+        st.failAt = at;
+        std::string why;
+        try { Create(st, Pass(kPass), o); } catch (const chaff::Error& e) { why = e.what(); }
+        CHECK(why == "Simulated full disk." && st.writes == at);
+    }
+}
+
 // Quick create: the old headers go, the rest of the store is left alone, and the volume works; changing
 // the volume key overwrites what was left.
 static void TestQuickCreate()
@@ -2692,6 +2756,7 @@ int main(int argc, char** argv)
         TestFull();
         TestFileStore();
         TestSectors();
+        TestFill();
         TestQuickCreate();
         TestTargets();
         TestSplitStore();
