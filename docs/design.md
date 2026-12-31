@@ -42,8 +42,8 @@ for confidentiality.
 | Keyed permutations / PRF | AES-256-CTR keystream |
 | Randomness | Operating system generator (Windows system RNG, Linux `/dev/urandom`) mixed with RDSEED/RDRAND through SHA-512, expanded with AES-256-CTR XOR XChaCha20 (separate keys, by HKDF-SHA512) |
 
-Libraries: Crypto++ 8.9.0 with later upstream fixes (commit `5873a73`), Argon2 reference implementation (20190702),
-Monocypher 4.0.3 with a later upstream fix (commit `55158d3`) (X25519, Elligator 2) and mlkem-native v2.1.0 (ML-KEM-768), the last two for public keys only.
+Libraries: Crypto++ 8.9.0 with later upstream fixes (commit `a0156e2`), Argon2 reference implementation (20190702),
+Monocypher 4.0.3 with later upstream changes (commit `00264d3`) (X25519, Elligator 2) and mlkem-native v2.1.0 (ML-KEM-768), the last two for public keys only.
 
 ## Container layout
 
@@ -219,7 +219,7 @@ Optional, with shares: the shares are hidden in lossless cover files instead of 
 ## Public keys
 
 Optional: a file locked for 1 to 8 public keys instead of passwords. Libraries: X25519 and Elligator 2 from
-Monocypher 4.0.3 (with commit `55158d3`), ML-KEM-768 from mlkem-native v2.1.0 (portable C backend, no assembly).
+Monocypher 4.0.3 (at commit `00264d3`), ML-KEM-768 from mlkem-native v2.1.0 (portable C backend, no assembly).
 
 * **Key pair.** A 64-byte random seed. HKDF-SHA512 (no salt) expands it: `x25519` → the X25519 secret
   key, `ml-kem-768` → the FIPS 203 key-generation seed `d || z`. Public key = X25519 public key (32) ||

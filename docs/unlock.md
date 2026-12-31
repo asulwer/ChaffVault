@@ -78,5 +78,5 @@ deliberately the same for every cause, so it reveals nothing to someone trying t
 5. **A newer version**: a file locked by a newer ChaffVault may use a format this version does not know.
    Update ChaffVault. See [Versions and compatibility]({% link versions.md %}).
 
-If the file was damaged or modified, ChaffVault detects it and refuses to produce output (no partial file
-is left behind).
+If the encrypted content was damaged or modified, ChaffVault detects it and refuses to produce output (no
+partial file is left behind).

@@ -35,8 +35,9 @@ The result has no header, no file name, no version number and no recognizable st
   A [generated passphrase]({% link passphrases.md %}) of seven words (about 90 bits) is far beyond any
   guessing effort.
 * **Several independent ciphers.** Breaking one cipher of the cascade is not enough.
-* **Authentication.** Any change to a locked file, or any wrong password, is detected. ChaffVault never
-  outputs garbage or a partially verified file.
+* **Authentication.** Any change to the encrypted content, or any wrong password, is detected. ChaffVault
+  never outputs garbage or a partially verified file. (A change that touches only the noise around the
+  content has no effect: the file still opens, with the right content.)
 * **No metadata.** Nothing in the file reveals the original name, the size of the content (beyond a
   range), the cipher choice or the version.
 
@@ -157,7 +158,8 @@ ordinary drive or folder:
 ### Losing your own access
 
 There is no recovery. A forgotten passphrase, a lost or modified keyfile, too few shares, or a damaged
-locked file means the content is gone for good: any change to a locked file makes it impossible to unlock.
+locked file can mean the content is gone for good: one changed byte in the encrypted content makes the file
+impossible to unlock.
 Keep backups of the locked file and the keyfile, and write the passphrase down somewhere safe.
 
 ## Randomness
