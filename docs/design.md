@@ -40,7 +40,7 @@ for confidentiality.
 | Shares (optional) | Shamir over GF(2^8), byte-wise over the container, with a SHA-512 check |
 | Public keys (optional) | X25519 (Elligator 2 encoded) + ML-KEM-768, combined with HKDF-SHA512 |
 | Keyed permutations / PRF | AES-256-CTR keystream |
-| Randomness | Operating system generator (Windows system RNG, Linux `/dev/urandom`) mixed with RDSEED/RDRAND through SHA-512, expanded with AES-256-CTR |
+| Randomness | Operating system generator (Windows system RNG, Linux `/dev/urandom`) mixed with RDSEED/RDRAND through SHA-512, expanded with AES-256-CTR XOR XChaCha20 (separate keys, by HKDF-SHA512) |
 
 Libraries: Crypto++ 8.9.0 with later upstream fixes (commit `5873a73`), Argon2 reference implementation (20190702),
 Monocypher 4.0.3 with a later upstream fix (commit `55158d3`) (X25519, Elligator 2) and mlkem-native v2.1.0 (ML-KEM-768), the last two for public keys only.
@@ -247,8 +247,9 @@ Monocypher 4.0.3 (with commit `55158d3`), ML-KEM-768 from mlkem-native v2.1.0 (p
   The slot key depends on both shared secrets and binds the X25519 transcript (hidden, X) and the ML-KEM
   ciphertext: recovering it takes breaking X25519 **and** ML-KEM-768. ML-KEM ciphertexts are not uniform
   (rounding biases their compressed coefficients), so `ct` is encrypted under `ss1`: the slot is uniform
-  to anyone who cannot break X25519. An attacker who can (a quantum computer) sees `ct` and can tell the
-  file is a public-key file, but still cannot open it.
+  to anyone who cannot break X25519. An attacker who can (a quantum computer, or a new attack on curves of
+  this size) and has the recipient's public key sees `ct` and can tell the file was locked for that key, but
+  still cannot open it.
 * **Unlock.** For slot positions 0..7 (while the file is long enough): `ss1` from the representative,
   remove the ML-KEM layer, decapsulate (implicit rejection: a slot for someone else gives a pseudorandom
   secret), check the tag. The matching slot gives the file key and `r`, hence where the container starts;

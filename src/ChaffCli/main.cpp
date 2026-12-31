@@ -1125,6 +1125,9 @@ int MountVolume(const Options& o)
     const std::string why = volume::Mount::Unavailable();
     if (!why.empty()) throw chaff::Error(why);
 #ifdef _WIN32
+    const std::string old = volume::Mount::Outdated();
+    if (!old.empty()) std::fprintf(stderr, "Warning: %s The installer comes in the ChaffVault zip, or get it from "
+                                           "https://winfsp.dev/rel/.\n", old.c_str());
     if (!drive.empty() && volume::IsDriveLetter(o.inputs[0]) && volume::NormalizeDrive(o.inputs[0]) == drive)
         throw UsageError("Mount it at another letter than the drive it is on (or let a free one be chosen).");
 #endif

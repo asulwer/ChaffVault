@@ -616,6 +616,30 @@ std::string Mount::Unavailable()
            "https://winfsp.dev/rel/ and try again.";
 }
 
+std::string Mount::Outdated()
+{
+    if (!Unavailable().empty()) return {};
+    // The version of the DLL in use, from its version resource (VS_VERSIONINFO: a 40-byte head, then
+    // VS_FIXEDFILEINFO). It is installed together with the driver. Not readable: nothing is said.
+    static const std::string warning = []() -> std::string {
+        const HMODULE dll = GetModuleHandleW(L"winfsp-x64.dll");
+        const HRSRC res = dll ? FindResourceW(dll, MAKEINTRESOURCEW(VS_VERSION_INFO), RT_VERSION) : nullptr;
+        const HGLOBAL data = res ? LoadResource(dll, res) : nullptr;
+        const auto* p = data ? static_cast<const unsigned char*>(LockResource(data)) : nullptr;
+        VS_FIXEDFILEINFO info{};
+        if (!p || SizeofResource(dll, res) < 40 + sizeof(info)) return {};
+        std::memcpy(&info, p + 40, sizeof(info));
+        if (info.dwSignature != VS_FFI_SIGNATURE) return {};
+        const unsigned major = HIWORD(info.dwFileVersionMS), minor = LOWORD(info.dwFileVersionMS),
+                       build = HIWORD(info.dwFileVersionLS);
+        if (!WinFspIsOld(major, minor, build)) return {};
+        return "The WinFsp on this computer (" + std::to_string(major) + "." + std::to_string(minor) + "." +
+               std::to_string(build) + ") has known security flaws: a program running on this computer could use its "
+               "driver to gain more rights. Update it to WinFsp 2.2 or later.";
+    }();
+    return warning;
+}
+
 Mount::Mount(Volume& volume, const std::string& mountPoint, bool readOnly)
     : m(std::make_unique<Impl>(volume, readOnly))
 {
@@ -745,6 +769,7 @@ std::string Mount::Unavailable()
 #endif
 }
 
+std::string Mount::Outdated() { return {}; }
 Mount::Mount(Volume&, const std::string&, bool) { throw Error(Unavailable()); }
 Mount::~Mount() = default;
 std::string Mount::Where() const { return {}; }
@@ -752,6 +777,13 @@ std::vector<Mount::OpenFile> Mount::OpenFiles() const { return {}; }
 void Mount::Stop() {}
 
 #endif
+
+// 2.2 was released as build 26323. Its betas (26112 to 26286) count as old: which fixes they have is not known.
+bool Mount::WinFspIsOld(unsigned major, unsigned minor, unsigned build)
+{
+    if (major != 2) return major < 2;
+    return minor != 2 ? minor < 2 : build < 26323;
+}
 
 #ifdef _WIN32
 std::string Mount::WinFspInstaller()

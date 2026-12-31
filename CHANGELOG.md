@@ -4,6 +4,20 @@ Versions are named after their build date (`yyyy.MM.dd`, with `.N` for a further
 day). Every version opens files locked by all older versions; see
 [Versions and compatibility](https://asulwer.github.io/ChaffVault/versions.html).
 
+## Unreleased
+
+Stronger random keys, and a warning about old WinFsp versions. No format changes: files and volumes made
+before open as they did.
+
+### Changed
+- **Random keys, salts and passphrases** no longer depend on AES alone: they come from AES-256 and XChaCha20
+  together, with separate keys, and stay secret if one of the two is ever broken. A precaution: AES-256 is
+  not broken.
+- **Old WinFsp versions**: opening a volume warns when the WinFsp on the computer is older than 2.2, whose
+  driver fixes security flaws (CVE-2026-3006, CVE-2026-7162), and the app offers to update it.
+- **Documentation**: what it would mean for files locked for public keys if X25519 is broken, after the
+  December 2026 advice to move away from elliptic curves of its size.
+
 ## 2026.12.24
 
 Creating a volume on a fast SSD is quicker.

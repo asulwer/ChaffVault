@@ -25,7 +25,8 @@ for files you work on every day.
 
 * **Windows**: [WinFsp](https://winfsp.dev/rel/) (free), which lets a program show a drive. Its installer
   comes in the release zip: when you open a volume and WinFsp is missing, the app offers **Install
-  WinFsp** (Windows asks for administrator rights, since WinFsp adds a driver). ChaffVault works without
+  WinFsp** (Windows asks for administrator rights, since WinFsp adds a driver). It also warns when the
+  installed WinFsp is older than 2.2, whose driver fixes security flaws, and offers to update it. ChaffVault works without
   it; only opening volumes needs it.
 * **Linux**: FUSE, from the `fuse3` package (the `.deb` installs it). A volume opens as a folder,
   `~/ChaffVault/<its name>` (`Volume` if it has no name; ` 2` is added if the folder is taken), removed

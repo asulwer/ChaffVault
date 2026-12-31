@@ -119,10 +119,24 @@ KeyStream::KeyStream(const byte* key32, const byte* iv16)
     m_ctr.SetKeyWithIV(key32, 32, iv16, 16);
 }
 
+KeyStream::KeyStream(const byte* key32, const byte* iv16, const byte* chachaKey32, const byte* chachaNonce24)
+    : KeyStream(key32, iv16)
+{
+    auto second = std::make_unique<XChaCha20::Encryption>();
+    second->SetKeyWithIV(chachaKey32, 32, chachaNonce24, 24);
+    m_second = std::move(second);
+}
+
+void KeyStream::Fill(byte* out, size_t len)
+{
+    std::memset(out, 0, len);
+    m_ctr.ProcessData(out, out, len);
+    if (m_second) m_second->ProcessData(out, out, len);
+}
+
 void KeyStream::Refill()
 {
-    std::memset(m_buf.data(), 0, m_buf.size());
-    m_ctr.ProcessData(m_buf.data(), m_buf.data(), m_buf.size());
+    Fill(m_buf.data(), m_buf.size());
     m_pos = 0;
 }
 
@@ -134,10 +148,7 @@ void KeyStream::Generate(byte* out, size_t len)
     m_pos += take;
     out += take;
     len -= take;
-    if (len) {
-        std::memset(out, 0, len);
-        m_ctr.ProcessData(out, out, len);
-    }
+    if (len) Fill(out, len);
 }
 
 byte KeyStream::NextByte()
@@ -165,6 +176,7 @@ double KeyStream::NextUnit()
 
 void KeyStream::Seek(uint64_t byteOffset)
 {
+    if (m_second) throw chaff::Error("Internal error: a random stream has no positions.");
     m_ctr.Seek(byteOffset);
     m_pos = m_buf.size();
 }
@@ -189,7 +201,14 @@ std::unique_ptr<KeyStream> NewNoiseStream()
 
     SecByteBlock digest(SHA512::DIGESTSIZE);
     hash.Final(digest);
-    return std::make_unique<KeyStream>(digest.data(), digest.data() + 32);
+
+    // Two ciphers with keys of their own. Much of a stream's output is published (salts, noise), next to
+    // keys that must stay secret: finding the AES key from it says nothing about the XChaCha20 key.
+    static const char kInfo[] = "ChaffVault noise v2";
+    SecByteBlock keys(32 + 16 + 32 + 24);
+    HKDF<SHA512>().DeriveKey(keys, keys.size(), digest, digest.size(), nullptr, 0,
+                             reinterpret_cast<const byte*>(kInfo), sizeof(kInfo) - 1);
+    return std::make_unique<KeyStream>(keys.data(), keys.data() + 32, keys.data() + 48, keys.data() + 80);
 }
 
 // =============================================================================================

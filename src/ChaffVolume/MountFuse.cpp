@@ -601,6 +601,8 @@ std::string Mount::Unavailable()
     return {};
 }
 
+std::string Mount::Outdated() { return {}; }
+
 Mount::Mount(Volume& volume, const std::string& mountPoint, bool readOnly)
     : m(std::make_unique<Impl>(volume, readOnly))
 {

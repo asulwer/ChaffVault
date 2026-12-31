@@ -2934,16 +2934,18 @@ void App::DrawUnlockVolume()
 
     Section("3. Open as", "The volume opens as a drive. Everything saved on the drive goes, encrypted, into the "
                           "volume; changes are saved every few seconds and when you lock it (Volumes page).");
-    if (!mountWhy.empty()) {
-        ColoredText(kAmber, mountWhy);
+    const std::string oldWhy = mountWhy.empty() ? vol::Mount::Outdated() : std::string();
+    if (!mountWhy.empty() || !oldWhy.empty()) {
+        ColoredText(kAmber, mountWhy.empty() ? oldWhy : mountWhy);
         if (!vol::Mount::WinFspInstaller().empty()) {
-            ImGui::BeginDisabled(m_job.Active());
-            if (ImGui::Button("Install WinFsp")) StartInstallWinFsp();
+            // Not while a volume is open: the update replaces the driver it uses.
+            ImGui::BeginDisabled(m_job.Active() || (!oldWhy.empty() && !m_opened.empty()));
+            if (ImGui::Button(oldWhy.empty() ? "Install WinFsp" : "Update WinFsp")) StartInstallWinFsp();
             ImGui::EndDisabled();
             ImGui::SameLine();
             HelpMarker("Runs the WinFsp installer that comes with ChaffVault. WinFsp adds a driver that lets volumes "
                        "appear as drives, so Windows asks for administrator rights.");
-        } else if (mountWhy.find("winfsp.dev") != std::string::npos) {
+        } else if (!oldWhy.empty() || mountWhy.find("winfsp.dev") != std::string::npos) {
             ImGui::TextLinkOpenURL("Download WinFsp (winfsp.dev)", "https://winfsp.dev/rel/");
         }
     }
@@ -3096,7 +3098,12 @@ void App::StartOpenVolume()
 void App::StartInstallWinFsp()
 {
     m_job.Start("Installing WinFsp", [](Job&) { vol::Mount::InstallWinFsp(); },
-                [] { (void)vol::Mount::Unavailable(); });
+                [this, update = !vol::Mount::Outdated().empty()] {
+                    (void)vol::Mount::Unavailable();
+                    if (update)
+                        ShowMessage("WinFsp updated", "Close ChaffVault and start it again to use the new WinFsp. If Windows "
+                                    "asked for a restart, restart the computer first.");
+                });
 }
 
 void App::StartCheckVolume()

@@ -164,7 +164,8 @@ Keep backups of the locked file and the keyfile, and write the passphrase down s
 
 Salts, noise and generated passwords come from the operating system's cryptographic random generator
 (Windows' system generator, `/dev/urandom` on Linux) mixed with the processor's hardware generator
-(RDSEED/RDRAND) when available.
+(RDSEED/RDRAND) when available. They are stretched with two ciphers together, AES-256 and XChaCha20, each
+with its own key: random keys stay secret even if one of the two is broken.
 
 ## Protection of the running program
 
