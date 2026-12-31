@@ -229,10 +229,10 @@ commit after the pinned one in Crypto++, Argon2, mlkem-native or Monocypher look
 | Component | Version | License |
 |---|---|---|
 | [Dear ImGui](https://github.com/ocornut/imgui) | v1.93.1 | MIT |
-| [Crypto++](https://github.com/weidai11/cryptopp) | 8.9.0 + upstream fixes (`5873a73`, 2026-10-02) | Boost Software License 1.0 |
+| [Crypto++](https://github.com/weidai11/cryptopp) | 8.9.0 + upstream fixes (`a0156e2`, 2026-12-18) | Boost Software License 1.0 |
 | [Argon2](https://github.com/P-H-C/phc-winner-argon2) | 20190702 | CC0 1.0 / Apache 2.0 |
 | [mlkem-native](https://github.com/pq-code-package/mlkem-native) | v2.1.0 | Apache 2.0 / ISC / MIT |
-| [Monocypher](https://github.com/LoupVaillant/Monocypher) | 4.0.3 + 2 commits (`55158d3`) | CC0 1.0 / BSD 2-clause |
+| [Monocypher](https://github.com/LoupVaillant/Monocypher) | 4.0.3 + 18 commits (`00264d3`, 2026-12-21) | CC0 1.0 / BSD 2-clause |
 | [EFF Large Wordlist](https://www.eff.org/dice) | 2016 | CC BY 3.0 US (embedded in `src/ChaffCore/Wordlist.cpp`) |
 | [WinFsp](https://github.com/winfsp/winfsp) | 2.2 (2.2.26323, pinned in `packaging/winfsp.py`) | GPLv3 with a FLOSS exception (linked to its DLL; its installer is in the release zip) |
 | [libfuse](https://github.com/libfuse/libfuse) | 3, from the distribution | LGPL 2.1 (Linux) |

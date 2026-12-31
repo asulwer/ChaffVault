@@ -1402,6 +1402,36 @@ static void TestMlKem(const std::string& path)
     CHECK(bad == 0);
 }
 
+// A private key file holds only a seed: every version must derive the same keys from it, or files locked
+// for that key would stop opening. The digest is from 2026.12.24; NEVER change it.
+static void TestKeysFrozen()
+{
+    std::printf("[keys from seeds]\n");
+    CryptoPP::SHA512 h;
+    uint8_t seed[64];
+    for (uint32_t i = 0; i < 1000; ++i) {
+        const uint8_t in[4] = { (uint8_t)i, (uint8_t)(i >> 8), 0x43, 0x56 };
+        CryptoPP::SHA512().CalculateDigest(seed, in, sizeof(in));
+        const PrivateKey k(seed, "");
+        h.Update(k.Public().bytes.data(), k.Public().bytes.size());
+        uint8_t hidden[32], secret[32], curve[32], shared[32], half[32];
+        std::memcpy(half, seed + 32, 32);   // wiped by the call
+        crypto_elligator_key_pair(hidden, secret, half);
+        crypto_elligator_map(curve, hidden);
+        crypto_x25519(shared, seed, curve);
+        h.Update(hidden, 32);
+        h.Update(secret, 32);
+        h.Update(shared, 32);
+    }
+    uint8_t d[64];
+    h.Final(d);
+    static const char* x = "0123456789abcdef";
+    std::string got;
+    for (uint8_t b : d) { got += x[b >> 4]; got += x[b & 15]; }
+    CHECK(got == "3f36c6939f98c7a3f5b2bf4bc697cfeeb2c7581eeabb049ad8b7107ec2222b01"
+                 "b34c29fbe6e1c601b28a69c3a49a48d4ea2d3615f6efb0dadc46aac4b4e29418");
+}
+
 static void TestCurve25519()
 {
     std::printf("X25519 (RFC 7748, against Crypto++) and Elligator 2\n");
@@ -2269,6 +2299,7 @@ int main(int argc, char** argv)
         TestSharing();
         TestHidden();
         TestMlKem((goldenDir.parent_path() / "vectors" / "mlkem768.txt").string());
+        TestKeysFrozen();
         TestCurve25519();
         TestRecipients();
         TestHardwareKey();
