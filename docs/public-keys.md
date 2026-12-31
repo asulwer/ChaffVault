@@ -86,8 +86,11 @@ pictures (finding hidden shares takes password D).
   are, how many they are, or that public keys were used: the file still looks like random bytes.
 * **The file does not prove who locked it.** Anyone who has Bob's public key can lock a file for Bob.
   Confirm important files with the sender another way.
-* **Quantum computers.** A future quantum computer could break X25519 but not ML-KEM-768: the file stays
-  locked. It could then, however, tell that a file was locked for public keys.
+* **If X25519 is broken.** A future quantum computer could break it, and in December 2026 US agencies
+  [advised moving away](https://www.nist.gov/news-events/news/2026/12/usg-follow-joint-statement-post-quantum-cryptography)
+  from elliptic curves of this size, after weaknesses were found that are not public yet. The file stays
+  locked: opening it takes breaking ML-KEM-768 as well, which that advice does not affect. But someone who
+  could break X25519 and has the recipient's public key could tell that a file was locked for it.
 * **Removing a recipient** means locking the file again without them: copies already sent stay readable
   by everyone they were locked for.
 

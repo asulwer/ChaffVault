@@ -77,22 +77,28 @@ using SecByteBlock = CryptoPP::SecBlock<byte, LockedAllocator<byte>>;
 
 // ---------------------------------------------------------------------------------------------
 // Deterministic CSPRNG: AES-256 in CTR mode over a zero stream. Random access via Seek().
+// With a second key, an XChaCha20 keystream is XORed in: the output stays unpredictable while either
+// cipher holds. NewNoiseStream (every random key, salt and passphrase) works that way; the streams that
+// locked files depend on (whitening, scrambling, slots) are AES alone and must not change.
 // ---------------------------------------------------------------------------------------------
 class KeyStream {
 public:
     KeyStream(const byte* key32, const byte* iv16);
+    KeyStream(const byte* key32, const byte* iv16, const byte* chachaKey32, const byte* chachaNonce24);
 
     void     Generate(byte* out, size_t len);
     byte     NextByte();
     uint32_t Next32();
     uint64_t Next64();
     double   NextUnit();               // uniform in (0, 1)
-    void     Seek(uint64_t byteOffset); // absolute keystream position
+    void     Seek(uint64_t byteOffset); // absolute keystream position (AES alone only)
 
 private:
     void Refill();
+    void Fill(byte* out, size_t len);
 
     CryptoPP::CTR_Mode<CryptoPP::AES>::Encryption m_ctr;
+    std::unique_ptr<CryptoPP::SymmetricCipher> m_second;   // XChaCha20, or none
     std::vector<byte> m_buf;
     size_t m_pos;
 };

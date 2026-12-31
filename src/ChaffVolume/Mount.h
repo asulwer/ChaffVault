@@ -19,6 +19,11 @@ public:
     // Empty if volumes can be mounted here; otherwise a plain explanation (WinFsp missing...).
     static std::string Unavailable();
 
+    // Windows: a warning if the installed WinFsp is older than 2.2 (its driver has known security flaws:
+    // CVE-2026-3006, CVE-2026-7162), otherwise empty. Volumes still open. Linux: always empty.
+    static std::string Outdated();
+    static bool WinFspIsOld(unsigned major, unsigned minor, unsigned build);
+
     // Windows: the WinFsp installer that comes with ChaffVault (next to the executable), or empty.
     static std::string WinFspInstaller();
     // Windows: runs that installer (its own window; Windows asks for administrator rights) and waits.

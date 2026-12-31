@@ -210,6 +210,74 @@ static void TestLayers()
     CHECK(base != DeriveSetMaster(Formats().front(), salt, "a1b", "1", "c1", "d1", {}));
 }
 
+// The random stream: AES-256-CTR XOR XChaCha20, each with its own key, however it is read.
+static void TestNoiseStream()
+{
+    std::printf("[random stream]\n");
+    using chaff::detail::KeyStream;
+    using chaff::detail::NewNoiseStream;
+    using CryptoPP::byte;
+    byte key[32 + 16 + 32 + 24];
+    for (size_t i = 0; i < sizeof(key); ++i) key[i] = (byte)(i * 7 + 3);
+    const size_t n = 300'000;
+    std::vector<byte> aes(n), both(n), expect(n, 0);
+    KeyStream(key, key + 32).Generate(aes.data(), n);
+    CryptoPP::XChaCha20::Encryption x;
+    x.SetKeyWithIV(key + 48, 32, key + 80, 24);
+    x.ProcessData(expect.data(), expect.data(), n);
+    CHECK(aes != expect);
+    for (size_t i = 0; i < n; ++i) expect[i] ^= aes[i];
+    KeyStream(key, key + 32, key + 48, key + 80).Generate(both.data(), n);
+    CHECK(both == expect);
+    // In pieces, across the internal buffer and past it: the two ciphers stay in step.
+    KeyStream s(key, key + 32, key + 48, key + 80);
+    std::vector<byte> pieces;
+    const size_t sizes[] = { 1, 3, 64, 1000, 65'535, 65'536, 65'537, 7, 100'000 };
+    KeyStream a(key, key + 32);
+    std::vector<byte> aesPieces;
+    for (size_t len : sizes) {
+        std::vector<byte> p(len), q(len);
+        pieces.push_back(s.NextByte());
+        aesPieces.push_back(a.NextByte());
+        s.Generate(p.data(), len);
+        a.Generate(q.data(), len);
+        pieces.insert(pieces.end(), p.begin(), p.end());
+        aesPieces.insert(aesPieces.end(), q.begin(), q.end());
+    }
+    // Reads take from the buffer or straight from the ciphers, alike for AES alone and for the pair: what
+    // is left without AES must be the XChaCha20 stream from the same place.
+    std::vector<byte> xs(1 << 20, 0);
+    CryptoPP::XChaCha20::Encryption x2;
+    x2.SetKeyWithIV(key + 48, 32, key + 80, 24);
+    x2.ProcessData(xs.data(), xs.data(), xs.size());
+    std::vector<byte> as(1 << 20);
+    KeyStream(key, key + 32).Generate(as.data(), as.size());
+    size_t found = 0, total = 0;
+    for (size_t i = 0; i + 32 <= pieces.size(); i += 997, ++total) {
+        const auto at = std::search(as.begin(), as.end(), aesPieces.begin() + (ptrdiff_t)i, aesPieces.begin() + (ptrdiff_t)i + 32);
+        if (at == as.end()) { ++found; continue; }   // spans two reads: checked by its neighbours
+        bool same = true;
+        for (size_t j = 0; j < 32; ++j) same = same && (byte)(pieces[i + j] ^ aesPieces[i + j]) == xs[(size_t)(at - as.begin()) + j];
+        found += same;
+    }
+    CHECK(found == total && total > 100);
+    bool refused = false;
+    try { s.Seek(0); } catch (const chaff::Error&) { refused = true; }
+    CHECK(refused);
+    // Every stream is new, and looks random.
+    std::vector<byte> r1(1 << 20), r2(1 << 20);
+    NewNoiseStream()->Generate(r1.data(), r1.size());
+    NewNoiseStream()->Generate(r2.data(), r2.size());
+    CHECK(r1 != r2);
+    for (const auto* r : { &r1, &r2 }) {
+        double hist[256] = {}, chi = 0;
+        for (byte b : *r) ++hist[b];
+        const double e = (double)r->size() / 256;
+        for (double h : hist) chi += (h - e) * (h - e) / e;
+        CHECK(chi < 400);
+    }
+}
+
 static void TestSuites()
 {
     std::printf("[cipher suites]\n");
@@ -2186,6 +2254,7 @@ int main(int argc, char** argv)
     try {
         TestGolden(goldenDir.string());
         TestLayers();
+        TestNoiseStream();
         TestSuites();
         TestPasswordRules();
         TestSizes();

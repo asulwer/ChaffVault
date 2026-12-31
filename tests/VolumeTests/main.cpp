@@ -956,6 +956,16 @@ private:
     double m_last = 0;
 };
 
+static void TestWinFspVersion()
+{
+    std::printf("WinFsp versions\n");
+    CHECK(Mount::WinFspIsOld(1, 12, 22339) && Mount::WinFspIsOld(2, 0, 23075) && Mount::WinFspIsOld(2, 1, 25156));
+    CHECK(Mount::WinFspIsOld(2, 2, 26112) && Mount::WinFspIsOld(2, 2, 26286));   // betas of 2.2
+    CHECK(!Mount::WinFspIsOld(2, 2, 26323) && !Mount::WinFspIsOld(2, 2, 27001));
+    CHECK(!Mount::WinFspIsOld(2, 3, 1) && !Mount::WinFspIsOld(3, 0, 0));
+    CHECK(Mount::Outdated().empty());   // the pinned version is not old
+}
+
 static void TestFill()
 {
     std::printf("Filling with random data\n");
@@ -2756,6 +2766,7 @@ int main(int argc, char** argv)
         TestFull();
         TestFileStore();
         TestSectors();
+        TestWinFspVersion();
         TestFill();
         TestQuickCreate();
         TestTargets();
